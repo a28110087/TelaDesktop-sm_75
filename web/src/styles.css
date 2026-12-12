@@ -5514,3 +5514,20 @@ html[data-reduce-motion="true"] *::after {
     max-height: 320px;
   }
 }
+
+/* tools page (M5) */
+.tools-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.tool-card h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.tool-card.is-disabled {
+  opacity: 0.7;
+}
