@@ -1110,10 +1110,11 @@ def _rule_storyboard(
 
     Blank prompts, off-grid frames and dropped fields are reported by
     ``command.storyboard_payload`` (rule 30 as well) and surface through
-    ``prepare_spec``'s notices. The runner's enqueue gate ignores those notices,
-    so this rule re-derives them by calling the same sanitizer the argv builder
-    uses; without it a blank shot prompt passed the gate and only failed once
-    tela was already running.
+    ``prepare_spec``'s notices. The runner's enqueue gate now forwards those
+    notices for storyboard mode (``JobRunner._gate_notices``), but this rule
+    still re-derives them by calling the same sanitizer the argv builder uses:
+    ``/api/validate`` previews the spec without going through ``submit``, so the
+    workbench must show the same blockers the gate would raise.
     """
     if str(spec.get("mode") or "") != "storyboard":
         return
@@ -1143,10 +1144,11 @@ def _rule_storyboard(
             hint="至少添加一个镜头并写好提示词，才能整体渲染。",
         )
         return
-    # ``prepare_spec`` sanitizes the shots and returns findings in its *notices*,
-    # which the runner's enqueue gate throws away. Re-deriving them here is what
-    # makes a blank shot prompt block the render before tela starts; the server
-    # de-duplicates the overlap with the notices (see ``_dedupe_issues``).
+    # ``prepare_spec`` sanitizes the shots and returns findings in its *notices*;
+    # the runner's enqueue gate forwards those for storyboard mode, and
+    # re-deriving them here is what keeps ``/api/validate`` (which never calls
+    # ``submit``) reporting the same blockers. The server de-duplicates the
+    # overlap with the notices (see ``_dedupe_issues``).
     _clean, shot_issues = storyboard_payload(shots)
     issues.extend(shot_issues)
 

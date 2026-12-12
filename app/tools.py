@@ -21,8 +21,16 @@ from .spec import MAX_STORYBOARD_SHOTS, SpecError, prepare_spec
 from .util import atomic_write_json, now_iso, read_json
 
 STORYBOARD_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
-# Windows reserves these device names for any extension.
-RESERVED = {"con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "lpt1", "lpt2", "lpt3"}
+# Windows reserves these device names for any extension. ``COM1``-``COM9`` and
+# ``LPT1``-``LPT9`` are all reserved, not just the first four.
+RESERVED = {
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    *(f"com{i}" for i in range(1, 10)),
+    *(f"lpt{i}" for i in range(1, 10)),
+}
 MAX_STORYBOARD_BYTES = 2 * 1024 * 1024
 
 
@@ -176,16 +184,6 @@ class StoryboardStore:
                 clean_id = new_storyboard_id()
         path = self._path(clean_id)
 
-        try:
-            encoded = json.dumps(normalized, ensure_ascii=False).encode("utf-8")
-        except (TypeError, ValueError) as exc:
-            raise StoryboardError(f"故事板内容无法序列化：{exc}", "STORYBOARD_SPEC_INVALID") from exc
-        if len(encoded) > MAX_STORYBOARD_BYTES:
-            raise StoryboardError(
-                f"故事板内容过大（{len(encoded) // 1024} KB，上限 {MAX_STORYBOARD_BYTES // 1024 // 1024} MB）",
-                "STORYBOARD_TOO_LARGE",
-            )
-
         existing = read_json(path, None) if path.is_file() else None
         if not isinstance(existing, dict):
             existing = {}
@@ -199,6 +197,19 @@ class StoryboardStore:
             "updatedAt": stamp,
             "savedAtEpoch": time.time(),
         }
+        # Measure the file that will actually be written: ``title`` shares this
+        # document, and a multi-megabyte title used to sail past a ceiling that
+        # only counted the normalized spec.
+        try:
+            encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            raise StoryboardError(f"故事板内容无法序列化：{exc}", "STORYBOARD_SPEC_INVALID") from exc
+        if len(encoded) > MAX_STORYBOARD_BYTES:
+            raise StoryboardError(
+                f"故事板内容过大（{len(encoded) // 1024} KB，上限 {MAX_STORYBOARD_BYTES // 1024 // 1024} MB）",
+                "STORYBOARD_TOO_LARGE",
+            )
+
         atomic_write_json(path, payload)
         return self.load(clean_id)
 

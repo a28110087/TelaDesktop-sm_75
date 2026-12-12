@@ -140,6 +140,7 @@ def _runner(
     taskbar=None,
     alias_root: Path | None = None,
     output_dir: Path | None = None,
+    preview_args: list[str] | None = None,
 ):
     store = JobStore(tmp_path / "jobs")
     bus = EventBus()
@@ -153,12 +154,15 @@ def _runner(
     def engine_provider():
         if engine_script is None:
             return None
-        return {
+        engine = {
             "exePath": sys.executable,
             "version": "0.4.27",
             "prefixArgs": [str(engine_script)],
             "extraArgs": list(extra_args or []),
         }
+        if preview_args is not None:
+            engine["previewArgs"] = list(preview_args)
+        return engine
 
     runner = JobRunner(
         store=store,
@@ -387,7 +391,8 @@ def test_storyboard_with_a_blank_shot_is_refused_before_the_engine_starts(
     """A blank shot prompt must block the enqueue, not fail after tela started.
 
     The per-shot findings live in ``prepare_spec``'s notices, which ``submit``
-    drops; rule 30 re-derives them through ``storyboard_payload``.
+    forwards for storyboard mode; rule 30 re-derives them through
+    ``storyboard_payload`` as well, so ``/api/validate`` reports the same thing.
 
     ``ValidationContext()`` (hardware / models / capabilities all ``None``) is
     used on purpose, exactly like ``test_rejects_blocking_spec``: every rule that
@@ -446,6 +451,39 @@ def test_off_grid_shot_frames_are_refused_before_the_engine_starts(
     assert excinfo.value.code == "JOB_SPEC_BLOCKED"
     assert "SHOT_FRAMES_OFF_GRID" in excinfo.value.detail
     assert store.list() == []
+
+
+def test_stale_storyboard_shots_do_not_block_a_prompt_render(tmp_path: Path, fake_engine: Path) -> None:
+    """``storyboard.shots`` exists in every mode's base spec; a stale blank shot
+    must not refuse a t2v render that never reads it."""
+    from app.validate import ValidationContext
+
+    runner, store, _events, out_dir = _runner(tmp_path, fake_engine, validation_context=ValidationContext())
+    spec = _spec(
+        tmp_path,
+        mode="t2v",
+        storyboard={"source": "inline", "filePath": "", "shots": [{"prompt": "  "}, {"prompt": "a", "frames": 10}]},
+    )
+    job = runner.submit(spec)
+    done = _wait(store, job["id"])
+    assert done["status"] == "succeeded"
+
+
+def test_storyboard_block_notices_still_gate_a_storyboard_render(tmp_path: Path, fake_engine: Path) -> None:
+    from app.jobs import JobError
+    from app.validate import ValidationContext
+
+    runner, _store, _events, out_dir = _runner(tmp_path, fake_engine, validation_context=ValidationContext())
+    spec = {
+        "mode": "storyboard",
+        "model": {"checkpoint": "h3.safetensors"},
+        "output": {"dir": str(out_dir), "frames": 73},
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a", "frames": 10}]},
+    }
+    with pytest.raises(JobError) as excinfo:
+        runner.submit(spec)
+    assert excinfo.value.code == "JOB_SPEC_BLOCKED"
+    assert "SHOT_FRAMES_OFF_GRID" in excinfo.value.detail
 
 
 def test_info_notices_do_not_block_a_render(tmp_path: Path, fake_engine: Path) -> None:
@@ -1008,41 +1046,38 @@ def test_storyboard_submit_is_refused_when_the_engine_lacks_shots(
     assert "V30_STORYBOARD_UNSUPPORTED" in excinfo.value.detail
 
 
-def test_storyboard_never_gets_preview_flags_on_a_direct_engine_path(
-    tmp_path: Path, fake_engine: Path
-) -> None:
-    """``--preview`` is only advertised by ``tela render --help``.
+def test_storyboard_render_spawn_gets_the_preview_flags(tmp_path: Path, fake_engine: Path, monkeypatch) -> None:
+    """``previewArgs`` must reach the *spawned* argv of a storyboard render.
 
-    The fake engine here ignores argv, so the assertion is on the built argv: a
-    storyboard body must still be a ``render`` invocation (it is), which is why
-    the runner only appends ``previewArgs`` when the body starts with render.
+    ``job["argv"]`` is the stored pre-execution command and never contains
+    ``previewArgs`` (``_run_one`` appends them), so asserting on it cannot fail
+    on the gating decision. Spy on ``subprocess.Popen`` instead — the same
+    technique as ``test_nvidia_smi_shim_is_added_to_the_render_env`` — and read
+    the argv the child process actually received.
     """
     from app.validate import ValidationContext
+
+    import subprocess as sp
+
+    captured: dict = {}
+    real_popen = sp.Popen
+
+    def spy(argv, **kwargs):
+        captured.setdefault("argv", list(argv))
+        return real_popen(argv, **kwargs)
+
+    monkeypatch.setattr(sp, "Popen", spy)
 
     # Same realistic flag set as the other storyboard tests: rule 27 blocks any
     # flag the context does not advertise, and the default render emits all of
     # ``_RENDER_FLAGS`` even when the shots come from ``--shots``.
     caps = {"subcommands": ["render"], "flags": [*_RENDER_FLAGS, "--shots", "--preview"]}
-    store = JobStore(tmp_path / "jobs")
-    events: list[tuple[str, dict]] = []
-    bus = EventBus()
-    bus.publish = lambda event_type, data=None: (events.append((event_type, dict(data or {}))), _DummyEvent())[1]
-    out_dir = tmp_path / "out"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    runner = JobRunner(
-        store=store,
-        bus=bus,
-        engine_provider=lambda: {
-            "exePath": sys.executable,
-            "version": "0.5.18",
-            "prefixArgs": [str(fake_engine)],
-            "previewArgs": ["--preview", "on"],
-        },
-        env_provider=lambda: {},
-        output_dir_provider=lambda: out_dir,
-        validation_context_provider=lambda: ValidationContext(capabilities=caps),
+    runner, store, _events, out_dir = _runner(
+        tmp_path,
+        fake_engine,
+        validation_context=ValidationContext(capabilities=caps),
+        preview_args=["--preview", "on"],
     )
-    _LIVE_RUNNERS.append(runner)
     spec = {
         "mode": "storyboard",
         "model": {"checkpoint": "h3.safetensors"},
@@ -1050,11 +1085,84 @@ def test_storyboard_never_gets_preview_flags_on_a_direct_engine_path(
         "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a"}]},
     }
     job = runner.submit(spec)
+    # The stored argv still starts with the engine name; the body is a render.
     assert job["argv"][1] == "render"
+    assert "--preview" not in job["argv"]
+    done = _wait(store, job["id"])
+    assert done["status"] == "succeeded", done.get("error")
+
+    spawned = captured["argv"]
+    assert "--preview" in spawned, spawned
+    assert _arg(spawned, "--preview") == "on"
+    # A storyboard body is still ``render``, which is the only reason the engine
+    # accepts ``--preview`` at all.
+    assert spawned[:3] == [sys.executable, str(fake_engine), "render"], spawned
+    assert "--shots" in spawned, spawned
 
 
-def test_refmod_mode_gets_no_preview_args(tmp_path: Path, fake_engine: Path) -> None:
-    """A subcommand that is not ``render`` has no ``--preview``; appending it fails."""
-    runner, _store, _events, _out = _runner(tmp_path, fake_engine)
-    assert runner._preview_body(["refmod", "--ref", "a.png"]) == ["refmod", "--ref", "a.png"]
+def test_storyboard_refusal_releases_the_ascii_workspace(tmp_path: Path, fake_engine: Path) -> None:
+    """``pathalias.plan`` creates ``<scratch>/<job_id>`` *before* the storyboard
+    refusal branch runs; the refusal deletes the job record, so the workspace has
+    to be released explicitly or it is orphaned with nothing pointing at it."""
+    from app.jobs import JobError
+
+    alias_root = tmp_path / "alias"
+    runner, store, _events, _out = _runner(tmp_path, fake_engine, alias_root=alias_root)
+    cn_out = tmp_path / "成片输出"
+    cn_out.mkdir()
+    spec = {
+        "mode": "storyboard",
+        "model": {"checkpoint": "h3.safetensors"},
+        "output": {"dir": str(cn_out), "frames": 73},
+        "storyboard": {"source": "inline", "filePath": "", "shots": []},
+    }
+    with pytest.raises(JobError) as excinfo:
+        runner.submit(spec)
+    assert excinfo.value.code == "STORYBOARD_EMPTY"
+    # The record is gone, so the queue is clean...
+    assert store.list() == []
+    # ...and the workspace it had already created went with it.
+    leftovers = [item.name for item in alias_root.glob("*")] if alias_root.is_dir() else []
+    assert leftovers == [], leftovers
+
+
+def test_non_render_subcommand_never_gets_the_preview_flags(
+    tmp_path: Path, fake_engine: Path, monkeypatch
+) -> None:
+    """The gate itself, exercised through a real spawn.
+
+    ``--preview`` is advertised only by ``tela render --help``, so a body that
+    starts with any other subcommand must not receive ``previewArgs``. No mode
+    produces such an argv yet (``refmod`` is still a placeholder page), so seed
+    the stored command directly and run ``_run_one`` once: the assertion is on
+    the argv the child really got, not on the helper's return value.
+    """
+    import subprocess as sp
+
+    captured: dict = {}
+    real_popen = sp.Popen
+
+    def spy(argv, **kwargs):
+        captured.setdefault("argv", list(argv))
+        return real_popen(argv, **kwargs)
+
+    monkeypatch.setattr(sp, "Popen", spy)
+
+    runner, store, _events, _out = _runner(tmp_path, fake_engine, preview_args=["--preview", "on"])
+    spec = _spec(tmp_path, mode="t2v")
+    job = store.create(spec, title="refmod", argv=[], display="")
+    # What ``submit`` would have persisted for a non-render subcommand: the body
+    # after the engine name starts with ``refmod``.
+    store.update_plan(
+        job["id"],
+        argv=["tela.exe", "refmod", "--ref", "a.png"],
+        display="tela.exe refmod --ref a.png",
+    )
+    runner._run_one(job["id"])
+
+    spawned = captured["argv"]
+    assert spawned[:3] == [sys.executable, str(fake_engine), "refmod"], spawned
+    assert "--preview" not in spawned, spawned
+    # The render case is covered above; keep the helper's contract pinned too.
     assert runner._preview_body(["render", "--ref", "a.png"]) == ["render", "--ref", "a.png"]
+    assert runner._preview_body(["refmod", "--ref", "a.png"]) == ["refmod", "--ref", "a.png"]

@@ -231,7 +231,7 @@ class JobRunner:
         if failure_policy not in self.FAILURE_POLICIES:
             raise JobError(f"未知的失败策略：{failure_policy}", "JOB_POLICY_INVALID")
         prepared, notices = prepare_spec(spec)
-        self._assert_runnable(prepared, notices)
+        self._assert_runnable(prepared, self._gate_notices(prepared, notices))
 
         output_path = default_output_path(prepared)
         # The engine names the file itself when ``output.dir`` is empty, so this
@@ -283,6 +283,16 @@ class JobRunner:
                     self.store.delete(job_id)
                 except JobError:  # pragma: no cover - record was just created
                     pass
+                # ``pathalias.plan()`` may already have created
+                # ``<scratch>/<job_id>``. The record is gone now, so the workspace
+                # has to be released here; the plan never reached ``update_plan``,
+                # hence it is passed explicitly instead of read back. The plan's
+                # own record is normally set, but fall back to the workspace path
+                # so a plan that linked nothing still cannot leak its directory.
+                abandoned = aliases.record if aliases else None
+                if aliases is not None and not abandoned:
+                    abandoned = {"root": str(aliases.workspace)}
+                self._cleanup_alias(job_id, abandoned)
                 raise JobError(
                     "故事板没有可渲染的镜头" if not shots else "故事板有镜头未写好",
                     "STORYBOARD_EMPTY",
@@ -464,13 +474,17 @@ class JobRunner:
                 log.debug("ascii alias prune failed", exc_info=True)
         return root
 
-    def _cleanup_alias(self, job_id: str) -> None:
-        """Drop the job's ASCII workspace unless its only artefact lives there."""
+    def _cleanup_alias(self, job_id: str, record: dict[str, Any] | None = None) -> None:
+        """Drop the job's ASCII workspace unless its only artefact lives there.
+
+        ``record`` overrides the stored ``aliases`` blob for the one path where
+        the job record is already gone or was never updated (a refused submit).
+        """
         try:
             job = self.store.get(job_id)
         except JobError:
-            return
-        record = job.get("aliases")
+            job = {}
+        record = record or job.get("aliases")
         if not record:
             return
         root = str(record.get("root") or "")
@@ -523,6 +537,17 @@ class JobRunner:
             seen.add(key)
             result.append(issue)
         return result
+
+    # Notices that only make sense when the shots are actually rendered. Other
+    # modes keep ``storyboard.shots`` in the spec (it is part of the base shape),
+    # so a stale entry there must not block a render that ignores it.
+    _SHOT_NOTICE_PREFIX = "SHOT_"
+
+    def _gate_notices(self, spec: dict[str, Any], notices: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Notices that should gate this spec: shot findings only for storyboards."""
+        if str(spec.get("mode") or "") == "storyboard":
+            return list(notices)
+        return [item for item in notices if not str(item.get("code") or "").startswith(self._SHOT_NOTICE_PREFIX)]
 
     def _assert_runnable(self, spec: dict[str, Any], notices: list[dict[str, Any]] | None = None) -> None:
         if self._validation_context_provider is None:

@@ -51,6 +51,16 @@ def test_rejects_bad_id(tmp_path: Path, bad: str) -> None:
     assert excinfo.value.code == "STORYBOARD_ID_INVALID"
 
 
+@pytest.mark.parametrize("reserved", ["com5", "lpt9", "com1", "nul"])
+def test_rejects_windows_reserved_device_names(tmp_path: Path, reserved: str) -> None:
+    """Windows reserves COM1-COM9 / LPT1-LPT9 for any extension, not only 1-4."""
+    store = _store(tmp_path)
+    with pytest.raises(StoryboardError) as excinfo:
+        store.save(reserved, "t", _shots("a"), {})
+    assert excinfo.value.code == "STORYBOARD_ID_INVALID"
+    assert store.list() == []
+
+
 def test_corrupt_file_is_skipped_and_save_overwrites_it(tmp_path: Path) -> None:
     root = tmp_path / "storyboards"
     root.mkdir()
@@ -72,6 +82,15 @@ def test_oversized_storyboard_is_rejected(tmp_path: Path) -> None:
     spec = {"accel": {"blob": "x" * (3 * 1024 * 1024)}}
     with pytest.raises(StoryboardError) as excinfo:
         store.save(None, "big", huge, spec)
+    assert excinfo.value.code == "STORYBOARD_TOO_LARGE"
+    assert store.list() == []
+
+
+def test_oversized_title_is_rejected(tmp_path: Path) -> None:
+    """``title`` goes into the same file as ``spec``, so it shares the 2 MB budget."""
+    store = _store(tmp_path)
+    with pytest.raises(StoryboardError) as excinfo:
+        store.save(None, "x" * (3 * 1024 * 1024), _shots("a"), {})
     assert excinfo.value.code == "STORYBOARD_TOO_LARGE"
     assert store.list() == []
 
