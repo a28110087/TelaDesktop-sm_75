@@ -86,15 +86,55 @@ def _add(
 
 
 def _dedupe(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Internal name for ``dedupe_issues``; kept so ``validate_spec`` reads short."""
+    return dedupe_issues(issues)
+
+
+def dedupe_issues(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse a finding that both the normalizer and a rule report.
+
+    ``prepare_spec`` returns notices and ``validate_spec`` re-derives the
+    storyboard shot findings, so the same problem can arrive twice; the detail
+    string (first three blockers) must not be crowded by duplicates. Order is
+    kept stable and ``prepare_spec``'s notices stay first: they carry the
+    ``field`` the UI focuses.
+
+    One copy for the runner and the HTTP endpoints: the workbench and the
+    enqueue gate have to show the same rows.
+    """
     seen: set[tuple[str, str, str]] = set()
     result: list[dict[str, Any]] = []
     for issue in issues:
-        key = (issue.get("code", ""), issue.get("field", ""), issue.get("message", ""))
+        key = (
+            str(issue.get("code") or ""),
+            str(issue.get("field") or ""),
+            str(issue.get("message") or ""),
+        )
         if key in seen:
             continue
         seen.add(key)
         result.append(issue)
     return result
+
+
+# Notices that only make sense when the shots are actually rendered. Other modes
+# keep ``storyboard.shots`` in the spec (it is part of the base shape), so a
+# stale entry there must not block a render that ignores it.
+_SHOT_NOTICE_PREFIX = "SHOT_"
+
+
+def notices_for_mode(spec: dict[str, Any], notices: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Notices that should gate this spec: shot findings only for storyboards.
+
+    ``prepare_spec`` always sanitizes the shot list because the shots live in the
+    base spec shape and survive a mode switch. The runner must ignore those
+    findings for other modes, and ``/api/validate`` / ``/api/command/preview``
+    have to apply the same gate — otherwise the workbench shows a block for a
+    spec the queue would happily accept.
+    """
+    if str(spec.get("mode") or "") == "storyboard":
+        return list(notices)
+    return [item for item in notices if not str(item.get("code") or "").startswith(_SHOT_NOTICE_PREFIX)]
 
 
 def summarize(issues: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1080,7 +1120,12 @@ def storyboard_totals(spec: dict[str, Any]) -> tuple[int, float, list[int]]:
         elif isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds > 0:
             # Same 17k+5 snapping the engine applies when it turns a shot's
             # ``seconds`` into frames, so the estimate matches the shot list.
-            per_shot.append(frames_for_duration(seconds, max_seconds=300))
+            # A shot may be shorter than one second, so this conversion must not
+            # inherit the whole-clip 1 s floor: that turned a 22-frame shot into
+            # 39 and a 5-frame shot into 39 in the per-shot totals.
+            per_shot.append(
+                frames_for_duration(seconds, max_seconds=300, min_seconds=1 / FRAMES_PER_SECOND)
+            )
         else:
             # No per-shot length: tela falls back to the global ``--frames``.
             per_shot.append(default_frames)
@@ -1111,7 +1156,7 @@ def _rule_storyboard(
     Blank prompts, off-grid frames and dropped fields are reported by
     ``command.storyboard_payload`` (rule 30 as well) and surface through
     ``prepare_spec``'s notices. The runner's enqueue gate now forwards those
-    notices for storyboard mode (``JobRunner._gate_notices``), but this rule
+    notices for storyboard mode (``notices_for_mode``), but this rule
     still re-derives them by calling the same sanitizer the argv builder uses:
     ``/api/validate`` previews the spec without going through ``submit``, so the
     workbench must show the same blockers the gate would raise.
@@ -1148,7 +1193,7 @@ def _rule_storyboard(
     # the runner's enqueue gate forwards those for storyboard mode, and
     # re-deriving them here is what keeps ``/api/validate`` (which never calls
     # ``submit``) reporting the same blockers. The server de-duplicates the
-    # overlap with the notices (see ``_dedupe_issues``).
+    # overlap with the notices (see ``dedupe_issues``).
     _clean, shot_issues = storyboard_payload(shots)
     issues.extend(shot_issues)
 

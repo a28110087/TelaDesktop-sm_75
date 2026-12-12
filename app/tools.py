@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import re
 import threading
 import time
@@ -30,6 +31,13 @@ RESERVED = {
     "nul",
     *(f"com{i}" for i in range(1, 10)),
     *(f"lpt{i}" for i in range(1, 10)),
+    # Route segments under ``/api/storyboards/``. A board saved with one of these
+    # ids would be created but could never be fetched: the fixed route wins the
+    # match. They are not plausible user ids, so reserve them outright.
+    "limits",
+    "import",
+    "preflight",
+    "submit",
 }
 MAX_STORYBOARD_BYTES = 2 * 1024 * 1024
 
@@ -199,9 +207,17 @@ class StoryboardStore:
         }
         # Measure the file that will actually be written: ``title`` shares this
         # document, and a multi-megabyte title used to sail past a ceiling that
-        # only counted the normalized spec.
+        # only counted the normalized spec. The bytes must match
+        # ``atomic_write_json`` exactly — it writes ``indent=2`` in text mode, so
+        # on Windows every ``\n`` becomes ``\r\n`` and a measurement of the LF
+        # form undercounts the file by one byte per line. A board just under the
+        # limit was therefore written just over it, and
+        # ``/api/storyboards/import`` (which checks the file size) refused a board
+        # the app had written itself.
         try:
-            encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            text = json.dumps(payload, ensure_ascii=False, indent=2)
+            written = text.replace("\n", os.linesep) if os.linesep != "\n" else text
+            encoded = written.encode("utf-8")
         except (TypeError, ValueError) as exc:
             raise StoryboardError(f"故事板内容无法序列化：{exc}", "STORYBOARD_SPEC_INVALID") from exc
         if len(encoded) > MAX_STORYBOARD_BYTES:

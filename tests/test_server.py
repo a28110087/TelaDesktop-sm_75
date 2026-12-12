@@ -554,6 +554,21 @@ def test_storyboard_bad_id_is_400(app_env) -> None:
     assert response.json()["error"]["code"] == "STORYBOARD_ID_INVALID"
 
 
+@pytest.mark.parametrize("segment", ["limits", "import", "preflight", "submit"])
+def test_storyboard_route_segments_cannot_be_saved_as_ids(app_env, segment: str) -> None:
+    """The fixed routes under ``/api/storyboards/`` would shadow a board with
+    that id, so saving one must be refused instead of creating an unreachable
+    board."""
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    response = client.post(
+        "/api/storyboards",
+        json={"id": segment, "title": "t", "shots": [{"prompt": "a"}], "spec": SHOTS_SPEC},
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "STORYBOARD_ID_INVALID"
+
+
 def test_storyboard_limits_come_from_the_backend_constants(app_env) -> None:
     client, _ctx, _tmp = app_env
     client.get("/")

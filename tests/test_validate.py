@@ -836,6 +836,34 @@ def test_storyboard_totals_sum_shot_lengths() -> None:
     assert seconds == 151 / 24
 
 
+def test_sub_second_shot_keeps_its_length() -> None:
+    """A shot shorter than a second must not inherit the whole-clip 1 s floor.
+
+    ``frames_for_duration`` clamps at ``DURATION_MIN`` by default, which turned a
+    22-frame (0.917 s) shot into 39 and a 5-frame shot into 39 in the per-shot
+    totals and the editor's seconds toggle. Per-shot callers pass the 1-frame
+    floor instead.
+    """
+    from app.spec import FRAMES_PER_SECOND, frames_for_duration, prepare_spec
+    from app.validate import storyboard_totals
+
+    assert frames_for_duration(22 / FRAMES_PER_SECOND, min_seconds=1 / FRAMES_PER_SECOND) == 22
+    assert frames_for_duration(5 / FRAMES_PER_SECOND, min_seconds=1 / FRAMES_PER_SECOND) == 5
+    assert frames_for_duration(1 / FRAMES_PER_SECOND, min_seconds=1 / FRAMES_PER_SECOND) == 1
+    # The whole-clip default is unchanged: one second still means 39 frames.
+    assert frames_for_duration(1) == 39
+    spec = prepare_spec(
+        {
+            "mode": "storyboard",
+            "output": {"frames": 73},
+            "storyboard": {"shots": [{"prompt": "a", "seconds": 22 / FRAMES_PER_SECOND}]},
+        }
+    )[0]
+    frames, _seconds, per_shot = storyboard_totals(spec)
+    assert per_shot == [22]
+    assert frames == 22
+
+
 def test_storyboard_rule_ignores_other_modes() -> None:
     from app.spec import prepare_spec
     from app.validate import validate_spec

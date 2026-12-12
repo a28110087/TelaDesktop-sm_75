@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
@@ -7,7 +8,7 @@ import pytest
 
 from app.command import stored_storyboard_path
 from app.spec import MAX_STORYBOARD_SHOTS
-from app.tools import StoryboardError, StoryboardStore
+from app.tools import MAX_STORYBOARD_BYTES, StoryboardError, StoryboardStore
 
 
 def _store(tmp_path: Path) -> StoryboardStore:
@@ -59,6 +60,72 @@ def test_rejects_windows_reserved_device_names(tmp_path: Path, reserved: str) ->
         store.save(reserved, "t", _shots("a"), {})
     assert excinfo.value.code == "STORYBOARD_ID_INVALID"
     assert store.list() == []
+
+
+@pytest.mark.parametrize("segment", ["limits", "import", "preflight", "submit"])
+def test_rejects_route_segments_as_storyboard_ids(tmp_path: Path, segment: str) -> None:
+    """A board saved with one of these ids could never be fetched again.
+
+    ``/api/storyboards/<id>`` shares its prefix with the fixed routes
+    ``limits`` / ``import`` / ``preflight`` / ``submit``, so the fixed route wins
+    the match and the board is unreachable. Reserve them outright.
+    """
+    store = _store(tmp_path)
+    with pytest.raises(StoryboardError) as excinfo:
+        store.save(segment, "t", _shots("a"), {})
+    assert excinfo.value.code == "STORYBOARD_ID_INVALID"
+    assert store.list() == []
+
+
+def test_size_ceiling_measures_the_written_file(tmp_path: Path) -> None:
+    """The 2 MiB ceiling must count the bytes ``atomic_write_json`` writes.
+
+    ``atomic_write_json`` uses ``indent=2`` (and text mode, so Windows expands
+    every ``\n`` to ``\r\n``). Measuring the compact form let a board through at
+    just under the limit whose written file was then larger, and
+    ``/api/storyboards/import`` — which checks the file size — refused a board
+    the app had written itself.
+    """
+    store = _store(tmp_path)
+    seed = "x" * 1024
+    store.save("sb-near", "near", _shots("a"), {"accel": {"blob": seed}})
+    path = store.root / "sb-near.json"
+    raw = path.read_bytes()
+    assert b'\n  "schema": 1' in raw  # indented on disk
+    payload = json.loads(raw.decode("utf-8"))
+
+    # Structural overhead of the indented (LF) form and of the bytes actually
+    # written: the difference is the Windows CRLF expansion.
+    indent_overhead = len(json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")) - len(seed)
+    file_overhead = len(raw) - len(seed)
+    assert file_overhead >= indent_overhead
+
+    # Compact form still fits, only the indented file is over: the old
+    # measurement accepted this one.
+    too_big = MAX_STORYBOARD_BYTES + 1 - indent_overhead
+    payload["spec"]["accel"] = {"blob": "x" * too_big}
+    assert len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) <= MAX_STORYBOARD_BYTES
+    with pytest.raises(StoryboardError) as excinfo:
+        store.save("sb-near", "near", _shots("a"), {"accel": {"blob": "x" * too_big}})
+    assert excinfo.value.code == "STORYBOARD_TOO_LARGE"
+
+    # At the ceiling in the LF form but over it once newlines are translated:
+    # import would refuse the result, so the store must refuse it first.
+    at_ceiling = MAX_STORYBOARD_BYTES - indent_overhead
+    with pytest.raises(StoryboardError) as excinfo:
+        store.save("sb-near", "near", _shots("a"), {"accel": {"blob": "x" * at_ceiling}})
+    assert excinfo.value.code == "STORYBOARD_TOO_LARGE"
+
+    # The rejected saves did not disturb the board already on disk.
+    assert store.load("sb-near")["shots"] == _shots("a")
+
+    # And the largest board the store does accept is always readable by the
+    # import endpoint, which checks the file's size.
+    near_limit = MAX_STORYBOARD_BYTES - file_overhead - 4
+    store.save("sb-near", "near", _shots("a"), {"accel": {"blob": "x" * near_limit}})
+    written = path.stat().st_size
+    assert written <= MAX_STORYBOARD_BYTES
+    assert written > MAX_STORYBOARD_BYTES - 64, written
 
 
 def test_corrupt_file_is_skipped_and_save_overwrites_it(tmp_path: Path) -> None:

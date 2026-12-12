@@ -341,6 +341,33 @@ def test_command_export_names_a_storyboard_file_write_failure(client_env, monkey
     assert not target.exists()
 
 
+def test_command_export_ps1_header_names_the_storyboard_file(client_env) -> None:
+    """The header must not claim prompt files when the shots file was written."""
+    client, _ctx, tmp_path = client_env
+    spec = {
+        "mode": "storyboard",
+        "output": {"dir": str(tmp_path), "frames": 73},
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a"}]},
+    }
+    target = tmp_path / "board.ps1"
+    response = client.post("/api/command/export", json={"spec": spec, "format": "ps1", "path": str(target)})
+    assert response.status_code == 200, response.text
+    text = target.read_text(encoding="utf-8-sig")
+    assert "board.storyboard.json" in text
+    assert "Prompt files are written next to this script." not in text
+
+
+def test_command_export_ps1_header_keeps_prompt_wording_for_other_modes(client_env) -> None:
+    """Non-storyboard exports keep the exact header they always had."""
+    client, _ctx, tmp_path = client_env
+    spec = {"mode": "t2v", "prompt": {"text": "summary: a cat"}, "output": {"dir": str(tmp_path), "frames": 73}}
+    target = tmp_path / "run.ps1"
+    response = client.post("/api/command/export", json={"spec": spec, "format": "ps1", "path": str(target)})
+    assert response.status_code == 200, response.text
+    text = target.read_text(encoding="utf-8-sig")
+    assert "# Prompt files are written next to this script." in text
+
+
 def test_validate_reports_a_blank_shot_prompt_once(client_env) -> None:
     """``prepare_spec`` notices and rule 30 both flag the shot; the UI shows one row."""
     client, _ctx, _tmp = client_env
@@ -354,4 +381,22 @@ def test_validate_reports_a_blank_shot_prompt_once(client_env) -> None:
     hits = [i for i in payload["issues"] if i["code"] == "SHOT_PROMPT_MISSING"]
     assert len(hits) == 1
     assert hits[0]["field"] == "storyboard.shots.1.prompt"
+
+
+def test_validate_and_preview_gate_stale_shot_notices_by_mode(client_env) -> None:
+    """A non-storyboard spec may still carry ``storyboard.shots`` from a mode
+    switch. The runner's enqueue gate ignores their findings, so the two HTTP
+    endpoints must ignore them too — otherwise the workbench shows a block the
+    queue would accept."""
+    client, _ctx, _tmp = client_env
+    spec = {
+        "mode": "t2v",
+        "model": {"checkpoint": "h3.safetensors"},
+        "output": {"frames": 73},
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "  "}]},
+    }
+    validated = client.post("/api/validate", json={"spec": spec}).json()
+    assert not any(i["code"] == "SHOT_PROMPT_MISSING" for i in validated["issues"])
+    previewed = client.post("/api/command/preview", json={"spec": spec}).json()
+    assert not any(i["code"] == "SHOT_PROMPT_MISSING" for i in previewed["issues"])
 

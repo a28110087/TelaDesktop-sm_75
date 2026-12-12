@@ -380,10 +380,22 @@ def duration_bounds(mode: str) -> tuple[int, int]:
     return DURATION_MIN, DURATION_MAX_LONG if mode in LONG_DURATION_MODES else DURATION_MAX
 
 
-def frames_for_duration(seconds: Any, *, max_seconds: int = DURATION_MAX) -> int:
+def frames_for_duration(
+    seconds: Any,
+    *,
+    max_seconds: int = DURATION_MAX,
+    min_seconds: float = float(DURATION_MIN),
+) -> int:
     """Frame count for a clip duration, snapped up onto the 17k+5 grid.
 
-    ``frames = max(5, round(a*24)) + (5 - max(5, round(a*24)) % 17) % 17``
+    ``round(a*24)`` rounds to one frame when it comes out <= 1, otherwise the
+    count is raised to at least 5 and snapped to ``5 + 17k``.
+
+    ``min_seconds`` is the floor for the *conversion*, not the whole clip. A
+    shot may legitimately be shorter than a second, so the per-shot callers pass
+    ``1 / FRAMES_PER_SECOND`` instead of inheriting ``DURATION_MIN``: rounding a
+    22-frame shot up to one second used to rewrite it to 39 frames. The default
+    keeps every whole-clip caller byte-for-byte unchanged.
     """
     try:
         value = float(seconds)
@@ -391,8 +403,14 @@ def frames_for_duration(seconds: Any, *, max_seconds: int = DURATION_MAX) -> int
         value = float(DURATION_MIN)
     if not math.isfinite(value):
         value = float(DURATION_MIN)
-    value = min(max(value, float(DURATION_MIN)), float(max_seconds))
-    base = max(FRAME_BASE, _round_half_up(value * FRAMES_PER_SECOND))
+    value = min(max(value, float(min_seconds)), float(max_seconds))
+    base = _round_half_up(value * FRAMES_PER_SECOND)
+    # ``1`` is the one legal grid value below ``FRAME_BASE`` (see
+    # ``is_valid_frames``). A sub-second shot can round to one frame, and padding
+    # that up to 5 would still change the length the user asked for.
+    if base <= 1:
+        return 1
+    base = max(FRAME_BASE, base)
     return base + (FRAME_BASE - base % FRAME_STEP) % FRAME_STEP
 
 

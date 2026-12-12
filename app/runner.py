@@ -44,7 +44,13 @@ from .jobs import JobError, JobStore
 from .jobprobe import classify_line, parse_progress, stage_of
 from .spec import prepare_spec
 from .util import atomic_write_json, now_iso
-from .validate import ValidationContext, summarize, validate_spec
+from .validate import (
+    ValidationContext,
+    dedupe_issues,
+    notices_for_mode,
+    summarize,
+    validate_spec,
+)
 
 log = logging.getLogger(__name__)
 
@@ -231,7 +237,7 @@ class JobRunner:
         if failure_policy not in self.FAILURE_POLICIES:
             raise JobError(f"未知的失败策略：{failure_policy}", "JOB_POLICY_INVALID")
         prepared, notices = prepare_spec(spec)
-        self._assert_runnable(prepared, self._gate_notices(prepared, notices))
+        self._assert_runnable(prepared, notices_for_mode(prepared, notices))
 
         output_path = default_output_path(prepared)
         # The engine names the file itself when ``output.dir`` is empty, so this
@@ -264,74 +270,81 @@ class JobRunner:
         except pathalias.AliasError as exc:
             # The record already exists; leaving it queued would strand a job
             # that can never run.
-            self._policies.pop(job_id, None)
-            try:
-                self.store.delete(job_id)
-            except JobError:  # pragma: no cover - record was just created
-                pass
+            self._rollback_submit(job_id, None)
             raise JobError(f"无法准备中文路径的临时别名：{exc}", "JOB_ALIAS_FAILED") from exc
         runtime_spec = aliases.spec if aliases else prepared
         run_output = aliases.output if aliases else output_path
         is_storyboard = str(runtime_spec.get("mode") or "") == "storyboard"
-        if is_storyboard:
-            shots, shot_issues = storyboard_payload((runtime_spec.get("storyboard") or {}).get("shots"))
-            blockers = [item for item in shot_issues if item.get("level") == "block"]
-            if not shots or blockers:
-                detail = "；".join(f"{item['code']}: {item['message']}" for item in blockers[:3])
-                self._policies.pop(job_id, None)
-                try:
-                    self.store.delete(job_id)
-                except JobError:  # pragma: no cover - record was just created
-                    pass
-                # ``pathalias.plan()`` may already have created
-                # ``<scratch>/<job_id>``. The record is gone now, so the workspace
-                # has to be released here; the plan never reached ``update_plan``,
-                # hence it is passed explicitly instead of read back. The plan's
-                # own record is normally set, but fall back to the workspace path
-                # so a plan that linked nothing still cannot leak its directory.
-                abandoned = aliases.record if aliases else None
-                if aliases is not None and not abandoned:
-                    abandoned = {"root": str(aliases.workspace)}
-                self._cleanup_alias(job_id, abandoned)
-                raise JobError(
-                    "故事板没有可渲染的镜头" if not shots else "故事板有镜头未写好",
-                    "STORYBOARD_EMPTY",
-                    detail,
+        shots_path = root / "assets" / "storyboard.json"
+        # Everything below runs after ``store.create`` and the alias plan. A
+        # failure here must undo both, exactly like the refusal branch below:
+        # the record would otherwise stay ``queued`` with no worker entry, and
+        # ``pathalias.prune`` deliberately keeps workspaces whose record still
+        # exists, so ``<scratch>/<job_id>`` would leak forever.
+        try:
+            if is_storyboard:
+                shots, shot_issues = storyboard_payload(
+                    (runtime_spec.get("storyboard") or {}).get("shots")
                 )
-            shots_path = root / "assets" / "storyboard.json"
-            atomic_write_json(shots_path, shots)
-            argv = ["tela.exe", *build_storyboard_args(
-                runtime_spec,
-                storyboard_path=str(shots_path),
-                output_path=run_output,
-            )]
-        else:
-            argv = ["tela.exe", *build_args(
-                runtime_spec,
-                prompt_path=prompt_path,
-                negative_path=negative_path,
-                output_path=run_output,
-            )]
-        if extra_args:
-            argv.extend(extra_args)
-        # ``display`` stays honest: it is the command the user could paste into a
-        # terminal, so it keeps the real paths even when the engine runs against
-        # the ASCII stand-ins.
-        if is_storyboard:
-            shown = ["tela.exe", *build_storyboard_args(
-                prepared,
-                storyboard_path=str(root / "assets" / "storyboard.json"),
-                output_path=output_path,
-            )]
-        else:
-            shown = ["tela.exe", *build_args(
-                prepared,
-                prompt_path=prompt_path,
-                negative_path=negative_path,
-                output_path=output_path,
-            )]
-        if extra_args:
-            shown.extend(extra_args)
+                blockers = [item for item in shot_issues if item.get("level") == "block"]
+                if not shots or blockers:
+                    detail = "；".join(
+                        f"{item['code']}: {item['message']}" for item in blockers[:3]
+                    )
+                    # ``pathalias.plan()`` may already have created
+                    # ``<scratch>/<job_id>``. The record is gone now, so the
+                    # workspace has to be released here; the plan never reached
+                    # ``update_plan``, hence it is passed explicitly instead of
+                    # read back.
+                    self._rollback_submit(job_id, aliases)
+                    raise JobError(
+                        "故事板没有可渲染的镜头" if not shots else "故事板有镜头未写好",
+                        "STORYBOARD_EMPTY",
+                        detail,
+                    )
+                atomic_write_json(shots_path, shots)
+                argv = ["tela.exe", *build_storyboard_args(
+                    runtime_spec,
+                    storyboard_path=str(shots_path),
+                    output_path=run_output,
+                )]
+            else:
+                argv = ["tela.exe", *build_args(
+                    runtime_spec,
+                    prompt_path=prompt_path,
+                    negative_path=negative_path,
+                    output_path=run_output,
+                )]
+            if extra_args:
+                argv.extend(extra_args)
+            # ``display`` stays honest: it is the command the user could paste
+            # into a terminal, so it keeps the real paths even when the engine
+            # runs against the ASCII stand-ins.
+            if is_storyboard:
+                shown = ["tela.exe", *build_storyboard_args(
+                    prepared,
+                    storyboard_path=str(shots_path),
+                    output_path=output_path,
+                )]
+            else:
+                shown = ["tela.exe", *build_args(
+                    prepared,
+                    prompt_path=prompt_path,
+                    negative_path=negative_path,
+                    output_path=output_path,
+                )]
+            if extra_args:
+                shown.extend(extra_args)
+        except JobError:
+            # The refusal branch above already rolled everything back.
+            raise
+        except Exception as exc:
+            self._rollback_submit(job_id, aliases)
+            if is_storyboard:
+                message = f"无法写入镜头文件：{shots_path}"
+            else:
+                message = "无法准备渲染命令"
+            raise JobError(message, "JOB_SUBMIT_FAILED", str(exc)) from exc
         job = self.store.update_plan(
             job_id,
             argv=argv,
@@ -474,6 +487,26 @@ class JobRunner:
                 log.debug("ascii alias prune failed", exc_info=True)
         return root
 
+    def _rollback_submit(self, job_id: str, aliases: pathalias.AliasPlan | None) -> None:
+        """Undo a submit that failed after ``store.create``.
+
+        Drops the failure policy, the job record and the ASCII workspace the
+        alias plan may already have created. The record goes first because
+        ``pathalias.prune`` only collects workspaces whose job is gone.
+        """
+        self._policies.pop(job_id, None)
+        try:
+            self.store.delete(job_id)
+        except JobError:  # pragma: no cover - record was just created
+            pass
+        # ``pathalias.plan()`` may already have created ``<scratch>/<job_id>``.
+        # Its record is normally set, but fall back to the workspace path so a
+        # plan that linked nothing still cannot leak its directory.
+        abandoned = aliases.record if aliases else None
+        if aliases is not None and not abandoned:
+            abandoned = {"root": str(aliases.workspace)}
+        self._cleanup_alias(job_id, abandoned)
+
     def _cleanup_alias(self, job_id: str, record: dict[str, Any] | None = None) -> None:
         """Drop the job's ASCII workspace unless its only artefact lives there.
 
@@ -520,35 +553,6 @@ class JobRunner:
         except Exception:  # pragma: no cover - shell/COM dependent
             log.debug("taskbar finish failed", exc_info=True)
 
-    @staticmethod
-    def _dedupe_issues(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Collapse a finding that both the normalizer and a rule report.
-
-        ``prepare_spec`` returns notices and ``validate_spec`` re-derives the
-        storyboard shot findings, so the same problem can arrive twice; the
-        detail string (first three blockers) must not be crowded by duplicates.
-        """
-        seen: set[tuple[str, str, str]] = set()
-        result: list[dict[str, Any]] = []
-        for issue in issues:
-            key = (str(issue.get("code") or ""), str(issue.get("field") or ""), str(issue.get("message") or ""))
-            if key in seen:
-                continue
-            seen.add(key)
-            result.append(issue)
-        return result
-
-    # Notices that only make sense when the shots are actually rendered. Other
-    # modes keep ``storyboard.shots`` in the spec (it is part of the base shape),
-    # so a stale entry there must not block a render that ignores it.
-    _SHOT_NOTICE_PREFIX = "SHOT_"
-
-    def _gate_notices(self, spec: dict[str, Any], notices: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Notices that should gate this spec: shot findings only for storyboards."""
-        if str(spec.get("mode") or "") == "storyboard":
-            return list(notices)
-        return [item for item in notices if not str(item.get("code") or "").startswith(self._SHOT_NOTICE_PREFIX)]
-
     def _assert_runnable(self, spec: dict[str, Any], notices: list[dict[str, Any]] | None = None) -> None:
         if self._validation_context_provider is None:
             return
@@ -569,7 +573,7 @@ class JobRunner:
         # clean, so the only trace is its notice list; ignoring it let the engine
         # start with silently substituted values. Notices stay first because they
         # carry the ``field`` the UI focuses.
-        issues = self._dedupe_issues([*(notices or []), *validate_spec(spec, context)])
+        issues = dedupe_issues([*(notices or []), *validate_spec(spec, context)])
         summary = summarize(issues)
         if summary["block"]:
             blockers = [issue for issue in issues if issue.get("level") == "block"]

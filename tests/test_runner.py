@@ -1126,6 +1126,45 @@ def test_storyboard_refusal_releases_the_ascii_workspace(tmp_path: Path, fake_en
     assert leftovers == [], leftovers
 
 
+def test_storyboard_write_failure_rolls_back_the_queued_job(
+    tmp_path: Path, fake_engine: Path, monkeypatch
+) -> None:
+    """An ``OSError`` writing ``assets/storyboard.json`` must undo the submit.
+
+    The job record is created and the ASCII workspace planned *before* the shots
+    file is written. Letting the ``OSError`` escape stranded a ``queued`` job
+    with no worker entry, left its failure policy behind, and leaked
+    ``<scratch>/<job_id>`` — ``pathalias.prune`` keeps workspaces whose record
+    still exists, so nothing would ever collect it.
+    """
+    import app.runner as runner_module
+    from app.jobs import JobError
+
+    def boom(_path, _data) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(runner_module, "atomic_write_json", boom)
+    alias_root = tmp_path / "alias"
+    runner, store, _events, _out = _runner(tmp_path, fake_engine, alias_root=alias_root)
+    cn_out = tmp_path / "成片输出"
+    cn_out.mkdir()
+    spec = {
+        "mode": "storyboard",
+        "model": {"checkpoint": "h3.safetensors"},
+        "output": {"dir": str(cn_out), "frames": 73},
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a"}]},
+    }
+    with pytest.raises(JobError) as excinfo:
+        runner.submit(spec)
+    assert excinfo.value.code == "JOB_SUBMIT_FAILED"
+    assert "storyboard.json" in excinfo.value.message
+    # The queue is clean, the policy is gone and the workspace was released.
+    assert store.list() == []
+    assert runner._policies == {}
+    leftovers = [item.name for item in alias_root.glob("*")] if alias_root.is_dir() else []
+    assert leftovers == [], leftovers
+
+
 def test_non_render_subcommand_never_gets_the_preview_flags(
     tmp_path: Path, fake_engine: Path, monkeypatch
 ) -> None:
