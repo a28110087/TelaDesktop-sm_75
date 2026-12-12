@@ -91,6 +91,28 @@ def fake_engine(tmp_path: Path) -> Path:
     return script
 
 
+# Flags a real engine advertises for a default render. Storyboard tests need them
+# in ``ValidationContext.capabilities`` because rule 27 blocks any flag the
+# context does not list — a storyboard spec still emits the normal render flags
+# (``--width`` / ``--frames`` / ``--sampler`` ...), only ``--prompt`` is gone.
+_RENDER_FLAGS = [
+    "--audio",
+    "--cfg",
+    "--checkpoint",
+    "--crf",
+    "--frames",
+    "--height",
+    "--name",
+    "--pix-fmt",
+    "--prompt",
+    "--sampler",
+    "--seed",
+    "--shift",
+    "--steps",
+    "--width",
+]
+
+
 @pytest.fixture(autouse=True)
 def _stop_runners():
     """Every ``_runner`` starts a daemon worker; leaving it alive leaks threads
@@ -399,6 +421,48 @@ def test_storyboard_with_a_blank_shot_is_refused_before_the_engine_starts(
     # Refused before enqueue: no job record, no work handed to the engine.
     assert store.list() == []
     assert not [name for name, _ in events if name == "job.created"]
+
+
+def test_off_grid_shot_frames_are_refused_before_the_engine_starts(
+    tmp_path: Path, fake_engine: Path
+) -> None:
+    """``prepare_spec`` drops an off-grid shot ``frames``; only its notice says so.
+
+    The enqueue gate must surface that notice, otherwise the user's number is
+    silently replaced by the global ``--frames`` and the render starts.
+    """
+    from app.jobs import JobError
+    from app.validate import ValidationContext
+
+    runner, store, _events, out_dir = _runner(tmp_path, fake_engine, validation_context=ValidationContext())
+    spec = {
+        "mode": "storyboard",
+        "model": {"checkpoint": "h3.safetensors"},
+        "output": {"dir": str(out_dir), "frames": 73},
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a", "frames": 10}]},
+    }
+    with pytest.raises(JobError) as excinfo:
+        runner.submit(spec)
+    assert excinfo.value.code == "JOB_SPEC_BLOCKED"
+    assert "SHOT_FRAMES_OFF_GRID" in excinfo.value.detail
+    assert store.list() == []
+
+
+def test_info_notices_do_not_block_a_render(tmp_path: Path, fake_engine: Path) -> None:
+    """An info-level notice (a dropped field) must not refuse the job."""
+    from app.validate import ValidationContext
+
+    runner, store, _events, out_dir = _runner(tmp_path, fake_engine, validation_context=ValidationContext())
+    spec = {
+        "mode": "storyboard",
+        "model": {"checkpoint": "h3.safetensors"},
+        "output": {"dir": str(out_dir), "name": "board.mp4", "frames": 73},
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a", "prev": True}]},
+    }
+    job = runner.submit(spec)
+    done = _wait(store, job["id"])
+    # Accepted *and* rendered: the dropped ``prev`` key is only an info notice.
+    assert done["status"] == "succeeded", done.get("error")
 
 
 def test_validation_unavailable_fails_closed(tmp_path: Path, fake_engine: Path) -> None:
@@ -891,3 +955,106 @@ def test_cancelling_a_queued_job_releases_its_workspace(
     assert not Path(record["root"]).exists()
     runner.cancel(first["id"])
     _wait(store, first["id"], timeout=20)
+
+
+def test_storyboard_job_runs_with_shots_and_writes_the_json(tmp_path: Path, fake_engine: Path) -> None:
+    import json
+
+    from app.validate import ValidationContext
+
+    # A real engine advertises every flag its default render emits, not just
+    # ``--shots``; a bare ``["--shots"]`` list makes rule 27 block the spec for
+    # ``--prompt`` / ``--frames`` / ``--width`` ... before the storyboard branch.
+    caps = {"subcommands": ["render"], "flags": [*_RENDER_FLAGS, "--shots"]}
+    runner, store, _events, out_dir = _runner(
+        tmp_path, fake_engine, validation_context=ValidationContext(capabilities=caps)
+    )
+    spec = {
+        "mode": "storyboard",
+        "model": {"checkpoint": "h3.safetensors"},
+        "output": {"dir": str(out_dir), "name": "board.mp4", "frames": 73},
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a"}, {"prompt": "b", "frames": 22}]},
+    }
+    job = runner.submit(spec, title="板")
+    argv = job["argv"]
+    assert "--prompt" not in argv
+    assert argv[argv.index("--shots") + 1].endswith("assets\\storyboard.json")
+    payload = json.loads(
+        (store.job_dir(job["id"]) / "assets" / "storyboard.json").read_text(encoding="utf-8")
+    )
+    assert payload == [{"prompt": "a"}, {"prompt": "b", "frames": 22}]
+    _wait(store, job["id"])
+
+
+def test_storyboard_submit_is_refused_when_the_engine_lacks_shots(
+    tmp_path: Path, fake_engine: Path
+) -> None:
+    from app.jobs import JobError
+    from app.validate import ValidationContext
+
+    caps = {"subcommands": ["render"], "flags": ["--ref"]}
+    runner, _store, _events, out_dir = _runner(
+        tmp_path, fake_engine, validation_context=ValidationContext(capabilities=caps)
+    )
+    spec = {
+        "mode": "storyboard",
+        "model": {"checkpoint": "h3.safetensors"},
+        "output": {"dir": str(out_dir), "frames": 73},
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a"}]},
+    }
+    with pytest.raises(JobError) as excinfo:
+        runner.submit(spec)
+    assert excinfo.value.code in {"JOB_SPEC_BLOCKED", "JOB_STORYBOARD_UNSUPPORTED"}
+    assert "V30_STORYBOARD_UNSUPPORTED" in excinfo.value.detail
+
+
+def test_storyboard_never_gets_preview_flags_on_a_direct_engine_path(
+    tmp_path: Path, fake_engine: Path
+) -> None:
+    """``--preview`` is only advertised by ``tela render --help``.
+
+    The fake engine here ignores argv, so the assertion is on the built argv: a
+    storyboard body must still be a ``render`` invocation (it is), which is why
+    the runner only appends ``previewArgs`` when the body starts with render.
+    """
+    from app.validate import ValidationContext
+
+    # Same realistic flag set as the other storyboard tests: rule 27 blocks any
+    # flag the context does not advertise, and the default render emits all of
+    # ``_RENDER_FLAGS`` even when the shots come from ``--shots``.
+    caps = {"subcommands": ["render"], "flags": [*_RENDER_FLAGS, "--shots", "--preview"]}
+    store = JobStore(tmp_path / "jobs")
+    events: list[tuple[str, dict]] = []
+    bus = EventBus()
+    bus.publish = lambda event_type, data=None: (events.append((event_type, dict(data or {}))), _DummyEvent())[1]
+    out_dir = tmp_path / "out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    runner = JobRunner(
+        store=store,
+        bus=bus,
+        engine_provider=lambda: {
+            "exePath": sys.executable,
+            "version": "0.5.18",
+            "prefixArgs": [str(fake_engine)],
+            "previewArgs": ["--preview", "on"],
+        },
+        env_provider=lambda: {},
+        output_dir_provider=lambda: out_dir,
+        validation_context_provider=lambda: ValidationContext(capabilities=caps),
+    )
+    _LIVE_RUNNERS.append(runner)
+    spec = {
+        "mode": "storyboard",
+        "model": {"checkpoint": "h3.safetensors"},
+        "output": {"dir": str(out_dir), "frames": 73},
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a"}]},
+    }
+    job = runner.submit(spec)
+    assert job["argv"][1] == "render"
+
+
+def test_refmod_mode_gets_no_preview_args(tmp_path: Path, fake_engine: Path) -> None:
+    """A subcommand that is not ``render`` has no ``--preview``; appending it fails."""
+    runner, _store, _events, _out = _runner(tmp_path, fake_engine)
+    assert runner._preview_body(["refmod", "--ref", "a.png"]) == ["refmod", "--ref", "a.png"]
+    assert runner._preview_body(["render", "--ref", "a.png"]) == ["render", "--ref", "a.png"]

@@ -31,13 +31,19 @@ from . import notify as notify_module
 from . import nvsmi
 from . import pathalias
 from . import power
-from .command import build_args, default_output_path, format_command_line
+from .command import (
+    build_args,
+    build_storyboard_args,
+    default_output_path,
+    format_command_line,
+    storyboard_payload,
+)
 from .diagnose import diagnose, engine_missing, engine_unavailable
 from .events import EventBus
 from .jobs import JobError, JobStore
 from .jobprobe import classify_line, parse_progress, stage_of
 from .spec import prepare_spec
-from .util import now_iso
+from .util import atomic_write_json, now_iso
 from .validate import ValidationContext, summarize, validate_spec
 
 log = logging.getLogger(__name__)
@@ -224,8 +230,8 @@ class JobRunner:
     ) -> dict[str, Any]:
         if failure_policy not in self.FAILURE_POLICIES:
             raise JobError(f"未知的失败策略：{failure_policy}", "JOB_POLICY_INVALID")
-        prepared, _notices = prepare_spec(spec)
-        self._assert_runnable(prepared)
+        prepared, notices = prepare_spec(spec)
+        self._assert_runnable(prepared, notices)
 
         output_path = default_output_path(prepared)
         # The engine names the file itself when ``output.dir`` is empty, so this
@@ -266,23 +272,54 @@ class JobRunner:
             raise JobError(f"无法准备中文路径的临时别名：{exc}", "JOB_ALIAS_FAILED") from exc
         runtime_spec = aliases.spec if aliases else prepared
         run_output = aliases.output if aliases else output_path
-        argv = ["tela.exe", *build_args(
-            runtime_spec,
-            prompt_path=prompt_path,
-            negative_path=negative_path,
-            output_path=run_output,
-        )]
+        is_storyboard = str(runtime_spec.get("mode") or "") == "storyboard"
+        if is_storyboard:
+            shots, shot_issues = storyboard_payload((runtime_spec.get("storyboard") or {}).get("shots"))
+            blockers = [item for item in shot_issues if item.get("level") == "block"]
+            if not shots or blockers:
+                detail = "；".join(f"{item['code']}: {item['message']}" for item in blockers[:3])
+                self._policies.pop(job_id, None)
+                try:
+                    self.store.delete(job_id)
+                except JobError:  # pragma: no cover - record was just created
+                    pass
+                raise JobError(
+                    "故事板没有可渲染的镜头" if not shots else "故事板有镜头未写好",
+                    "STORYBOARD_EMPTY",
+                    detail,
+                )
+            shots_path = root / "assets" / "storyboard.json"
+            atomic_write_json(shots_path, shots)
+            argv = ["tela.exe", *build_storyboard_args(
+                runtime_spec,
+                storyboard_path=str(shots_path),
+                output_path=run_output,
+            )]
+        else:
+            argv = ["tela.exe", *build_args(
+                runtime_spec,
+                prompt_path=prompt_path,
+                negative_path=negative_path,
+                output_path=run_output,
+            )]
         if extra_args:
             argv.extend(extra_args)
         # ``display`` stays honest: it is the command the user could paste into a
         # terminal, so it keeps the real paths even when the engine runs against
         # the ASCII stand-ins.
-        shown = ["tela.exe", *build_args(
-            prepared,
-            prompt_path=prompt_path,
-            negative_path=negative_path,
-            output_path=output_path,
-        )]
+        if is_storyboard:
+            shown = ["tela.exe", *build_storyboard_args(
+                prepared,
+                storyboard_path=str(root / "assets" / "storyboard.json"),
+                output_path=output_path,
+            )]
+        else:
+            shown = ["tela.exe", *build_args(
+                prepared,
+                prompt_path=prompt_path,
+                negative_path=negative_path,
+                output_path=output_path,
+            )]
         if extra_args:
             shown.extend(extra_args)
         job = self.store.update_plan(
@@ -469,7 +506,25 @@ class JobRunner:
         except Exception:  # pragma: no cover - shell/COM dependent
             log.debug("taskbar finish failed", exc_info=True)
 
-    def _assert_runnable(self, spec: dict[str, Any]) -> None:
+    @staticmethod
+    def _dedupe_issues(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Collapse a finding that both the normalizer and a rule report.
+
+        ``prepare_spec`` returns notices and ``validate_spec`` re-derives the
+        storyboard shot findings, so the same problem can arrive twice; the
+        detail string (first three blockers) must not be crowded by duplicates.
+        """
+        seen: set[tuple[str, str, str]] = set()
+        result: list[dict[str, Any]] = []
+        for issue in issues:
+            key = (str(issue.get("code") or ""), str(issue.get("field") or ""), str(issue.get("message") or ""))
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append(issue)
+        return result
+
+    def _assert_runnable(self, spec: dict[str, Any], notices: list[dict[str, Any]] | None = None) -> None:
         if self._validation_context_provider is None:
             return
         try:
@@ -484,7 +539,12 @@ class JobRunner:
                 "JOB_VALIDATION_UNAVAILABLE",
                 str(exc),
             ) from exc
-        issues = validate_spec(spec, context)
+        # ``prepare_spec`` drops or rewrites parts of the user's spec (an off-grid
+        # shot ``frames``, an unsupported shot key). The resulting spec validates
+        # clean, so the only trace is its notice list; ignoring it let the engine
+        # start with silently substituted values. Notices stay first because they
+        # carry the ``field`` the UI focuses.
+        issues = self._dedupe_issues([*(notices or []), *validate_spec(spec, context)])
         summary = summarize(issues)
         if summary["block"]:
             blockers = [issue for issue in issues if issue.get("level") == "block"]
@@ -542,6 +602,15 @@ class JobRunner:
                 if status == "failed" and policy == "stop":
                     self._fail_batch()
 
+    @staticmethod
+    def _preview_body(body: list[str]) -> list[str]:
+        """Hook for subcommand-specific argv shaping; body passes through today.
+
+        Kept separate from the call site so the render-only ``previewArgs``
+        decision lives next to ``_run_one`` and cannot drift into ``submit``.
+        """
+        return body
+
     def _run_one(self, job_id: str) -> None:
         # The id can still be sitting in the queue after its record was already
         # finished — a batch under the ``stop`` policy cancels the remaining jobs
@@ -579,11 +648,14 @@ class JobRunner:
         # fake engine in tests swaps in its own interpreter + script prefix.
         stored_argv = list(job.get("argv") or [])
         body = stored_argv[1:] if stored_argv else []
-        argv = [str(engine.get("exePath")), *list(engine.get("prefixArgs") or []), *body]
+        body = self._preview_body(body)
+        extra = list(engine.get("previewArgs") or []) if body[:1] == ["render"] else []
         # Force the HUD on: with a pipe (no TTY) ``auto`` prints no progress at
         # all, while ``on`` yields ``step n/m`` frames that jobprobe can read.
         # runner.handle_line strips the ANSI/block frames before logging.
-        argv.extend(engine.get("previewArgs") or [])
+        # ``--preview`` is advertised only by the render subcommand, so a future
+        # ``refmod`` body must not get it.
+        argv = [str(engine.get("exePath")), *list(engine.get("prefixArgs") or []), *body, *extra]
         if engine.get("extraArgs"):
             argv.extend(engine["extraArgs"])
 
