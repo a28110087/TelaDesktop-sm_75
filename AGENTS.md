@@ -8,7 +8,7 @@
 4. `design.md` —— 架构、数据布局、引擎安装算法与 M0–M6 里程碑（约 112 KB，建议用 `grep` + 分段 `read`）。
 5. `features.md` —— 产品功能清单与 MVP 边界。
 
-当前仓库处于 **M0–M4 已交付、M5 的故事板编辑器已交付**，版本 **`0.6.0`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+当前仓库处于 **M0–M4 已交付、M5 的故事板编辑器已交付（`0.6.1`）**，版本 **`0.6.1`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
 
 ---
 
@@ -17,20 +17,20 @@
 > 逐条交付记录、历史验证日志与每次构建的细节已归档到 `docs/history.md`。
 > 这里只保留「现在是怎样」和必须遵守的约束。
 
-- 应用版本：`0.6.0`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。
+- 应用版本：`0.6.1`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。
 - 已完成（M0–M4 + M5 故事板；逐条细节见 `docs/history.md`）：
   - **M0 外壳**：WebView2 桌面壳（失败降级到浏览器）、FastAPI 本地 API（会话 Cookie / Origin 白名单 / CSP / 单实例 / 日志 / SSE）、GPU 与 `tela doctor --json` 检测、设置与诊断包、PyInstaller onedir + NSIS 安装包。
   - **M1 建模与运行**：Spec 归一化与硬约束校验、`#/generate` 工作台（素材槽 / 六段式提示词 / 参数 / 校验 / 命令预览 / 草稿）、串行 JobRunner（子进程 + Job Object + 取消兜底）、`#/queue` 队列与失败诊断、`#/library` 作品库索引与一键复现。
   - **M2 资产与体验**：`#/assets` 模型扫描与缺失提示、引擎互斥（有任务运行时 409）、显存/耗时预估、批量 seed、任务通知、阻止休眠、记住上次页面、`.ps1`/`.bat` 命令导出。
   - **M3 下载中心**：清单驱动的模型下载（Range 续传 / 并发 2 / 暂停 / 镜像切换）、ComfyUI 目录只读复用、模型文件导入 / 删除（回收站）/ 移动 / 缓存清理。
   - **M4 模式与批量**：输出文件名模板（规则 29）、批量矩阵（seed × 步数 × 采样器 × 尺寸 × CFG，上限 50）、逐 job 失败策略、队列导入导出、配方库与 5 个内置示例、`#/presets` 页、按模式的空素材引导。
-  - **M5 故事板（已交付，`0.6.0`）**：`#/tools` 工具页（故事板可用；RefMod 标「下一阶段」、局部重绘·FaceFix 标「后续」，均为禁用占位）+ `#/tools/storyboard/<id>` 全页编辑器（镜头卡片 / 时间轴 / 三种时长模式 / 导入导出 `storyboard.json` / 整板一次渲染）、规则 **30**（`V30`，规则总数 29 → 30）、`app/tools.py` 的 `StoryboardStore`（`config/storyboards/<id>.json`）、8 条 `/api/storyboards*` 端点。**不做镜间首尾帧串接**（引擎 0.5.18 不认 `prev`）。
+  - **M5 故事板（已交付，`0.6.0`，`0.6.1` 补 LoRA / 步数 / 画幅）**：`#/tools` 工具页（故事板可用；RefMod 标「下一阶段」、局部重绘·FaceFix 标「后续」，均为禁用占位）+ `#/tools/storyboard/<id>` 全页编辑器（镜头卡片 / 时间轴 / 三种时长模式 / 导入导出 `storyboard.json` / 整板一次渲染）、规则 **30**（`V30`，规则总数 29 → 30）、`app/tools.py` 的 `StoryboardStore`（`config/storyboards/<id>.json`）、8 条 `/api/storyboards*` 端点。**不做镜间首尾帧串接**（引擎 0.5.18 不认 `prev`）。
   - 仍未做：`tela serve` 控制台（`#/soon/serve`）、RefMod 向导（顺延到下一个里程碑）、局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入。
-- 验证状态（最近一次，`0.6.0`，2026-12-12）：`pytest` **781 passed**、`tsc --noEmit` 通过（0 退出码）、`pnpm build` 通过（`index-BUTxl0Hj.js` 585.69 kB / `index-Na3cHplz.css` 74.69 kB）、`build.ps1 -SkipWeb` 打包 + 冒烟通过（44.9 MB / 21.5 MB，22,499,458 字节）。**打包产物 headless 实测**：八条 `/api/storyboards*` 端点全部正常（`limits` = `maxShots 100` / `defaultFrames 73`，`preflight` 的 `totalFrames 146` + `frameMode "sum"`，建板 / 列表 / 导入 / 删除均 200）。真实引擎（tela 0.5.18）跑通中文素材 + 中文输出目录出片，并复现/修复了输出目录枚举导致的 Win32 1113（见 §9）；另用 0.5.19 复现并兜住了它的 `activeCodePage` 缺陷（`app/nvsmi.py`，见 §9）。**故事板真机验证发现 0.5.18 的 `--shots` 还有第三条 1113（中文镜头提示词，按文本确定性地触发），应用侧修不了，已单列 `JOB_SHOTS_PROMPT_CODEPAGE` 并写进 §9**。沙箱里怎么跑见 §8。
-- 产物（最近一次打包：2026-12-12 22:32，**`0.6.0`**；`-SkipWeb`，未内置引擎；含本轮全部修复：镜头回滚、亚秒时长、`prompt_neg`、工作台移除故事板模式、`JOB_SHOTS_PROMPT_CODEPAGE` 诊断）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（44.9 MB，FileVersion/ProductVersion 均为 `0.6.0`）。
-  - `dist\TelaDesktop-Setup-0.6.0.exe` —— NSIS 安装包（21.5 MB，22,499,458 字节）。
-  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.6.0.exe` —— 工作区外的发布副本。
+- 验证状态（最近一次，`0.6.1`，2026-12-12）：`pytest` **781 passed**、`tsc --noEmit` 通过（0 退出码）、`pnpm build` 通过（`index-DdpPoMNx.js` 591.23 kB / `index-DXUoHwL4.css` 74.76 kB）、`build.ps1 -SkipWeb` 打包 + 冒烟通过（44.9 MB / 21.5 MB，22,502,329 字节）。**打包产物 headless 实测**：八条 `/api/storyboards*` 端点全部正常（`limits` = `maxShots 100` / `defaultFrames 73`，`preflight` 的 `totalFrames 146` + `frameMode "sum"`，建板 / 列表 / 导入 / 删除均 200）。真实引擎（tela 0.5.18）跑通中文素材 + 中文输出目录出片，并复现/修复了输出目录枚举导致的 Win32 1113（见 §9）；另用 0.5.19 复现并兜住了它的 `activeCodePage` 缺陷（`app/nvsmi.py`，见 §9）。**故事板真机验证发现 0.5.18 的 `--shots` 还有第三条 1113（中文镜头提示词，按文本确定性地触发），应用侧修不了，已单列 `JOB_SHOTS_PROMPT_CODEPAGE` 并写进 §9**。沙箱里怎么跑见 §8。
+- 产物（最近一次打包：2026-12-12 22:56，**`0.6.1`**；`-SkipWeb`，未内置引擎；含 `0.6.0` 的全部修复，外加作品库首次进入自动扫描、故事板 LoRA / 采样步数 / 画幅比例 / 分辨率、引擎版本改为读运行时）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（44.9 MB，FileVersion/ProductVersion 均为 `0.6.1`）。
+  - `dist\TelaDesktop-Setup-0.6.1.exe` —— NSIS 安装包（21.5 MB，22,502,329 字节）。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.6.1.exe` —— 工作区外的发布副本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 
@@ -484,6 +484,13 @@ pnpm build
   - 诊断码 `JOB_SHOTS_PROMPT_CODEPAGE`，由 `diagnose(..., mode="storyboard")` 分流，顺序是：取消码 → `JOB_ENGINE_CODEPAGE`（0.5.19 的 manifest 缺陷）→ `JOB_SHOTS_PROMPT_CODEPAGE` → `RULES`（含 `JOB_PATH_UNENCODABLE`）。0.5.19 那条排在前面，是因为它是另一个已确认的上游缺陷、补救是**回滚引擎**，不能被改标成「改提示词」。`runner._run_one` 必须把 `job.get("mode")` 传进 `diagnose`——漏传就退回旧的 `JOB_PATH_UNENCODABLE`。
   - **应用侧修不了**，也没有已知的 flag / 环境变量能绕开（这是引擎读取 `--shots` 文件时的内部问题）。补救只有三条：升级到已修复的引擎；把故事板拆成单镜、在工作台（`#/generate`）逐镜渲染（`--prompt` 同一段文字正常）；调整提示词措辞重试（实测改几个字就可能通过）。
   - 结论：**0.5.18 上的故事板编辑器对中文镜头提示词还不是完全可用**，文档与界面都按「已知引擎缺陷」写，不要说成已解决。
+- **不要用 PowerShell `Set-Content` 回写含非 ASCII 的源文件**（2026-12-12 踩过）：改
+  `app/__init__.py` 的版本号时，`(Get-Content -Raw) -replace … | Set-Content` 把文档字符串里的
+  破折号 `—` 写成了非法字节，于是 PyInstaller 报 `Sytnax error while compiling app\__init__.py`、
+  冒烟测试直接 `ModuleNotFoundError: No module named 'app'`——产物能"打包成功"但根本起不来。
+  正确做法：`git show HEAD:<path>` 取原始字节 → 在 `bytes` 上替换 → 整体写回，改完用
+  `python -c "import app"` / `compile(bytes, …)` 验证。`build.ps1` / `installer.nsi` 同理，
+  还必须顺带保住 UTF-8 BOM（见 §5.5）。
 - **下载中心（M3）已做**：清单驱动、整文件 Range 续传、2 文件并发、暂停 / 继续 / 取消、ETag / SHA256 校验与镜像切换都在。仍然**没有**：离线 zip 导入、每文件多连接分段下载、推荐包的手动「切换并下载」以外的体积差对比。清单里的 `sizeBytes` 是近似值，真实大小以 `Content-Length` 为准；`sha256` 为空时只校验大小，结果里记 `verified: "size"`，不要把它描述成「已校验完整性」。
 - 下载的 `.part` / `.part.json` 在 `data_root()/downloads`，**不能**放进模型根：扫描是递归的，半截文件会被当成模型列出来。续传只在同一 `/resolve/...` 尾巴下进行，repo / revision 变了就丢弃重下；服务器用 `200` 回应 `Range` 时必须清空重下，否则会拼出损坏文件。
 - 暂停 / 取消直接由 worker 线程在每次 read 后检查；dispatch 层（`_maybe_kill_unaware`）只在「该 worker 还没写过任何字节」时才用 `PyThreadState_SetAsyncExc` 强杀，写过的部分必须让 worker 自己收尾，否则重新续传可能拼在撕裂的 `.part` 上。

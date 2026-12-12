@@ -173,6 +173,39 @@
   否则 PowerShell 按 CP936 解析中文注释、直接语法错误。
 - 没有新增前端单测（项目仍无 Vitest），不声称有。
 
+### 0.12 0.6.1（2026-12-12）· 三项体验优化
+
+- **作品库首次进入自动扫描**：`#/library` 挂载时打一次 `POST /api/library/scan`，之后失效
+  `["library"]` 查询。用**模块级一次性标志**（每会话一次）而不是每次挂载都扫——每次挂载重扫会把
+  用户刚移除（未删文件）的作品重新加回列表，这正是列表查询刻意不做 per-request rescan 的原因。
+  扫描本身不弹 toast，失败也静默：列表照常渲染，右上角「重新扫描」仍是手动入口。
+- **故事板补 LoRA / 采样步数 / 画幅比例与分辨率**：右侧新增两个编辑区。
+  - `ModelCard`：LoRA 列表（路径 / 强度 / 模式 `fold|branch|ref|none`，可增删）。选项解析规则
+    与工作台完全一致（同根且直接在角色目录才用裸文件名，否则绝对路径），因为 `--lora` 与
+    `--checkpoint` 走同一套引擎解析；`roleOptions()` 抽出来供 diffusion / lora 共用。
+  - `RenderCard`：采样步数（1–100）、画幅比例、分辨率预算（MP），宽高按 `dimensionsFor()`
+    推导并吸附 32 的倍数后写进 `output.width/height`；同时删掉遗留的 `output.size`，
+    否则后端会优先用它。
+  - 这两组值都并入自动保存的 `saveSignature`（`loras` / `steps` / `aspect` / `megapixels`），
+    否则改了 LoRA 或步数仍显示「已保存」，下一次保存会把它丢掉。
+  - 侧栏从 320px 加宽到 360px，并给 `.storyboard-side .lora-row` 一组更紧的列宽——工作台的
+    `1fr 76px 96px 30px` 在侧栏里会把路径下拉框压到读不出文件名。
+  - 实测 argv：`--steps 33`、`--lora style.safetensors:0.7:branch`、
+    `9:16 @ 1.5MP → --width 928 --height 1632`。
+- **故事板顶部说明的引擎版本读运行时**：原来硬编码「tela 0.5.18」，用户更新或链接别的引擎后就是错的。
+  改为 `useEngine()` 的 `active.version`，未检测到引擎时显示「引擎版本未知」。
+  同时把「0.5.18 的 `--shots` 中文提示词缺陷」那段提示改为**仅在该版本（或版本未知）时显示**，
+  不再对新引擎宣称一个没测过的缺陷。
+- **构建**（完整权限，2026-12-12 22:56）：`pytest` **781 passed**、`tsc` 0、
+  `pnpm build` 通过（`index-DdpPoMNx.js` 591.23 kB / `index-DXUoHwL4.css` 74.76 kB）、
+  `build.ps1 -SkipWeb` 打包 + 冒烟通过；产物 `FileVersion`/`ProductVersion` 均为 `0.6.1`，
+  安装包 `dist\TelaDesktop-Setup-0.6.1.exe`（22,502,329 字节），发布副本同步到
+  `F:\TelaStudio-发布`。冻结产物 headless 实测：`/api/health` = `0.6.1`，八条故事板端点全部正常。
+- **踩坑（已写进 AGENTS §9）**：用 PowerShell `Set-Content` 改 `app/__init__.py` 的版本号，把文档字符串里的
+  破折号 `—` 写成了非法字节，PyInstaller 报 `Sytnax error while compiling app\__init__.py`、
+  冒烟测试 `ModuleNotFoundError: No module named 'app'`。**改含非 ASCII 的源文件必须走字节级替换**
+  （`git show HEAD:<path>` 取原始字节 → 替换 → 整体写回），不要用 `Set-Content` / `-replace` 回写文本。
+
 ### 0.9 产物（2026-12-12 22:32，**`0.6.0`**；`-SkipWeb`，未内置引擎）
 
 - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（44.9 MB，FileVersion/ProductVersion 均为 `0.6.0`）。
