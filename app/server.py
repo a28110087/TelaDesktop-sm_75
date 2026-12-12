@@ -65,7 +65,14 @@ from .runner import JobRunner
 from .services import EngineService
 from .thumbs import cached_thumb
 from .spec import DEFAULT_MODE, MODE_META, SPEC_VERSION, SpecError, default_spec, prepare_spec
-from .validate import ValidationContext, summarize, validate_spec, window_plan
+from .tools import StoryboardError, StoryboardStore
+from .validate import (
+    ValidationContext,
+    storyboard_totals,
+    summarize,
+    validate_spec,
+    window_plan,
+)
 from .util import (
     atomic_write_json,
     atomic_write_text,
@@ -156,6 +163,13 @@ class DraftPayload(BaseModel):
 class PresetPayload(BaseModel):
     id: str = ""
     title: str = ""
+    spec: dict[str, Any] = Field(default_factory=dict)
+
+
+class StoryboardPayload(BaseModel):
+    id: str = ""
+    title: str = ""
+    shots: list[Any] = Field(default_factory=list)
     spec: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -250,7 +264,18 @@ def _status_for(code: str) -> int:
         return 401
     if code in {"ACCESS_LOCKED"}:
         return 429
-    if code in {"MODEL_IDS_EMPTY", "JOB_BATCH_TOO_LARGE", "JOB_BATCH_INVALID", "ENGINE_GPU_UNSUPPORTED"}:
+    if code in {
+        "MODEL_IDS_EMPTY",
+        "JOB_BATCH_TOO_LARGE",
+        "JOB_BATCH_INVALID",
+        "ENGINE_GPU_UNSUPPORTED",
+        # Storyboard problems are all fixable by editing the board.
+        "STORYBOARD_ID_INVALID",
+        "STORYBOARD_TOO_LARGE",
+        "STORYBOARD_SPEC_INVALID",
+        "STORYBOARD_EMPTY",
+        "JOB_STORYBOARD_UNSUPPORTED",
+    }:
         return 400
     if code in {"MODEL_EXISTS"}:
         return 409
@@ -272,6 +297,7 @@ def _status_for(code: str) -> int:
         "PRESET_NOT_FOUND",
         "JOB_NOT_FOUND",
         "LIBRARY_NOT_FOUND",
+        "STORYBOARD_NOT_FOUND",
         # An empty queue is a "nothing there" answer, not a malformed request.
         "QUEUE_EMPTY",
     }:
@@ -541,6 +567,7 @@ class AppContext:
         self.models = ModelCatalog(settings.model_roots)
         self.drafts = DraftStore(paths.config_dir() / "specs")
         self.presets = PresetStore(paths.config_dir() / "presets")
+        self.storyboards = StoryboardStore(paths.config_dir() / "storyboards")
         self.media = MediaGuard()
         # ``jobs_root`` is injectable so tests can isolate their data directory
         # without relying on process-wide env vars.
@@ -1000,6 +1027,12 @@ def create_app(ctx: AppContext) -> FastAPI:
 
     @app.exception_handler(PresetError)
     async def preset_error_handler(_request: Request, exc: PresetError):
+        return JSONResponse(
+            _error_payload(exc.code, exc.message, ""), status_code=_status_for(exc.code)
+        )
+
+    @app.exception_handler(StoryboardError)
+    async def storyboard_error_handler(_request: Request, exc: StoryboardError):
         return JSONResponse(
             _error_payload(exc.code, exc.message, ""), status_code=_status_for(exc.code)
         )
@@ -1600,6 +1633,79 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def presets_delete(preset_id: str) -> dict[str, Any]:
         await run_in_threadpool(ctx.presets.delete, preset_id)
         return {"ok": True, "id": preset_id}
+
+    # ------------------------------------------------------------------
+    # storyboards（M5）
+    # ------------------------------------------------------------------
+    @app.get("/api/storyboards")
+    async def storyboards_list() -> dict[str, Any]:
+        return {"storyboards": await run_in_threadpool(ctx.storyboards.list)}
+
+    @app.get("/api/storyboards/{storyboard_id}")
+    async def storyboards_get(storyboard_id: str) -> dict[str, Any]:
+        return {"storyboard": await run_in_threadpool(ctx.storyboards.load, storyboard_id)}
+
+    @app.post("/api/storyboards")
+    async def storyboards_save(payload: StoryboardPayload) -> dict[str, Any]:
+        # Same contract as a draft or preset: normalized before it is written, so
+        # everything on disk is renderable.
+        board = await run_in_threadpool(
+            ctx.storyboards.save,
+            payload.id or None,
+            payload.title,
+            payload.shots,
+            payload.spec,
+        )
+        return {"storyboard": board}
+
+    @app.delete("/api/storyboards/{storyboard_id}")
+    async def storyboards_delete(storyboard_id: str) -> dict[str, Any]:
+        await run_in_threadpool(ctx.storyboards.delete, storyboard_id)
+        return {"ok": True, "id": storyboard_id}
+
+    @app.post("/api/storyboards/preflight")
+    async def storyboards_preflight(payload: SpecPayload) -> dict[str, Any]:
+        """Validate without enqueueing.
+
+        ``totalFrames`` is a *sum over shots*, not something tela reports: its
+        dry-run echoes the global ``--frames`` (or 0) for a ``--shots`` render,
+        so the progress total has to be estimated here and labelled as such.
+        """
+        raw = payload.spec if payload.spec else {"mode": "storyboard"}
+        spec, issues = prepare_spec({**raw, "mode": "storyboard"})
+        context = await _validation_context(spec)
+        issues.extend(validate_spec(spec, context))
+        issues = _dedupe_issues(issues)
+        total_frames, total_seconds, per_shot = storyboard_totals(spec)
+        estimate_input = json.loads(json.dumps(spec))
+        estimate_input["output"]["frames"] = max(1, total_frames)
+        return {
+            "spec": spec,
+            "shots": (spec.get("storyboard") or {}).get("shots") or [],
+            "shotFrames": per_shot,
+            "totalFrames": total_frames,
+            "totalSeconds": round(total_seconds, 3),
+            "frameMode": "sum",
+            "issues": issues,
+            "summary": summarize(issues),
+            "estimate": estimate_job(
+                estimate_input,
+                vram_limit_mb=_vram_limit_mb(ctx),
+                gpu_supported=_gpu_supported(ctx),
+            ),
+        }
+
+    @app.post("/api/storyboards/{storyboard_id}/submit")
+    async def storyboards_submit(storyboard_id: str) -> dict[str, Any]:
+        board = await run_in_threadpool(ctx.storyboards.load, storyboard_id)
+        shots = board.get("shots") or []
+        if not shots:
+            raise StoryboardError("故事板还没有镜头", "STORYBOARD_EMPTY")
+        spec = await run_in_threadpool(prepare_spec, board["spec"])
+        job = await run_in_threadpool(
+            lambda: ctx.runner.submit(spec[0], title=board["title"], extra_args=None)
+        )
+        return {"job": job}
 
     # ------------------------------------------------------------------
     # drafts / media

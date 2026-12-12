@@ -511,3 +511,71 @@ def test_download_proxy_round_trips_and_reaches_the_engine_env(app_env) -> None:
     assert "HTTP_PROXY" not in cleared["env"]
     assert "HTTPS_PROXY" not in cleared["env"]
 
+
+SHOTS_SPEC = {
+    "mode": "storyboard",
+    "model": {"checkpoint": "h3.safetensors"},
+    "output": {"dir": "D:/out", "frames": 73},
+    "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a"}, {"prompt": "b"}]},
+}
+
+
+def test_storyboard_crud_round_trip(app_env) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    assert client.get("/api/storyboards").json() == {"storyboards": []}
+    created = client.post(
+        "/api/storyboards", json={"title": "第一块", "shots": [{"prompt": "a"}, {"prompt": "b"}], "spec": SHOTS_SPEC}
+    )
+    assert created.status_code == 200
+    board = created.json()["storyboard"]
+    assert board["title"] == "第一块"
+    assert board["shotCount"] == 2
+    looked_up = client.get(f"/api/storyboards/{board['id']}").json()["storyboard"]
+    assert looked_up["shots"] == [{"prompt": "a"}, {"prompt": "b"}]
+    assert client.get("/api/storyboards").json()["storyboards"][0]["id"] == board["id"]
+    assert client.delete(f"/api/storyboards/{board['id']}").json() == {"ok": True, "id": board["id"]}
+    assert client.get(f"/api/storyboards/{board['id']}").status_code == 404
+
+
+def test_storyboard_unknown_id_is_404_with_code(app_env) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    response = client.get("/api/storyboards/sb-missing")
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "STORYBOARD_NOT_FOUND"
+
+
+def test_storyboard_bad_id_is_400(app_env) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    response = client.get("/api/storyboards/Upper")
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "STORYBOARD_ID_INVALID"
+
+
+def test_storyboard_preflight_sums_frames_and_reports_issues(app_env) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    payload = client.post("/api/storyboards/preflight", json={"spec": SHOTS_SPEC}).json()
+    assert payload["frameMode"] == "sum"
+    assert payload["totalFrames"] == 146
+    assert payload["shots"] == [{"prompt": "a"}, {"prompt": "b"}]
+    assert "issues" in payload and "estimate" in payload
+
+
+def test_storyboard_preflight_flags_an_empty_board(app_env) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    spec = {**SHOTS_SPEC, "storyboard": {"source": "inline", "filePath": "", "shots": []}}
+    payload = client.post("/api/storyboards/preflight", json={"spec": spec}).json()
+    assert payload["summary"]["ok"] is False
+    assert any(item["code"] == "V30_STORYBOARD_SHOTS" for item in payload["issues"])
+
+
+def test_storyboard_submit_requires_a_saved_board(app_env) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    response = client.post("/api/storyboards/sb-missing/submit")
+    assert response.status_code == 404
+
