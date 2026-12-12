@@ -1,8 +1,8 @@
-import { AlertTriangle, RotateCcw } from "lucide-react";
+import { AlertTriangle, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useMemo, type Dispatch, type SetStateAction } from "react";
 import { useModels } from "../../lib/queries";
-import type { ModelCatalog, ModelEntry, Spec } from "../../lib/types";
-import { Badge, IconButton, Input, Select, Tooltip } from "../ui";
+import type { LoraMode, ModelCatalog, ModelEntry, Spec, SpecLora } from "../../lib/types";
+import { Badge, Button, IconButton, Input, Select, Tooltip } from "../ui";
 
 /** One row of the checkpoint `<select>`: the value the engine gets, plus a label. */
 export interface CheckpointOption {
@@ -32,9 +32,18 @@ export interface CheckpointOption {
  * the compare is against the path relative to that directory.
  */
 export function diffusionOptions(catalog: ModelCatalog | undefined): CheckpointOption[] {
+  return roleOptions(catalog, "diffusion");
+}
+
+/**
+ * Options for one model role. Same resolution rule as `diffusionOptions`, plus
+ * the DiT-only "engine cannot load it" flag — a LoRA is never inspected that
+ * way, so it always reports `broken: false`.
+ */
+export function roleOptions(catalog: ModelCatalog | undefined, role: string): CheckpointOption[] {
   if (!catalog) return [];
   const primaryRoot = catalog.root ?? "";
-  return (catalog.roles.diffusion ?? []).map((entry: ModelEntry) => {
+  return (catalog.roles[role] ?? []).map((entry: ModelEntry) => {
     const sameRoot = !primaryRoot || entry.root === primaryRoot;
     const cut = entry.relPath.indexOf("/");
     const inner = cut >= 0 ? entry.relPath.slice(cut + 1) : entry.name;
@@ -95,7 +104,9 @@ export function ModelCard({
   const modelsQuery = useModels();
   const catalog = modelsQuery.data?.models;
   const options = useMemo(() => diffusionOptions(catalog), [catalog]);
+  const loraOptions = useMemo(() => roleOptions(catalog, "lora"), [catalog]);
   const diffusion = catalog?.roles.diffusion ?? [];
+  const loras = spec.model?.loras ?? [];
   const checkpoint = (spec.model?.checkpoint ?? "").trim();
   const preset = (spec.model?.preset ?? "").trim();
   // A preset also satisfies the backend requirement (`missing_models` in
@@ -113,6 +124,28 @@ export function ModelCard({
       ...prev,
       model: { ...(prev.model ?? {}), preset: value } as unknown as Spec["model"],
     }));
+
+  /** Replace one LoRA row; `patch` of `null` removes it. */
+  const setLora = (index: number, patch: Partial<SpecLora> | null) =>
+    onChange((prev) => {
+      const next = [...((prev.model?.loras ?? []) as SpecLora[])];
+      if (patch === null) next.splice(index, 1);
+      else next[index] = { ...next[index], ...patch };
+      return { ...prev, model: { ...(prev.model ?? {}), loras: next } as unknown as Spec["model"] };
+    });
+
+  const addLora = () => {
+    // Seed with a real file: the backend drops an entry with an empty path, so
+    // pushing `{ path: "" }` made the row vanish until the user picked twice.
+    const first = loraOptions.find((option) => !option.broken)?.value ?? "";
+    onChange((prev) => ({
+      ...prev,
+      model: {
+        ...(prev.model ?? {}),
+        loras: [...((prev.model?.loras ?? []) as SpecLora[]), { path: first, strength: 1 }],
+      } as unknown as Spec["model"],
+    }));
+  };
 
   return (
     <section className="form-block">
@@ -165,6 +198,79 @@ export function ModelCard({
           spellCheck={false}
         />
       </label>
+
+      <div className="field" data-field="model.loras">
+        <div className="field-head">
+          <span className="field-label">LoRA 与适配器</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<Plus size={13} />}
+            onClick={addLora}
+            disabled={loraOptions.length === 0}
+          >
+            添加
+          </Button>
+        </div>
+        {loras.length === 0 ? (
+          <span className="field-hint">
+            {loraOptions.length === 0
+              ? "loras 目录里没有可用模型，先在设置里确认模型根。"
+              : `未挂载 LoRA（loras 目录里 ${loraOptions.length} 个）。INT4 / NVFP4 checkpoint 会自动加 :branch。`}
+          </span>
+        ) : (
+          <div className="lora-list">
+            {loras.map((lora, index) => (
+              <div key={index} className="lora-row" data-field={`model.loras.${index}.path`}>
+                <Select
+                  className="mono"
+                  value={lora.path}
+                  onChange={(event) => setLora(index, { path: event.target.value })}
+                  aria-label={`LoRA ${index + 1} 路径`}
+                >
+                  <option value="">（未选择）</option>
+                  <option value="none">none（不挂载）</option>
+                  {withCurrent(loraOptions, lora.path)
+                    .filter((item) => item.value !== "none")
+                    .map((item) => (
+                      <option key={item.value} value={item.value}>
+                        {item.label}
+                      </option>
+                    ))}
+                </Select>
+                <Input
+                  type="number"
+                  step="0.05"
+                  value={lora.strength ?? 1}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    setLora(index, { strength: Number.isFinite(value) ? value : 1 });
+                  }}
+                  aria-label={`LoRA ${index + 1} 强度`}
+                />
+                <Select
+                  value={lora.mode ?? ""}
+                  onChange={(event) => {
+                    const mode = event.target.value;
+                    if (mode) setLora(index, { mode: mode as LoraMode });
+                    else setLora(index, { mode: undefined });
+                  }}
+                  aria-label={`LoRA ${index + 1} 模式`}
+                >
+                  <option value="">默认</option>
+                  <option value="fold">fold</option>
+                  <option value="branch">branch</option>
+                  <option value="ref">ref</option>
+                  <option value="none">none</option>
+                </Select>
+                <IconButton label={`移除 LoRA ${index + 1}`} tone="danger" onClick={() => setLora(index, null)}>
+                  <Trash2 size={13} />
+                </IconButton>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {missing && (
         <p className="warn-text small row gap-1" role="status">

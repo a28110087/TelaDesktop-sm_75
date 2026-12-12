@@ -23,6 +23,18 @@ import { bytes, dateTime } from "../lib/format";
 
 const PAGE_SIZE = 48;
 
+/**
+ * One automatic scan per app session, not per mount.
+ *
+ * The server indexes on startup, but that pass can predate files this session
+ * rendered, so opening the library with a stale index looks broken. Rescanning
+ * on *every* mount is what the list query deliberately avoids — it would
+ * immediately re-add an item the user just removed from the grid. A single
+ * session-scoped pass gets the fresh files without that surprise; 重新扫描
+ * remains the manual escape hatch.
+ */
+let autoScanned = false;
+
 export function LibraryPage({
   initialItemId,
   onNavigate,
@@ -96,6 +108,19 @@ export function LibraryPage({
     },
     onError: (error) => toast.error("扫描失败", error instanceof ApiError ? error.message : String(error)),
   });
+
+  // First time the library is opened this session: index whatever is on disk so
+  // files from earlier runs show up without the user clicking 重新扫描. The
+  // toast is suppressed (a background pass must not pop up on navigation) and a
+  // failure is silent — the list still renders, and 重新扫描 is right there.
+  useEffect(() => {
+    if (autoScanned) return;
+    autoScanned = true;
+    void api
+      .libraryScan()
+      .then(() => queryClient.invalidateQueries({ queryKey: ["library"] }))
+      .catch(() => undefined);
+  }, [queryClient]);
 
   const toggleFavorite = useMutation({
     mutationFn: (item: LibraryItem) => api.libraryUpdate(item.id, { favorite: !item.favorite }),

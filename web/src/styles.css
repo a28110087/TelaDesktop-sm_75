@@ -5552,9 +5552,16 @@ html[data-reduce-motion="true"] *::after {
 
 .storyboard-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) 360px;
   gap: 12px;
   align-items: start;
+}
+
+/* The model card carries a LoRA editor now, and the workbench's
+   `1fr 76px 96px 30px` row leaves the path dropdown unreadable in a side
+   column. Tighter fixed columns buy the path field ~140px here. */
+.storyboard-side .lora-row {
+  grid-template-columns: minmax(0, 1fr) 64px 84px 28px;
 }
 
 /* Grid children default to a content-based min-width, which lets a long shot

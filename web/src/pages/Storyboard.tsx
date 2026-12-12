@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowLeft, Download, FolderOpen, Save, Upload } from "lu
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import {
+  useEngine,
   useModels,
   useStoryboard,
   useStoryboardLimits,
@@ -26,6 +27,7 @@ import {
 } from "../components/ui";
 import { IssueList } from "../components/workbench/IssueList";
 import { ModelCard, diffusionOptions } from "../components/storyboard/ModelCard";
+import { RenderCard } from "../components/storyboard/RenderCard";
 import { MAX_SHOTS, ShotList } from "../components/storyboard/ShotList";
 import { StoryboardBar } from "../components/storyboard/StoryboardBar";
 import { Timeline } from "../components/storyboard/Timeline";
@@ -115,6 +117,16 @@ export function StoryboardPage({
   const boardsQuery = useStoryboards();
   const boardQuery = useStoryboard(initialId || null);
   const modelsQuery = useModels();
+  const engineQuery = useEngine();
+  // The active engine, not a hard-coded build: this page used to say "tela
+  // 0.5.18" no matter what was installed, which is wrong as soon as the user
+  // updates or links a different engine.
+  const engineVersion = engineQuery.data?.engine.active?.version ?? "";
+  const engineLabel = engineVersion ? `tela ${engineVersion}` : "引擎版本未知";
+  // The `--shots` codepage defect was measured on 0.5.18. Keep the warning for
+  // that build (and while the version is unknown) instead of claiming it about
+  // a version it was never tested against.
+  const showShotsCodepageNote = !engineVersion || engineVersion.startsWith("0.5.18");
 
   const [boardId, setBoardId] = useState(initialId);
   const [title, setTitle] = useState(DEFAULT_TITLE);
@@ -149,6 +161,12 @@ export function StoryboardPage({
       frames: nextSpec.output?.frames ?? null,
       checkpoint: nextSpec.model?.checkpoint ?? null,
       preset: nextSpec.model?.preset ?? null,
+      // The other editable spec fields. Without these, changing a LoRA or the
+      // step count left the board looking saved and the next save could drop it.
+      loras: nextSpec.model?.loras ?? [],
+      steps: nextSpec.sampling?.steps ?? null,
+      aspect: nextSpec.output?.aspect ?? null,
+      megapixels: nextSpec.output?.megapixels ?? null,
     });
 
   /** Signature of the last successful write (or of what was loaded). */
@@ -701,19 +719,21 @@ export function StoryboardPage({
           <Timeline shots={shots} globalFrames={globalFrames} />
 
           <p className="muted small">
-            当前引擎（tela 0.5.18）对每个镜头<strong>独立生成，不做首尾帧串接</strong>；没有写自己时长的镜头使用全局{" "}
+            当前引擎（{engineLabel}）对每个镜头<strong>独立生成，不做首尾帧串接</strong>；没有写自己时长的镜头使用全局{" "}
             <code className="mono">{globalFrames}</code> 帧，底部总帧是按镜头求和后的估算，不是引擎自报的总量。导出的{" "}
             <code className="mono">storyboard.json</code> 是裸镜头数组，可直接用于{" "}
             <code className="mono">tela render --shots @storyboard.json</code>；导入既接受这种数组，也接受带{" "}
             <code className="mono">shots</code> 数组的导出文档。
           </p>
 
-          <p className="muted small">
-            已知引擎缺陷：tela 0.5.18 在 <code className="mono">--shots</code> 下读取中文镜头提示词时，可能报
-            Win32 1113 编码错误，而同一段文字在工作台（<code className="mono">#/generate</code>）里用{" "}
-            <code className="mono">--prompt</code> 传是正常的。遇到时升级引擎，或把这块故事板拆成单镜、在工作台
-            逐镜渲染；调整措辞重试也可能通过。
-          </p>
+          {showShotsCodepageNote && (
+            <p className="muted small">
+              已知引擎缺陷：tela 0.5.18 在 <code className="mono">--shots</code> 下读取中文镜头提示词时，可能报
+              Win32 1113 编码错误，而同一段文字在工作台（<code className="mono">#/generate</code>）里用{" "}
+              <code className="mono">--prompt</code> 传是正常的。遇到时升级引擎，或把这块故事板拆成单镜、在工作台
+              逐镜渲染；调整措辞重试也可能通过。
+            </p>
+          )}
 
           {preflightQuery.isError && (
             // Without this a failed preflight just leaves the footer with no
@@ -759,6 +779,8 @@ export function StoryboardPage({
         <Card className="storyboard-side">
           <CardBody>
             <ModelCard spec={spec} onChange={setSpec} onNavigate={onNavigate} />
+
+            <RenderCard spec={spec} onChange={setSpec} />
 
             <div className="form-block">
               <div className="form-block-head">
