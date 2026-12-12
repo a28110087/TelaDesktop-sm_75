@@ -26,11 +26,11 @@
   - **M4 模式与批量**：输出文件名模板（规则 29）、批量矩阵（seed × 步数 × 采样器 × 尺寸 × CFG，上限 50）、逐 job 失败策略、队列导入导出、配方库与 5 个内置示例、`#/presets` 页、按模式的空素材引导。
   - **M5 故事板（已交付，`0.6.0`）**：`#/tools` 工具页（故事板可用；RefMod 标「下一阶段」、局部重绘·FaceFix 标「后续」，均为禁用占位）+ `#/tools/storyboard/<id>` 全页编辑器（镜头卡片 / 时间轴 / 三种时长模式 / 导入导出 `storyboard.json` / 整板一次渲染）、规则 **30**（`V30`，规则总数 29 → 30）、`app/tools.py` 的 `StoryboardStore`（`config/storyboards/<id>.json`）、8 条 `/api/storyboards*` 端点。**不做镜间首尾帧串接**（引擎 0.5.18 不认 `prev`）。
   - 仍未做：`tela serve` 控制台（`#/soon/serve`）、RefMod 向导（顺延到下一个里程碑）、局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入。
-- 验证状态（最近一次，`0.6.0`）：`pytest` **762 passed**、`tsc --noEmit` 通过（0 退出码）。**本轮没有跑 `pnpm build` 与打包/安装器**，所以没有新的 bundle 体积与产物版本号可报；上一份产物仍是 `0.5.0`（见下条）。真实引擎（tela 0.5.18）跑通中文素材 + 中文输出目录出片，并复现/修复了输出目录枚举导致的 Win32 1113（见 §9）；另用 0.5.19 复现并兜住了它的 `activeCodePage` 缺陷（`app/nvsmi.py`，见 §9）。沙箱里怎么跑见 §8。
-- 产物（最近一次打包：2026-12-11 23:02，**`0.5.0`**；`-SkipWeb`，未内置引擎；**含中文路径修复、「全部素材」筛选与 0.5.19 的 nvidia-smi 兼容层**）：`dist\` 下仍是 0.5.0 的 exe / 安装包，**尚未用 `0.6.0` 源码重打**。
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（44.8 MB，0.5.0）。
-  - `dist\TelaDesktop-Setup-0.5.0.exe` —— NSIS 安装包（21.4 MB）。
-  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.5.0.exe` —— 工作区外的发布副本。
+- 验证状态（最近一次，`0.6.0`，2026-12-12）：`pytest` **762 passed**、`tsc --noEmit` 通过（0 退出码）、`pnpm build` 通过（`index-CijQIJBK.js` 584.48 kB / `index-B3fFAEVm.css` 74.64 kB）、`build.ps1 -SkipWeb` 打包 + 冒烟通过（44.9 MB / 21.5 MB）。**打包产物 headless 实测**：八条 `/api/storyboards*` 端点全部正常（`limits` = `maxShots 100` / `defaultFrames 73`，`preflight` 的 `totalFrames 146` + `frameMode "sum"`，建板 / 列表 / 导入 / 删除均 200），包内 bundle 含 `tools/storyboard` 与 `api/storyboards`——故事板确实进了 0.6.0 产物。真实引擎（tela 0.5.18）跑通中文素材 + 中文输出目录出片，并复现/修复了输出目录枚举导致的 Win32 1113（见 §9）；另用 0.5.19 复现并兜住了它的 `activeCodePage` 缺陷（`app/nvsmi.py`，见 §9）。沙箱里怎么跑见 §8。
+- 产物（最近一次打包：2026-12-12 22:00，**`0.6.0`**；`-SkipWeb`，未内置引擎）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（44.9 MB，FileVersion/ProductVersion 均为 `0.6.0`）。
+  - `dist\TelaDesktop-Setup-0.6.0.exe` —— NSIS 安装包（21.5 MB，22,498,538 字节）。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.6.0.exe` —— 工作区外的发布副本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 
