@@ -29,6 +29,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import __version__, instance, notify, paths, taskbar
 from .batchplan import BatchPlanError, batch_title, expand_matrix
 from .command import (
+    MAX_SHOT_PROMPT,
     build_args,
     build_storyboard_args,
     default_output_path,
@@ -64,7 +65,15 @@ from .queueio import export_jobs, plan_import
 from .runner import JobRunner
 from .services import EngineService
 from .thumbs import cached_thumb
-from .spec import DEFAULT_MODE, MODE_META, SPEC_VERSION, SpecError, default_spec, prepare_spec
+from .spec import (
+    DEFAULT_MODE,
+    MAX_STORYBOARD_SHOTS,
+    MODE_META,
+    SPEC_VERSION,
+    SpecError,
+    default_spec,
+    prepare_spec,
+)
 from .tools import MAX_STORYBOARD_BYTES, StoryboardError, StoryboardStore
 from .validate import (
     ValidationContext,
@@ -1712,6 +1721,28 @@ def create_app(ctx: AppContext) -> FastAPI:
     @app.get("/api/storyboards")
     async def storyboards_list() -> dict[str, Any]:
         return {"storyboards": await run_in_threadpool(ctx.storyboards.list)}
+
+    # Registered *before* ``GET /api/storyboards/{storyboard_id}`` on purpose:
+    # FastAPI matches routes in declaration order, so declaring the
+    # parameterised route first would make ``GET /api/storyboards/limits`` load a
+    # storyboard called "limits" and 404. These are pure constant reads (no I/O),
+    # so they run inline rather than through ``run_in_threadpool``.
+    @app.get("/api/storyboards/limits")
+    async def storyboards_limits() -> dict[str, Any]:
+        """Storyboard ceilings/defaults so the UI never keeps a private copy.
+
+        ``defaultFrames`` is read from the storyboard mode's default spec instead
+        of repeating the number here: if the mode default ever changes, the UI
+        follows automatically.
+        """
+        return {
+            "limits": {
+                "maxShots": MAX_STORYBOARD_SHOTS,
+                "defaultFrames": default_spec("storyboard")["output"]["frames"],
+                "maxShotPrompt": MAX_SHOT_PROMPT,
+                "maxBytes": MAX_STORYBOARD_BYTES,
+            }
+        }
 
     @app.get("/api/storyboards/{storyboard_id}")
     async def storyboards_get(storyboard_id: str) -> dict[str, Any]:

@@ -554,6 +554,28 @@ def test_storyboard_bad_id_is_400(app_env) -> None:
     assert response.json()["error"]["code"] == "STORYBOARD_ID_INVALID"
 
 
+def test_storyboard_limits_come_from_the_backend_constants(app_env) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    limits = client.get("/api/storyboards/limits").json()["limits"]
+    from app.command import MAX_SHOT_PROMPT
+    from app.spec import MAX_STORYBOARD_SHOTS, default_spec
+    from app.tools import MAX_STORYBOARD_BYTES
+
+    assert limits["maxShots"] == MAX_STORYBOARD_SHOTS
+    assert limits["maxShotPrompt"] == MAX_SHOT_PROMPT
+    assert limits["maxBytes"] == MAX_STORYBOARD_BYTES
+    assert limits["defaultFrames"] == default_spec("storyboard")["output"]["frames"]
+
+
+def test_storyboard_limits_is_not_captured_by_the_id_route(app_env) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    response = client.get("/api/storyboards/limits")
+    assert response.status_code == 200
+    assert "limits" in response.json()
+
+
 def test_storyboard_preflight_sums_frames_and_reports_issues(app_env) -> None:
     client, _ctx, _tmp = app_env
     client.get("/")

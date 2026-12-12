@@ -284,6 +284,13 @@ export interface Storyboard extends StoryboardSummary {
   spec: Spec;
 }
 
+export interface StoryboardLimits {
+  maxShots: number;
+  defaultFrames: number;
+  maxShotPrompt: number;
+  maxBytes: number;
+}
+
 export interface StoryboardPreflight extends SpecValidation {
   shots: StoryboardShot[];
   shotFrames: number[];

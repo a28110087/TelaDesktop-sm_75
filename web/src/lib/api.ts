@@ -35,6 +35,7 @@ import type {
   SpecModeMeta,
   SpecValidation,
   Storyboard,
+  StoryboardLimits,
   StoryboardPreflight,
   StoryboardShot,
   StoryboardSummary,
@@ -289,6 +290,7 @@ export const api = {
 
   // -- storyboards (M5) ------------------------------------------------
   storyboards: () => request<{ storyboards: StoryboardSummary[] }>("/api/storyboards"),
+  storyboardLimits: () => request<{ limits: StoryboardLimits }>("/api/storyboards/limits"),
   storyboard: (id: string) =>
     request<{ storyboard: Storyboard }>(`/api/storyboards/${encodeURIComponent(id)}`),
   saveStoryboard: (payload: { id?: string; title: string; shots: StoryboardShot[]; spec: Spec }) =>
