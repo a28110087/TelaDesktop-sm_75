@@ -305,4 +305,9 @@ export const api = {
     }),
   submitStoryboard: (id: string) =>
     request<{ job: Job }>(`/api/storyboards/${encodeURIComponent(id)}/submit`, { method: "POST" }),
+  importStoryboard: (path: string) =>
+    request<{ shots: StoryboardShot[] }>("/api/storyboards/import", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
 };

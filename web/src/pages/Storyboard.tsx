@@ -290,34 +290,10 @@ export function StoryboardPage({
     }
     if (!path) return;
     try {
-      // The picked path is on the media whitelist; that guard is what keeps the
-      // page from reading arbitrary local files.
-      const response = await fetch(api.mediaUrl(path));
-      if (!response.ok) {
-        // `/api/media/preview` only serves the media allow-list; a `.json` pick
-        // comes back 403 until the local service grows a text-read route.
-        throw new Error(
-          response.status === 403
-            ? "本地服务不允许读取 .json 文件（/api/media/preview 只放行图片 / 视频 / 音频）"
-            : `读取文件失败（HTTP ${response.status}）`,
-        );
-      }
-      const parsed: unknown = JSON.parse(await response.text());
-      if (!Array.isArray(parsed)) {
-        toast.error("导入失败", "只接受裸镜头数组，与 tela render --shots 使用同一格式");
-        return;
-      }
-      // Map onto the five keys the engine reads; everything else is dropped
-      // instead of being carried along to be silently discarded later.
-      const next = parsed.map((item) => {
-        const raw = (item ?? {}) as Partial<StoryboardShot>;
-        const shot: StoryboardShot = { prompt: typeof raw.prompt === "string" ? raw.prompt : "" };
-        if (typeof raw.frames === "number") shot.frames = raw.frames;
-        if (typeof raw.seconds === "number") shot.seconds = raw.seconds;
-        if (typeof raw.seed === "number") shot.seed = raw.seed;
-        if (typeof raw.prompt_neg === "string") shot.prompt_neg = raw.prompt_neg;
-        return shot;
-      });
+      // The backend reads the picked `.json` and returns the sanitized shot
+      // list (`storyboard_payload`), so both a bare array (`tela --shots`
+      // format) and an exported board document with a `shots` array work here.
+      const { shots: next } = await api.importStoryboard(path);
       setShots(next);
       toast.success("已导入镜头", `${next.length} 镜，稍后自动保存`);
       // Import fully replaces the shot list, so a board that reaches the shot
@@ -326,7 +302,7 @@ export function StoryboardPage({
         toast.warn("超出上限", `故事板最多 ${MAX_SHOTS} 镜，保存时会丢弃超出的部分`);
       }
     } catch (error) {
-      toast.error("导入失败", error instanceof Error ? error.message : String(error));
+      toast.error("导入失败", error instanceof ApiError ? error.message : String(error));
     }
   };
 
@@ -411,7 +387,8 @@ export function StoryboardPage({
             当前引擎（tela 0.5.18）对每个镜头<strong>独立生成，不做首尾帧串接</strong>；没有写自己时长的镜头使用全局{" "}
             <code className="mono">{globalFrames}</code> 帧，底部总帧是按镜头求和后的估算，不是引擎自报的总量。导出的{" "}
             <code className="mono">storyboard.json</code> 是裸镜头数组，可直接用于{" "}
-            <code className="mono">tela render --shots @storyboard.json</code>——导入也只接受这种数组。
+            <code className="mono">tela render --shots @storyboard.json</code>；导入既接受这种数组，也接受带{" "}
+            <code className="mono">shots</code> 数组的导出文档。
           </p>
 
           {preflightQuery.isError && (

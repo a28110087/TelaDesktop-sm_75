@@ -65,7 +65,7 @@ from .runner import JobRunner
 from .services import EngineService
 from .thumbs import cached_thumb
 from .spec import DEFAULT_MODE, MODE_META, SPEC_VERSION, SpecError, default_spec, prepare_spec
-from .tools import StoryboardError, StoryboardStore
+from .tools import MAX_STORYBOARD_BYTES, StoryboardError, StoryboardStore
 from .validate import (
     ValidationContext,
     storyboard_totals,
@@ -173,6 +173,10 @@ class StoryboardPayload(BaseModel):
     spec: dict[str, Any] = Field(default_factory=dict)
 
 
+class StoryboardImportPayload(BaseModel):
+    path: str = ""
+
+
 class MediaProbePayload(BaseModel):
     paths: list[str] = Field(default_factory=list)
 
@@ -275,6 +279,10 @@ def _status_for(code: str) -> int:
         "STORYBOARD_SPEC_INVALID",
         "STORYBOARD_EMPTY",
         "JOB_STORYBOARD_UNSUPPORTED",
+        # An import that cannot be read/parsed is the user's file choice, not a
+        # server fault: 400 with a message they can act on.
+        "STORYBOARD_IMPORT_INVALID",
+        "STORYBOARD_IMPORT_EMPTY",
     }:
         return 400
     if code in {"MODEL_EXISTS"}:
@@ -819,6 +827,70 @@ class AccessThrottle:
         for key, (_failures, until, seen) in list(self._state.items()):
             if (until and until < now) or seen < idle_cutoff:
                 self._state.pop(key, None)
+
+
+def _read_storyboard_import(raw_path: str) -> list[dict[str, Any]]:
+    """Read a user-picked JSON file and return the sanitized shot list.
+
+    Deliberately *not* routed through ``/api/media/preview``: ``MediaGuard``
+    only serves decodable image/video/audio to ``<img>``/``<video>``, and
+    widening its allow-list to cover JSON would make the media route a general
+    file reader.
+
+    SECURITY: this reads an arbitrary absolute path, exactly like the existing
+    ``/api/fs/pick``, ``/api/fs/probe``, ``/api/fs/reveal`` and ``/api/fs/open``
+    endpoints — all authenticated by the same session cookie plus the Origin
+    check. The app deliberately lets the user pick any file, so there is no
+    path-root jail here. Adding one would break legitimate imports from another
+    drive or network share and would not add security (the user already picked
+    that path through the native dialog). The only restrictions are the ones
+    that matter for correctness: ``.json`` suffix, ``is_file()``, and
+    ``MAX_STORYBOARD_BYTES``.
+    """
+    text = str(raw_path or "").strip()
+    if not text:
+        raise StoryboardError("请先选择一个 storyboard.json 文件", "STORYBOARD_IMPORT_INVALID")
+    target = Path(os.path.expandvars(os.path.expanduser(text)))
+    if not target.is_file():
+        raise StoryboardError(f"找不到文件：{target}", "STORYBOARD_IMPORT_INVALID")
+    if target.suffix.lower() != ".json":
+        raise StoryboardError(
+            "只接受 .json 文件（内容是 tela render --shots 的镜头数组，或导出的故事板文档）",
+            "STORYBOARD_IMPORT_INVALID",
+        )
+    try:
+        size = target.stat().st_size
+    except OSError as exc:
+        raise StoryboardError(f"无法读取文件：{exc}", "STORYBOARD_IMPORT_INVALID") from exc
+    if size > MAX_STORYBOARD_BYTES:
+        raise StoryboardError(
+            f"文件过大（{size // 1024} KB，上限 {MAX_STORYBOARD_BYTES // 1024 // 1024} MB）",
+            "STORYBOARD_IMPORT_INVALID",
+        )
+    try:
+        # ``utf-8-sig`` accepts a BOM-prefixed file without leaving \ufeff in the
+        # first character position, which would break ``json.loads``.
+        body = target.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise StoryboardError(f"无法以 UTF-8 读取文件：{exc}", "STORYBOARD_IMPORT_INVALID") from exc
+    try:
+        parsed = json.loads(body)
+    except ValueError as exc:
+        raise StoryboardError(f"不是合法的 JSON：{exc}", "STORYBOARD_IMPORT_INVALID") from exc
+    if isinstance(parsed, list):
+        raw_shots: list[Any] = parsed
+    elif isinstance(parsed, dict) and isinstance(parsed.get("shots"), list):
+        # An exported board document: the shot list lives under ``shots``.
+        raw_shots = parsed["shots"]
+    else:
+        raise StoryboardError(
+            "文件格式不对：需要镜头数组（tela --shots 格式），或含 shots 数组的故事板文档",
+            "STORYBOARD_IMPORT_INVALID",
+        )
+    shots, _issues = storyboard_payload(raw_shots)
+    if not shots:
+        raise StoryboardError("文件里没有可用的镜头", "STORYBOARD_IMPORT_EMPTY")
+    return shots
 
 
 def create_app(ctx: AppContext) -> FastAPI:
@@ -1657,6 +1729,16 @@ def create_app(ctx: AppContext) -> FastAPI:
             payload.spec,
         )
         return {"storyboard": board}
+
+    # Registered on the exact path ``/api/storyboards/import``, before the
+    # ``/{storyboard_id}/...`` routes below. It does not shadow anything (GET
+    # ``/api/storyboards/{id}`` is a different method, and POST
+    # ``/api/storyboards`` is a different path) but keeping it above the
+    # parameterized routes makes the ordering obvious.
+    @app.post("/api/storyboards/import")
+    async def storyboards_import(payload: StoryboardImportPayload) -> dict[str, Any]:
+        shots = await run_in_threadpool(_read_storyboard_import, payload.path)
+        return {"shots": shots}
 
     @app.delete("/api/storyboards/{storyboard_id}")
     async def storyboards_delete(storyboard_id: str) -> dict[str, Any]:

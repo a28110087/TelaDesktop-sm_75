@@ -579,3 +579,52 @@ def test_storyboard_submit_requires_a_saved_board(app_env) -> None:
     response = client.post("/api/storyboards/sb-missing/submit")
     assert response.status_code == 404
 
+
+def test_storyboard_import_accepts_a_bare_array(app_env, tmp_path) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    source = tmp_path / "board.json"
+    source.write_text('[{"prompt": "a"}, {"prompt": "b", "frames": 22}]', encoding="utf-8")
+    payload = client.post("/api/storyboards/import", json={"path": str(source)}).json()
+    assert payload["shots"] == [{"prompt": "a"}, {"prompt": "b", "frames": 22}]
+
+
+def test_storyboard_import_accepts_a_saved_document(app_env, tmp_path) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    source = tmp_path / "doc.json"
+    source.write_text('{"schema": 1, "shots": [{"prompt": "a", "prev": true}]}', encoding="utf-8")
+    payload = client.post("/api/storyboards/import", json={"path": str(source)}).json()
+    assert payload["shots"] == [{"prompt": "a"}]
+
+
+def test_storyboard_import_rejects_non_json_and_missing(app_env, tmp_path) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    text = tmp_path / "board.txt"
+    text.write_text("[]", encoding="utf-8")
+    bad = client.post("/api/storyboards/import", json={"path": str(text)})
+    assert bad.status_code == 400
+    assert bad.json()["error"]["code"] == "STORYBOARD_IMPORT_INVALID"
+    missing = client.post("/api/storyboards/import", json={"path": str(tmp_path / "nope.json")})
+    assert missing.status_code == 400
+
+
+def test_storyboard_import_rejects_oversized_file(app_env, tmp_path) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    big = tmp_path / "big.json"
+    big.write_text('["' + "x" * (2 * 1024 * 1024 + 10) + '"]', encoding="utf-8")
+    response = client.post("/api/storyboards/import", json={"path": str(big)})
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "STORYBOARD_IMPORT_INVALID"
+
+
+def test_storyboard_import_rejects_a_non_array_payload(app_env, tmp_path) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    source = tmp_path / "obj.json"
+    source.write_text('{"nope": 1}', encoding="utf-8")
+    response = client.post("/api/storyboards/import", json={"path": str(source)})
+    assert response.status_code == 400
+
