@@ -35,10 +35,21 @@ FAKE_ENGINE = textwrap.dedent(
         mode = "hud"
     elif "--stages" in args:
         mode = "stages"
+    elif "--shots-codepage" in args:
+        mode = "shots_codepage"
 
     if mode == "oom":
         print("loading checkpoint", flush=True)
         print("CUDA out of memory. Tried to allocate 2.00 GiB", flush=True)
+        sys.exit(1)
+    if mode == "shots_codepage":
+        # tela 0.5.18 raises this from inside ``--shots`` for some non-ASCII
+        # shot prompts while ``--prompt`` with the same text renders fine.
+        print("model checkpoint=h3.safetensors [tela]", flush=True)
+        print(
+            "tela: No mapping for the Unicode character exists in the target multi-byte code page.",
+            flush=True,
+        )
         sys.exit(1)
     if mode == "crash":
         print("unexpected argument '--bogus' found", flush=True)
@@ -1022,6 +1033,40 @@ def test_storyboard_job_runs_with_shots_and_writes_the_json(tmp_path: Path, fake
     )
     assert payload == [{"prompt": "a"}, {"prompt": "b", "frames": 22}]
     _wait(store, job["id"])
+
+
+def test_storyboard_shots_prompt_codepage_is_diagnosed(tmp_path: Path, fake_engine: Path) -> None:
+    """A storyboard render that dies with Win32 1113 inside ``--shots`` must not
+    be reported as an unusable output directory.
+
+    The runner has to forward ``job["mode"]`` into ``diagnose``; without it the
+    generic 1113 rule wins and tells the user to rename files in a directory
+    that has nothing to do with the failure.
+    """
+    from app.validate import ValidationContext
+
+    caps = {"subcommands": ["render"], "flags": [*_RENDER_FLAGS, "--shots"]}
+    runner, store, events, out_dir = _runner(
+        tmp_path,
+        fake_engine,
+        extra_args=["--shots-codepage"],
+        validation_context=ValidationContext(capabilities=caps),
+    )
+    spec = {
+        "mode": "storyboard",
+        "model": {"checkpoint": "h3.safetensors"},
+        "output": {"dir": str(out_dir), "name": "board.mp4", "frames": 73},
+        "storyboard": {
+            "source": "inline",
+            "filePath": "",
+            "shots": [{"prompt": "近景，一只橘猫在窗台打哈欠", "frames": 39}],
+        },
+    }
+    job = runner.submit(spec, title="板")
+    done = _wait(store, job["id"])
+    assert done["status"] == "failed", done
+    assert done["error"]["code"] == "JOB_SHOTS_PROMPT_CODEPAGE", done["error"]
+    _wait_event(events, "job.failed")
 
 
 def test_storyboard_submit_is_refused_when_the_engine_lacks_shots(

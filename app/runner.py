@@ -862,7 +862,10 @@ class JobRunner:
             self._notify_terminal(job_id, "succeeded")
             return
 
-        error = diagnose(exit_code, "\n".join(tail), engine.get("version"))
+        # ``mode`` lets diagnose split the 1113 family: a storyboard render can
+        # hit 0.5.18's ``--shots`` prompt-encoding bug, which has nothing to do
+        # with the output directory the generic 1113 rule blames.
+        error = diagnose(exit_code, "\n".join(tail), engine.get("version"), mode=job.get("mode"))
         finished = self.store.finish(job_id, "failed", exit_code=exit_code, error=error)
         self._taskbar_error = True
         self.bus.publish(

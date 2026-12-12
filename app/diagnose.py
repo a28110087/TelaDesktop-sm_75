@@ -84,6 +84,8 @@ RULES: tuple[Rule, ...] = (
     #
     # Engine 0.5.19 raises the same 1113 from a different place (the nvidia-smi
     # preflight); ``diagnose()`` splits that case out before reaching this rule.
+    # 0.5.18's ``--shots`` has a third one that depends on the shot prompt text
+    # only (see ``JOB_SHOTS_PROMPT_CODEPAGE``), split out the same way.
     #
     # It also has to stay ahead of JOB_STORYBOARD_SHOT_INVALID: a shot list can
     # fail on the code page first and quote the shot error further down the log.
@@ -176,14 +178,35 @@ def diagnose(
     exit_code: int | None,
     log_tail: str,
     engine_version: str | None = None,
+    *,
+    mode: str | None = None,
 ) -> dict[str, Any]:
     """Return ``{code, message, detail, hint}`` for one finished process.
 
     ``engine_version`` lets a rule distinguish failures whose cause is the engine
-    build itself from failures caused by the user's files. Only the 1113 case
-    needs it: tela 0.5.19 added an ``activeCodePage=UTF-8`` manifest that breaks
-    its own ``nvidia-smi`` preflight, which is a completely different bug from
-    the output-directory enumeration trap of 0.5.18 (see ``app/nvsmi.py``).
+    build itself from failures caused by the user's files: tela 0.5.19 added an
+    ``activeCodePage=UTF-8`` manifest that breaks its own ``nvidia-smi``
+    preflight, which is a completely different bug from the output-directory
+    enumeration trap of 0.5.18 (see ``app/nvsmi.py``).
+
+    ``mode`` is the spec mode of the finished job. Storyboard renders pay for
+    their shots through ``--shots``, and 0.5.18 has a second, unrelated 1113 up
+    there that depends only on the *text* of a shot prompt: the same sentence
+    passes through ``--prompt``. That case gets its own code so the user is not
+    sent off to "clean up the output directory", which cannot help.
+
+    Order of the 1113 family, and why:
+
+    1. cancelled exit codes (someone stopped us — never a diagnosis at all);
+    2. ``JOB_ENGINE_CODEPAGE`` (0.5.19's ``activeCodePage`` bug). It is a known
+       upstream defect whose remedy is *roll back the engine*, so it keeps
+       winning even for storyboards: relabelling it as a ``--shots`` prompt
+       problem would point at wording instead of the version;
+    3. ``JOB_SHOTS_PROMPT_CODEPAGE`` for ``mode == "storyboard"``;
+    4. ``RULES``, where the generic 1113 -> ``JOB_PATH_UNENCODABLE`` lives.
+
+    ``mode`` is keyword-only and defaults to ``None``, so every existing caller
+    keeps the pre-storyboard behaviour byte for byte.
     """
     code_int = -1 if exit_code is None else int(exit_code)
     detail = _tail(log_tail)
@@ -198,6 +221,9 @@ def diagnose(
 
     lowered = str(log_tail or "").lower()
     if any(pattern in lowered for pattern in _UNICODE_PATTERNS):
+        # 0.5.19's manifest bug is already documented with its own remedy
+        # (roll back), so it stays ahead of the storyboard split: a storyboard
+        # render on 0.5.19 is the engine bug, not the shot-prompt one.
         if _has_utf8_manifest(engine_version):
             return {
                 "code": "JOB_ENGINE_CODEPAGE",
@@ -210,6 +236,22 @@ def diagnose(
                     "在「设置 → 引擎」回滚到 0.5.18，或升级到 0.5.20 及以后。"
                     "本应用会自动为受影响的版本加一层 nvidia-smi 兼容层；"
                     "如果仍然出现，说明兼容层未能生效，请回滚引擎。"
+                ),
+            }
+        # 0.5.18's second 1113, this one inside ``--shots``: which shot texts
+        # blow up depends on the text itself, and ``--prompt`` with the same
+        # sentence works fine. Nothing about the output directory is involved,
+        # so it must not fall through to JOB_PATH_UNENCODABLE.
+        if mode == "storyboard":
+            return {
+                "code": "JOB_SHOTS_PROMPT_CODEPAGE",
+                "message": "引擎在读取镜头的非 ASCII 提示词时发生编码错误",
+                "detail": detail,
+                "hint": (
+                    "这是 tela 0.5.18 的 --shots 缺陷：同一段中文用 --prompt 传是正常的，"
+                    "但在镜头 JSON 里会因文本内容不同而间歇性地报 Win32 1113。"
+                    "升级引擎到已修复的版本；或把这条故事板拆成单镜、在工作台（#/generate）逐镜渲染；"
+                    "也可以先调整提示词措辞重试（实测同一段文字改几个字就可能通过）。"
                 ),
             }
 

@@ -212,3 +212,46 @@ def test_unicode_translation_error_still_wins_over_a_shot_error() -> None:
           "tela: --shots: shot 1 is missing a string 'prompt'"
     error = diagnose(1, log, "0.5.18")
     assert error["code"] == "JOB_PATH_UNENCODABLE"
+
+
+def test_storyboard_shots_codepage_defect_is_its_own_diagnosis() -> None:
+    # Measured on tela 0.5.18: the same 13-character Chinese prompt fails 3/3
+    # through ``--shots`` while ``--prompt @file`` with that exact text passes.
+    # The output directory is not involved, so the user must not be told to
+    # change it.
+    result = diagnose(1, UNICODE_LOG, "0.5.18", mode="storyboard")
+    assert result["code"] == "JOB_SHOTS_PROMPT_CODEPAGE"
+    assert "提示词" in result["message"]
+    assert "--shots" in result["hint"]
+    assert "--prompt" in result["hint"]
+    assert "升级引擎" in result["hint"]
+    assert "干净目录" not in result["hint"]
+    assert "文件名" not in result["message"]
+    assert result["detail"].endswith("target multi-byte code page.")
+
+
+def test_shots_codepage_rule_needs_the_storyboard_mode() -> None:
+    # The identical log outside storyboard mode is still the output-directory
+    # enumeration trap and keeps its existing diagnosis.
+    assert diagnose(1, UNICODE_LOG, "0.5.18", mode="t2v")["code"] == "JOB_PATH_UNENCODABLE"
+    assert diagnose(1, UNICODE_LOG, "0.5.18", mode=None)["code"] == "JOB_PATH_UNENCODABLE"
+    assert diagnose(1, UNICODE_LOG, "0.5.18")["code"] == "JOB_PATH_UNENCODABLE"
+
+
+def test_0519_engine_defect_is_not_relabelled_as_a_shots_prompt_bug() -> None:
+    # 0.5.19 has its own 1113 (activeCodePage / nvidia-smi) whose remedy is a
+    # rollback, not a rewording. It must keep winning even for storyboards.
+    for mode in ("storyboard", "t2v", None):
+        result = diagnose(1, UNICODE_LOG, "0.5.19", mode=mode)
+        assert result["code"] == "JOB_ENGINE_CODEPAGE", mode
+        assert "0.5.18" in result["hint"]
+
+
+def test_storyboard_failure_for_an_unrelated_reason_is_not_relabelled() -> None:
+    assert diagnose(1, "CUDA out of memory", mode="storyboard")["code"] == "JOB_OOM"
+    assert diagnose(1, "ffmpeg not found", mode="storyboard")["code"] == "JOB_FFMPEG_MISSING"
+    assert (
+        diagnose(1, "tela: --shots: shot 3 is missing a string 'prompt'", mode="storyboard")["code"]
+        == "JOB_STORYBOARD_SHOT_INVALID"
+    )
+    assert diagnose(130, UNICODE_LOG, mode="storyboard")["code"] == "JOB_CANCELLED"

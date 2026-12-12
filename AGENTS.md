@@ -469,6 +469,21 @@ pnpm build
   - 诊断码是 `JOB_ENGINE_CODEPAGE`，由 `diagnose(exit_code, log_tail, engine_version)` 的**版本判断**分流：只有 1113 文本 **且** 版本是 `_UTF8_MANIFEST_VERSIONS`（目前 `{(0,5,19)}`）才走它，否则仍落到 `JOB_PATH_UNENCODABLE`。所以 `runner` 必须把 `engine.get("version")` 传进 `diagnose`——漏传会让 0.5.19 的引擎缺陷被误报成「重命名你的文件」。
   - 不要试图用环境变量或 flag 绕过预检：完整 `TELA_*` 里没有相关开关，`render --help` 也没有 `--no-preflight` 之类。应用侧只能「重编码 / 降级版本」，不能消除。
   - 回滚路径已就绪：`state.json` 里 0.5.18 是 `backup`，`engine.rollback()` + `POST /api/engine/rollback` + 设置页「备份与回滚」都可用，提示文案直接指向它。
+- **tela 0.5.18 的 `--shots` 本身还有第三条 Win32 1113**（跟前两条 ffprobe/ffmpeg、0.5.19 `activeCodePage` 都无关），别再把它折进 `JOB_PATH_UNENCODABLE`。
+  - 触发点是**镜头提示词文本本身**：`tela render --shots @<file>`，shots JSON 里放中文提示词，同一段文字是否崩溃是按文本确定的、可稳定复现。实测（`F:\Workspace\tela-windows-x86_64-cu134-0.5.18`，每个用例独立全新输出目录，每条重复 3 次）：
+
+    | 镜头提示词 | 重复 | 结果 |
+    | --- | --- | --- |
+    | `近景，一只橘猫在窗台打哈欠`（13 字） | 3× | **每次 `exit=1` + 1113** |
+    | `近景，一只橘猫在窗台打哈欠，午后阳光斜射进来`（22 字） | 3× | 每次成功 |
+    | `近景，一只橘猫在窗台`（10 字） | 3× | 每次成功 |
+    | `a cat` | 3× | 每次成功 |
+
+  - **对照：同一段 13 字文本走 `--prompt @file` 正常。**所以触发条件是 `--shots` 这条路径加上文本内容，不是「中文提示词」整体，也不是目录。
+  - 两个否定证据：`ensure_ascii=True` 转义过的 shots JSON **照样失败**（不是 JSON 的字符编码问题）；每个用例都用自己的新输出目录也**照样失败**（不是上面那条目录枚举）。所以「换一个干净目录」对这条完全无效。
+  - 诊断码 `JOB_SHOTS_PROMPT_CODEPAGE`，由 `diagnose(..., mode="storyboard")` 分流，顺序是：取消码 → `JOB_ENGINE_CODEPAGE`（0.5.19 的 manifest 缺陷）→ `JOB_SHOTS_PROMPT_CODEPAGE` → `RULES`（含 `JOB_PATH_UNENCODABLE`）。0.5.19 那条排在前面，是因为它是另一个已确认的上游缺陷、补救是**回滚引擎**，不能被改标成「改提示词」。`runner._run_one` 必须把 `job.get("mode")` 传进 `diagnose`——漏传就退回旧的 `JOB_PATH_UNENCODABLE`。
+  - **应用侧修不了**，也没有已知的 flag / 环境变量能绕开（这是引擎读取 `--shots` 文件时的内部问题）。补救只有三条：升级到已修复的引擎；把故事板拆成单镜、在工作台（`#/generate`）逐镜渲染（`--prompt` 同一段文字正常）；调整提示词措辞重试（实测改几个字就可能通过）。
+  - 结论：**0.5.18 上的故事板编辑器对中文镜头提示词还不是完全可用**，文档与界面都按「已知引擎缺陷」写，不要说成已解决。
 - **下载中心（M3）已做**：清单驱动、整文件 Range 续传、2 文件并发、暂停 / 继续 / 取消、ETag / SHA256 校验与镜像切换都在。仍然**没有**：离线 zip 导入、每文件多连接分段下载、推荐包的手动「切换并下载」以外的体积差对比。清单里的 `sizeBytes` 是近似值，真实大小以 `Content-Length` 为准；`sha256` 为空时只校验大小，结果里记 `verified: "size"`，不要把它描述成「已校验完整性」。
 - 下载的 `.part` / `.part.json` 在 `data_root()/downloads`，**不能**放进模型根：扫描是递归的，半截文件会被当成模型列出来。续传只在同一 `/resolve/...` 尾巴下进行，repo / revision 变了就丢弃重下；服务器用 `200` 回应 `Range` 时必须清空重下，否则会拼出损坏文件。
 - 暂停 / 取消直接由 worker 线程在每次 read 后检查；dispatch 层（`_maybe_kill_unaware`）只在「该 worker 还没写过任何字节」时才用 `PyThreadState_SetAsyncExc` 强杀，写过的部分必须让 worker 自己收尾，否则重新续传可能拼在撕裂的 `.part` 上。

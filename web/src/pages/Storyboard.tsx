@@ -708,6 +708,13 @@ export function StoryboardPage({
             <code className="mono">shots</code> 数组的导出文档。
           </p>
 
+          <p className="muted small">
+            已知引擎缺陷：tela 0.5.18 在 <code className="mono">--shots</code> 下读取中文镜头提示词时，可能报
+            Win32 1113 编码错误，而同一段文字在工作台（<code className="mono">#/generate</code>）里用{" "}
+            <code className="mono">--prompt</code> 传是正常的。遇到时升级引擎，或把这块故事板拆成单镜、在工作台
+            逐镜渲染；调整措辞重试也可能通过。
+          </p>
+
           {preflightQuery.isError && (
             // Without this a failed preflight just leaves the footer with no
             // counts, and the render button silently looks available.
