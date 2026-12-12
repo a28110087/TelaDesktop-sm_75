@@ -268,7 +268,8 @@ def test_storyboard_payload_keeps_only_engine_fields() -> None:
         {"prompt": "p2", "seconds": 2.5, "prompt_neg": "bad"},
     ]
     dropped = [item for item in issues if item["code"] == "SHOT_FIELD_DROPPED"]
-    assert len(dropped) == 2
+    # 每镜只发一条 info，列出该镜被丢弃的全部键；第 2 镜没有多余键，所以只有 1 条。
+    assert len(dropped) == 1
     assert dropped[0]["message"].startswith("第 1 镜")
     assert "prev" in dropped[0]["message"]
     assert "notes" in dropped[0]["message"]

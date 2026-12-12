@@ -325,6 +325,33 @@ def build_storyboard_args(
     )
 
 
+def build_spec_args(
+    spec: dict[str, Any],
+    *,
+    prompt_path: str | None,
+    negative_path: str | None = None,
+    output_path: str | None = None,
+    storyboard_path: str | None = None,
+) -> list[str]:
+    """Pick the argv builder a spec needs; the one call site every caller shares.
+
+    A storyboard render must emit ``--shots`` and never ``--prompt`` (tela
+    rejects the combination), so the choice is keyed on the spec's mode rather
+    than left to each caller. ``storyboard_path`` defaults to the stored
+    ``spec["storyboard"]["filePath"]`` so a preview can be built without a job
+    directory.
+    """
+    if str(spec.get("mode") or "") == "storyboard":
+        path = storyboard_path or str((spec.get("storyboard") or {}).get("filePath") or "")
+        return build_storyboard_args(spec, storyboard_path=path, output_path=output_path)
+    return build_args(
+        spec,
+        prompt_path=prompt_path,
+        negative_path=negative_path,
+        output_path=output_path,
+    )
+
+
 # Shot keys tela 0.5.18 actually reads. Anything else is dropped: `prev` in
 # particular is rejected outright ("unknown option 'prev'"), and silently
 # forwarding it turned a working storyboard into a failed render.
@@ -478,14 +505,19 @@ def preview_command(
 ) -> dict[str, Any]:
     prompt_path = f"{job_dir}/assets/prompt.txt"
     negative_path = f"{job_dir}/assets/prompt-neg.txt"
+    # A storyboard job writes its shots here before rendering; naming it even
+    # when the spec carries no saved ``filePath`` keeps the preview showing the
+    # invocation that will actually run instead of a prompt render.
+    storyboard_path = f"{job_dir}/assets/storyboard.json"
     output_path = default_output_path(spec)
     argv = [
         engine_exe,
-        *build_args(
+        *build_spec_args(
             spec,
             prompt_path=prompt_path,
             negative_path=negative_path,
             output_path=output_path,
+            storyboard_path=storyboard_path,
         ),
     ]
     return {

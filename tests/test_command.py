@@ -340,3 +340,43 @@ def test_storyboard_path_wins_over_a_stored_file_path() -> None:
     args = build_storyboard_args(spec, storyboard_path="D:/jobs/1/assets/storyboard.json")
     assert args.count("--shots") == 1
     assert args[args.index("--shots") + 1] == "@D:/jobs/1/assets/storyboard.json"
+
+
+def test_preview_for_storyboard_uses_shots_not_prompt() -> None:
+    # ``source: "file"`` is the state that actually shipped broken: a stored
+    # ``filePath`` made the old preview emit ``--shots`` *and* ``--prompt``,
+    # which tela rejects outright.
+    spec, _ = prepare_spec(
+        {
+            "mode": "storyboard",
+            "output": {"dir": "D:/out", "frames": 73},
+            "storyboard": {"source": "file", "filePath": "D:/saved/board.json", "shots": [{"prompt": "a"}]},
+        }
+    )
+    preview = preview_command(spec, job_dir="D:/jobs/1")
+    assert "--prompt" not in preview["argv"]
+    assert "--prompt-neg" not in preview["argv"]
+    assert preview["argv"][preview["argv"].index("--shots") + 1] == "@D:/jobs/1/assets/storyboard.json"
+    assert preview["argv"].count("--shots") == 1
+
+
+def test_preview_for_inline_storyboard_still_shows_a_shots_file() -> None:
+    # No saved shots file yet: the preview still names the file the job will
+    # write rather than falling back to a prompt render.
+    spec, _ = prepare_spec(
+        {
+            "mode": "storyboard",
+            "output": {"dir": "D:/out", "frames": 73},
+            "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a"}]},
+        }
+    )
+    preview = preview_command(spec, job_dir="D:/jobs/1")
+    assert "--prompt" not in preview["argv"]
+    assert preview["argv"].count("--shots") == 1
+    assert preview["argv"][preview["argv"].index("--shots") + 1] == "@D:/jobs/1/assets/storyboard.json"
+
+
+def test_preview_for_prompt_mode_is_unchanged() -> None:
+    spec, _ = prepare_spec({"mode": "t2v", "prompt": {"text": "x"}})
+    preview = preview_command(spec, job_dir="D:/jobs/1")
+    assert preview["argv"][preview["argv"].index("--prompt") + 1] == "@D:/jobs/1/assets/prompt.txt"

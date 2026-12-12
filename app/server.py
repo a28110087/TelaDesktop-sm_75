@@ -28,7 +28,15 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__, instance, notify, paths, taskbar
 from .batchplan import BatchPlanError, batch_title, expand_matrix
-from .command import build_args, default_output_path, format_bat, format_ps1, preview_command
+from .command import (
+    build_args,
+    build_storyboard_args,
+    default_output_path,
+    format_bat,
+    format_ps1,
+    preview_command,
+    storyboard_payload,
+)
 from .config import SettingsStore
 from .dialogs import pick as pick_dialog
 from .downloads import DownloadServiceError, ModelDownloadService
@@ -59,6 +67,7 @@ from .thumbs import cached_thumb
 from .spec import DEFAULT_MODE, MODE_META, SPEC_VERSION, SpecError, default_spec, prepare_spec
 from .validate import ValidationContext, summarize, validate_spec, window_plan
 from .util import (
+    atomic_write_json,
     atomic_write_text,
     directory_size,
     human_bytes,
@@ -1364,21 +1373,40 @@ def create_app(ctx: AppContext) -> FastAPI:
             prompt = spec.get("prompt") or {}
             prompt_text = str(prompt.get("text") or "")
             negative_text = str(prompt.get("negative") or "")
+            # A storyboard export has to be a command tela accepts: `--shots`
+            # cannot be combined with `--prompt`, so it ships the sanitized
+            # shots file instead of a prompt file.
+            is_storyboard = str(spec.get("mode") or "") == "storyboard"
+            shots_path = parent / f"{stem}.storyboard.json"
             try:
-                await run_in_threadpool(lambda: atomic_write_text(prompt_path, prompt_text, encoding="utf-8"))
-                if negative_text:
-                    await run_in_threadpool(lambda: atomic_write_text(negative_path, negative_text, encoding="utf-8"))
+                if is_storyboard:
+                    shots, _shot_issues = storyboard_payload((spec.get("storyboard") or {}).get("shots"))
+                    await run_in_threadpool(lambda: atomic_write_json(shots_path, shots))
+                else:
+                    await run_in_threadpool(lambda: atomic_write_text(prompt_path, prompt_text, encoding="utf-8"))
+                    if negative_text:
+                        await run_in_threadpool(lambda: atomic_write_text(negative_path, negative_text, encoding="utf-8"))
             except OSError as exc:
                 raise HTTPException(status_code=400, detail=f"无法写入 prompt 文件：{exc}") from exc
-            argv = [
-                engine_exe,
-                *build_args(
-                    spec,
-                    prompt_path=str(prompt_path),
-                    negative_path=str(negative_path),
-                    output_path=default_output_path(spec),
-                ),
-            ]
+            if is_storyboard:
+                argv = [
+                    engine_exe,
+                    *build_storyboard_args(
+                        spec,
+                        storyboard_path=str(shots_path),
+                        output_path=default_output_path(spec),
+                    ),
+                ]
+            else:
+                argv = [
+                    engine_exe,
+                    *build_args(
+                        spec,
+                        prompt_path=str(prompt_path),
+                        negative_path=str(negative_path),
+                        output_path=default_output_path(spec),
+                    ),
+                ]
             description = f"job {payload.jobId}" if job is not None else f"mode {spec.get('mode')}"
         else:
             argv = [str(item) for item in (job.get("argv") or [])]

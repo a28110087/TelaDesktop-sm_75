@@ -266,3 +266,20 @@ def test_export_saved_job_uses_its_real_argv(client_env) -> None:
     assert "@C:/jobs/x/assets/prompt.txt" in text
     assert "--frames 73" in text or "--frames', '73" in text
 
+
+def test_command_export_writes_storyboard_json_for_a_storyboard_spec(client_env) -> None:
+    client, _ctx, tmp_path = client_env
+    spec = {
+        "mode": "storyboard",
+        "output": {"dir": str(tmp_path), "frames": 73},
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a"}, {"prompt": "b"}]},
+    }
+    target = tmp_path / "board.ps1"
+    response = client.post("/api/command/export", json={"spec": spec, "format": "ps1", "path": str(target)})
+    assert response.status_code == 200, response.text
+    assert (tmp_path / "board.storyboard.json").is_file()
+    assert not (tmp_path / "board.prompt.txt").is_file()
+    text = target.read_text(encoding="utf-8-sig")
+    assert "--shots" in text
+    assert "--prompt" not in text
+
