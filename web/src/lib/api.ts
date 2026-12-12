@@ -34,6 +34,10 @@ import type {
   Spec,
   SpecModeMeta,
   SpecValidation,
+  Storyboard,
+  StoryboardPreflight,
+  StoryboardShot,
+  StoryboardSummary,
 } from "./types";
 
 export class ApiError extends Error {
@@ -282,4 +286,23 @@ export const api = {
     ),
   librarySpec: (id: string) =>
     request<{ spec: Spec }>(`/api/library/${encodeURIComponent(id)}/spec`),
+
+  // -- storyboards (M5) ------------------------------------------------
+  storyboards: () => request<{ storyboards: StoryboardSummary[] }>("/api/storyboards"),
+  storyboard: (id: string) =>
+    request<{ storyboard: Storyboard }>(`/api/storyboards/${encodeURIComponent(id)}`),
+  saveStoryboard: (payload: { id?: string; title: string; shots: StoryboardShot[]; spec: Spec }) =>
+    request<{ storyboard: Storyboard }>("/api/storyboards", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteStoryboard: (id: string) =>
+    request<{ ok: boolean; id: string }>(`/api/storyboards/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  storyboardPreflight: (spec: Spec) =>
+    request<StoryboardPreflight>("/api/storyboards/preflight", {
+      method: "POST",
+      body: JSON.stringify({ spec }),
+    }),
+  submitStoryboard: (id: string) =>
+    request<{ job: Job }>(`/api/storyboards/${encodeURIComponent(id)}/submit`, { method: "POST" }),
 };

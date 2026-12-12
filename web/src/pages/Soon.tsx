@@ -1,9 +1,9 @@
-import { AlertTriangle, ArrowRight, Cpu, FolderCog, Rocket, Server, Wrench } from "lucide-react";
+import { AlertTriangle, ArrowRight, Cpu, FolderCog, Rocket, Server } from "lucide-react";
 import type { ReactNode } from "react";
 import { settingsHash } from "../lib/router";
 import { Badge, Button, Card, CardBody, InlineAlert, usePageMeta } from "../components/ui";
 
-type SoonKey = "tools" | "serve";
+type SoonKey = "serve";
 
 const CONTENT: Record<
   SoonKey,
@@ -17,19 +17,6 @@ const CONTENT: Record<
     settingsTab?: string;
   }
 > = {
-  tools: {
-    title: "创作工具",
-    subtitle: "RefMod、故事板与局部重绘",
-    milestone: "M5",
-    icon: <Wrench size={26} />,
-    summary: "围绕实际创作流程的增强工具，复用同一套任务与资产管线。",
-    items: [
-      "RefMod 三步向导",
-      "故事板镜头编辑器与整体渲染",
-      "遮罩局部重绘与 FaceFix",
-      "左右对比与标签收藏",
-    ],
-  },
   serve: {
     title: "本地服务",
     subtitle: "把 tela serve 暴露给 ComfyUI、脚本与 Agent",
@@ -53,7 +40,12 @@ export function SoonPage({
   pageKey: string;
   onNavigate: (hash: string) => void;
 }) {
-  const content = CONTENT[(pageKey as SoonKey) in CONTENT ? (pageKey as SoonKey) : "tools"];
+  // Only `serve` is left; `#/soon/<anything>` (including prototype keys such as
+  // `toString`) falls back to it. `in CONTENT` would walk the prototype chain
+  // and hand back a function, so own-property lookup is required here.
+  const content: (typeof CONTENT)[SoonKey] = Object.prototype.hasOwnProperty.call(CONTENT, pageKey)
+    ? CONTENT[pageKey as SoonKey]
+    : CONTENT.serve;
   usePageMeta(content.title, `${content.milestone} · 规划中`);
 
   return (

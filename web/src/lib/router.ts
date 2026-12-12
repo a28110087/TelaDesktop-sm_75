@@ -10,6 +10,9 @@ export type Route =
   /** Saved specs (presets): built-in examples plus user presets. */
   | { name: "presets" }
   | { name: "settings"; tab: string }
+  /** 工具页：RefMod（下一阶段）与故事板入口。 */
+  | { name: "tools" }
+  | { name: "storyboard"; id: string }
   | { name: "soon"; key: string }
   | { name: "notfound"; hash: string };
 
@@ -22,13 +25,24 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "library") return { name: "library", itemId: parts[1] || "" };
   if (parts[0] === "assets") return { name: "assets", key: parts[1] || "" };
   if (parts[0] === "presets") return { name: "presets" };
+  if (parts[0] === "tools") {
+    if (parts[1] === "storyboard") return { name: "storyboard", id: parts[2] || "" };
+    return { name: "tools" };
+  }
   if (parts[0] === "settings") return { name: "settings", tab: parts[1] || "general" };
-  if (parts[0] === "soon") return { name: "soon", key: parts[1] || "generate" };
+  // The tools placeholder was replaced by the real page; old links must not 404.
+  if (parts[0] === "soon" && parts[1] === "tools") return { name: "tools" };
+  if (parts[0] === "soon") return { name: "soon", key: parts[1] || "serve" };
   return { name: "notfound", hash: clean };
 }
 
 export function queueHash(jobId = ""): string {
   return jobId ? `#/queue/${jobId}` : "#/queue";
+}
+
+/** Storyboard editor hash; `id` empty opens the most recent board. */
+export function storyboardHash(id = ""): string {
+  return id ? `#/tools/storyboard/${id}` : "#/tools/storyboard";
 }
 
 export function useRoute(): { route: Route; navigate: (hash: string) => void } {
@@ -69,7 +83,7 @@ export const NUMBERED_PAGES: { key: string; label: string; hash: string }[] = [
   { key: "library", label: "作品库", hash: "#/library" },
   { key: "assets", label: "资产", hash: "#/assets" },
   { key: "presets", label: "配方", hash: "#/presets" },
-  { key: "tools", label: "工具", hash: "#/soon/tools" },
+  { key: "tools", label: "工具", hash: "#/tools" },
   { key: "settings", label: "设置", hash: settingsHash("general") },
 ];
 
@@ -96,6 +110,8 @@ export function rememberableHash(route: Route): string | null {
       return "#/library";
     case "assets":
       return "#/assets";
+    case "tools":
+      return "#/tools";
     case "presets":
       return "#/presets";
     case "settings":

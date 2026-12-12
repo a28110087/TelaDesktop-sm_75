@@ -36,7 +36,7 @@ const workspaceNav: NavEntry[] = [
   { key: "library", label: "作品库", icon: <Images size={17} />, href: "#/library" },
   { key: "assets", label: "资产", icon: <Boxes size={17} />, href: "#/assets" },
   { key: "presets", label: "配方", icon: <Bookmark size={17} />, href: "#/presets" },
-  { key: "tools", label: "工具", icon: <Wrench size={17} />, href: "#/soon/tools", badge: "M5" },
+  { key: "tools", label: "工具", icon: <Wrench size={17} />, href: "#/tools" },
 ];
 
 const systemNav: NavEntry[] = [
@@ -60,11 +60,13 @@ export function Sidebar({
 
   const renderItem = (item: NavEntry) => {
     // Workspace entries are either their own route name (generate / queue /
-    // library / assets / presets) or a `#/soon/<key>` placeholder (tools).
+    // library / assets / presets / tools) or a `#/soon/<key>` placeholder
+    // (serve). The storyboard editor lives under the tools entry.
     // `settings` is matched separately because its key lives in `systemNav`.
     const active =
       route.name === item.key ||
       (route.name === "soon" && route.key === item.key) ||
+      (item.key === "tools" && (route.name === "tools" || route.name === "storyboard")) ||
       (item.key === "settings" && route.name === "settings") ||
       (item.key === "overview" && route.name === "overview");
     const content = (

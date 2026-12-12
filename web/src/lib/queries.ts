@@ -151,3 +151,33 @@ export function usePresets() {
     queryFn: () => api.presets().then((data) => data.presets),
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* storyboards (M5)                                                   */
+/* ------------------------------------------------------------------ */
+export function useStoryboards() {
+  return useQuery({
+    queryKey: ["storyboards"],
+    queryFn: () => api.storyboards().then((data) => data.storyboards),
+    staleTime: 5_000,
+  });
+}
+
+export function useStoryboard(id: string | null) {
+  return useQuery({
+    queryKey: ["storyboard", id],
+    queryFn: () => api.storyboard(id as string).then((data) => data.storyboard),
+    enabled: Boolean(id),
+    retry: 0,
+  });
+}
+
+export function useStoryboardPreflight(spec: Spec | null) {
+  return useQuery({
+    queryKey: ["storyboard-preflight", specKey(spec)],
+    queryFn: () => api.storyboardPreflight(spec as Spec),
+    enabled: Boolean(spec),
+    staleTime: 10_000,
+    retry: 0,
+  });
+}

@@ -262,6 +262,37 @@ export interface SpecLora {
   mode?: LoraMode;
 }
 
+export interface StoryboardShot {
+  prompt: string;
+  /** 1 or ≥5 on the 17k+5 grid; mutually exclusive with `seconds`. */
+  frames?: number;
+  seconds?: number;
+  seed?: number;
+  prompt_neg?: string;
+}
+
+export interface StoryboardSummary {
+  id: string;
+  title: string;
+  shotCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Storyboard extends StoryboardSummary {
+  shots: StoryboardShot[];
+  spec: Spec;
+}
+
+export interface StoryboardPreflight extends SpecValidation {
+  shots: StoryboardShot[];
+  shotFrames: number[];
+  totalFrames: number;
+  totalSeconds: number;
+  /** `"sum"`: 总帧数是按镜头求和估出来的，不是引擎自报。 */
+  frameMode: "sum";
+}
+
 export interface Spec {
   specVersion: number;
   mode: string;
@@ -306,7 +337,7 @@ export interface Spec {
   memory: Record<string, unknown>;
   audio: { mode: AudioMode; path: string };
   inpaint: Record<string, unknown>;
-  storyboard: { source: string; filePath: string; shots: unknown[] };
+  storyboard: { source: string; filePath: string; shots: StoryboardShot[] };
   viggle: { pins: string; keyframeUntil: number | null; remake: boolean };
   advanced: { extraArgs: string[] };
 }

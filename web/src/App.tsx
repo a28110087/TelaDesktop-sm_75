@@ -19,6 +19,8 @@ import { SoonPage } from "./pages/Soon";
 import { LibraryPage } from "./pages/Library";
 import { AssetsPage } from "./pages/Assets";
 import { PresetsPage } from "./pages/Presets";
+import { ToolsPage } from "./pages/Tools";
+import { StoryboardPage } from "./pages/Storyboard";
 
 export default function App() {
   const bootstrapQuery = useBootstrap();
@@ -172,6 +174,10 @@ export default function App() {
         return <PresetsPage onNavigate={navigate} />;
       case "settings":
         return <SettingsPage tab={route.tab} bootstrap={bootstrap} onNavigate={navigate} />;
+      case "tools":
+        return <ToolsPage onNavigate={navigate} />;
+      case "storyboard":
+        return <StoryboardPage key={route.id} initialId={route.id} onNavigate={navigate} />;
       case "soon":
         return <SoonPage pageKey={route.key} onNavigate={navigate} />;
       case "overview":
