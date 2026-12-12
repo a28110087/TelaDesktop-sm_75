@@ -91,10 +91,10 @@ Clash 之类 TUN 代理的 fake-ip 默认池）与 `169.254.0.0/16`（DHCP 失�
 | 状态 | code |
 | --- | --- |
 | 409 | `ENGINE_BUSY`、`JOB_NOT_CANCELLABLE`、`JOB_ALREADY_RUNNING`、`JOB_ACTIVE`、`LIBRARY_NO_SPEC`、`PRESET_BUILTIN_READONLY`、任何 `*_CANCELLED` |
-| 404 | `ENGINE_NOT_FOUND`、`ENGINE_NO_BACKUP`、`ENGINE_ZIP_MISSING`、`DRAFT_NOT_FOUND`、`JOB_NOT_FOUND`、`LIBRARY_NOT_FOUND`、`PRESET_NOT_FOUND`、`QUEUE_EMPTY` |
+| 404 | `ENGINE_NOT_FOUND`、`ENGINE_NO_BACKUP`、`ENGINE_ZIP_MISSING`、`DRAFT_NOT_FOUND`、`JOB_NOT_FOUND`、`LIBRARY_NOT_FOUND`、`PRESET_NOT_FOUND`、`QUEUE_EMPTY`、`STORYBOARD_NOT_FOUND` |
 | 502 | `ENGINE_OFFLINE`、`ENGINE_RATE_LIMIT`、`ENGINE_DOWNLOAD_FAILED`、`ENGINE_UPDATE_FAILED`、`ENGINE_ASSET_MISSING`、`ENGINE_SMOKE_FAILED`、`DOCTOR_PARSE_FAILED` |
 | 422 | `VALIDATION`（请求体不合法） |
-| 400 | 其他业务错误，含 `ENGINE_LINKED`、`ENGINE_IN_USE`、`ENGINE_HASH_MISMATCH`、`ENGINE_GPU_UNSUPPORTED` |
+| 400 | 其他业务错误，含 `ENGINE_LINKED`、`ENGINE_IN_USE`、`ENGINE_HASH_MISMATCH`、`ENGINE_GPU_UNSUPPORTED`、`STORYBOARD_ID_INVALID`、`STORYBOARD_TOO_LARGE`、`STORYBOARD_SPEC_INVALID`、`STORYBOARD_EMPTY`、`STORYBOARD_IMPORT_INVALID`、`STORYBOARD_IMPORT_EMPTY`、`JOB_STORYBOARD_UNSUPPORTED` |
 
 鉴权与网关层另有一套，中间件直接返回，但状态码同样取自 `_status_for()`
 （不是另写一份数字，所以这张表和实现不会分叉）：
@@ -126,6 +126,20 @@ Clash 之类 TUN 代理的 fake-ip 默认池）与 `169.254.0.0/16`（DHCP 失�
 配方另有 `PRESET_ID_INVALID`（400，id 不合 `DRAFT_ID_RE`）、`PRESET_SPEC_INVALID`（400，spec 不是 JSON 对象）、
 `PRESET_TOO_LARGE`（400，超过 512 KB），都在 `app/presets.py`。
 
+故事板（`app/tools.py` 的 `StoryboardError`，由 `server.py` 的 `storyboard_error_handler` 统一成标准信封）：
+
+| code | 状态 | 含义 |
+| --- | --- | --- |
+| `STORYBOARD_NOT_FOUND` | 404 | 故事板不存在或 JSON 已损坏 |
+| `STORYBOARD_ID_INVALID` | 400 | id 不合 `^[a-z0-9][a-z0-9._-]{0,63}$`，或撞上 Windows 保留设备名（`con` / `com1`…`com9` / `lpt1`…`lpt9`） |
+| `STORYBOARD_TOO_LARGE` | 400 | 序列化后的整份文档（**含 title**）超过 2 MiB |
+| `STORYBOARD_SPEC_INVALID` | 400 | `shots` 不是数组，或 spec 归一化失败 / 无法序列化 |
+| `STORYBOARD_EMPTY` | 400 | 提交时没有镜头（`POST /api/storyboards/{id}/submit` 只判这一种；消息「故事板还没有镜头」，无 `detail`），或在入队阶段发现有镜头缺 `prompt` / 有其它 block 级镜头问题（`JobRunner.submit` 抛，`detail` 里带前三条阻断的 `code: message`） |
+| `STORYBOARD_IMPORT_INVALID` | 400 | 导入文件不存在、不是 `.json`、超过 2 MiB、非 UTF-8、不是合法 JSON，或既不是镜头数组也不是含 `shots` 数组的文档 |
+| `STORYBOARD_IMPORT_EMPTY` | 400 | 文件解析成功但没有一个可用镜头 |
+| `JOB_STORYBOARD_UNSUPPORTED` | 400 | 引擎不支持 `--shots`（`subcommands` 不含 `render`，或 `flags` 不含 `--shots`）。**注意今天没有代码直接抛它**：入队实际是被校验拦下的 `400 JOB_SPEC_BLOCKED`，其 `detail` 里带 `V30_STORYBOARD_UNSUPPORTED`；这个码保留在 `_status_for()` 的 400 映射里，供将来直接调用 |
+| `JOB_STORYBOARD_SHOT_INVALID` | — | **引擎侧诊断码**（不是 HTTP 错误码）：`run.log` 出现 `--shots: shot N is missing a string 'prompt'`。出现在任务详情 `error.code`，规则排在 `JOB_PATH_UNENCODABLE` / `JOB_MODEL_MISSING` 之后，避免被无关的路径或文件错误遮蔽 |
+
 ### 1.4 返回信封
 
 列表与状态类端点用固定的单键信封，不裸返回数组：
@@ -142,6 +156,7 @@ Clash 之类 TUN 代理的 fake-ip 默认池）与 `169.254.0.0/16`（DHCP 失�
 | `{ "queue": …, "count": … }` | `GET /api/queue/export` |
 | `{ "jobs": …, "count": …, "skipped": [] }` | `POST /api/queue/import` |
 | `{ "presets": … }` / `{ "preset": … }` / `{ "ok": …, "id": … }` | 配方（列表 / 单个 / 保存 / 删除） |
+| `{ "storyboards": … }` / `{ "storyboard": … }` / `{ "limits": … }` / `{ "shots": … }` / `{ "job": … }` | 故事板（列表 / 单个 / 上限 / 导入结果 / 整板入队，见 §4.1） |
 | `{ "item": … }` | 作品 |
 | `{ "settings": …, "resolved": …, "env": … }` | 设置 |
 | `{ "assets": … }` / `{ "asset": … }` | 素材探测 |
@@ -232,7 +247,7 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 | GET | `/api/spec/modes` | 生成模式元数据（`id` / `label` / `output` / `p0` / `requires`）与 `SPEC_VERSION` |
 | GET | `/api/spec/defaults?mode=` | 指定模式的默认 Spec（省略 `mode` 时用 `ref2va-multi`，即工作台的默认模式） |
 | POST | `/api/spec/normalize` | 归一化 Spec，返回自动吸附产生的 `issues` 与 `summary` |
-| POST | `/api/validate` | 29 条硬约束校验（后端权威），额外返回显存 / 耗时 `estimate` |
+| POST | `/api/validate` | 30 条硬约束校验（后端权威），额外返回显存 / 耗时 `estimate` |
 | POST | `/api/command/preview` | 生成 argv、展示串、`.ps1` / `.bat` 片段；`{ engineExe }` 可覆盖可执行文件 |
 | POST | `/api/command/export` | 导出脚本：`{ spec \| jobId, format: "ps1" \| "bat", path }` |
 
@@ -304,6 +319,73 @@ k·stepFrames/24 .. (k·stepFrames+windowFrames)/24 秒`），所以界面上的
 模板渲染优先级：`output.name`（原样文件名）> `output.nameTemplate` > 默认 `{mode}_{seed}`。
 可用占位符 `{mode}` `{seed}` `{steps}` `{frames}` `{size}` `{sampler}`；`{size}` 在 `prepare_spec`
 丢弃 `output.size` 后回退为 `{width}x{height}`；`safe_output_name()` 会把空占位符留下的连续分隔符折叠掉。
+
+### 4.1 故事板（M5）
+
+故事板是一份 **镜头列表 + 完整渲染 spec**，存在 `config/storyboards/<id>.json`（`app/tools.py` 的
+`StoryboardStore`，与草稿同一套约定：id 校验、原子写、体积上限、损坏文件在 `list()` 里跳过）。
+`schema` 为 `1`，文档里 `spec.mode` 恒为 `storyboard`、`spec.storyboard.source` 恒为 `inline`、
+`filePath` 恒为空——`save()` 先把镜头内联进 spec 再归一化，所以磁盘上的每一份都一定可渲染。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/storyboards` | 列表 `{ storyboards }`：`id` / `title` / `shotCount` / `createdAt` / `updatedAt`，按 `savedAtEpoch`（缺失时用 mtime）倒序；损坏或不合法 id 的文件直接跳过 |
+| GET | `/api/storyboards/limits` | 上限与默认值 `{ limits }`：`maxShots`（100）、`defaultFrames`（取自 `default_spec("storyboard")`，不在这里重复数字）、`maxShotPrompt`（8000）、`maxBytes`（2 MiB）。**必须注册在 `/{id}` 之前**，否则 `limits` 会被当成一个故事板 id |
+| GET | `/api/storyboards/{id}` | 单个故事板 `{ storyboard }`：`id` / `title` / `shots` / `spec` / `shotCount` / `createdAt` / `updatedAt`；不存在或损坏 → `404 STORYBOARD_NOT_FOUND` |
+| POST | `/api/storyboards` | 新建 / 保存 `{ id?, title, shots, spec }` → `{ storyboard }`。`id` 为空就生成 `sb-YYYYMMDD-HHMMSS-mmm-NNN`；镜头超过 100 条直接截断；写盘前跑 `prepare_spec` |
+| POST | `/api/storyboards/import` | 导入 `{ path }` → `{ shots }`（已按引擎白名单清洗）。见下方「导入」 |
+| DELETE | `/api/storyboards/{id}` | 删除 `{ ok, id }`；不存在 → `404 STORYBOARD_NOT_FOUND` |
+| POST | `/api/storyboards/preflight` | 只校验不入队 `{ spec }`，形状见下 |
+| POST | `/api/storyboards/{id}/submit` | 从磁盘读故事板并入队，返回 `{ job }`；没有镜头 → `400 STORYBOARD_EMPTY` |
+
+**真实路径数是 8 条**（`GET /api/storyboards`、`GET /api/storyboards/limits`、`GET /api/storyboards/{id}`、
+`POST /api/storyboards`、`POST /api/storyboards/import`、`DELETE /api/storyboards/{id}`、
+`POST /api/storyboards/preflight`、`POST /api/storyboards/{id}/submit`）。
+它们不是一个「7 个端点」的整齐集合：`limits` 与 `import` 是后补的两条
+（`limits` 让前端不必私藏一份镜头上限，`import` 让 `.json` 导入不必借用媒体白名单）。
+
+`preflight` 的响应：
+
+```json
+{
+  "spec": { "...": "归一化后的 storyboard spec" },
+  "shots": [{ "prompt": "…", "frames": 73 }],
+  "shotFrames": [73, 97],
+  "totalFrames": 170,
+  "totalSeconds": 7.083,
+  "frameMode": "sum",
+  "issues": [{ "code": "V30_STORYBOARD_SHOTS", "level": "block", "...": "…" }],
+  "summary": { "block": 1, "warn": 0, "info": 0, "total": 1, "ok": false },
+  "estimate": { "level": "ok", "...": "…" }
+}
+```
+
+- `shotFrames` 是逐镜帧数（没写 `frames` / `seconds` 的镜头取全局 `output.frames`），
+  `totalFrames` 是它们的和，`totalSeconds` 按 24 fps 折算。
+- **`frameMode: "sum"` 是在说明这个数字从哪来**：引擎在 `--shots` 下的 dry-run 只回显全局
+  `--frames`（不给就是 `0`），**不会按镜头求和**。所以进度条要用的总量只能由
+  `validate.storyboard_totals()` 求和得到，并必须标注为「估算」——任何界面都不能把它说成引擎自报的总量。
+- `estimate` 是用克隆 spec（把 `output.frames` 换成 `totalFrames`）跑 `estimate_job()` 的结果。
+- 允许 `shots` 为空（编辑器要边写边看），此时 `summary.ok` 为 `false` 而不是报 400。
+
+**导入（`POST /api/storyboards/import`）**：`path` 走原生选择框选出的**任意绝对路径 `.json`**，
+不经过 `/api/media/preview` 的白名单——那条路由只服务可解码的图片 / 视频 / 音频，为 JSON 放开它
+等于把媒体接口变成通用文件读取器。约束只有三条：后缀必须是 `.json`、必须是文件、不超过 2 MiB；
+内容可以是裸镜头数组（`tela render --shots` 的格式），也可以是含 `shots` 数组的导出文档。
+解析后逐镜过 `storyboard_payload()`，一个可用镜头都没有 → `STORYBOARD_IMPORT_EMPTY`。
+
+**`--shots` 与 `--prompt` 互斥**（引擎原文：`--shots cannot be combined with --prompt`），所以：
+
+- 故事板的 argv 一律走 `build_storyboard_args()`（或按 mode 分派的 `build_spec_args()`），
+  只发一条 `--shots @<file>`，**绝不发 `--prompt` / `--prompt-neg`**。
+- `build_args(prompt_path=None)` 也支持不发提示词文件，但故事板路径应当用专用构造器，避免两处漂移。
+- `POST /api/command/export` 与 `command.preview_command()` 都按 mode 分支：故事板导出会在脚本旁
+  写出 `<stem>.storyboard.json`，脚本里是同一条 `--shots @…`；有阻断镜头时拒绝导出而不是产出
+  引擎会拒绝的脚本。
+- `JobRunner.submit()` 走同一条分支：把清洗后的镜头原子写入 `<job_dir>/assets/storyboard.json`，
+  再构造 argv；`--preview` 只在 body 的首个子命令是 `render` 时追加（`refmod` 没有这个 flag）。
+- 入队门禁会把 `prepare_spec` 的 notices 一并算作阻断，但对非故事板模式**只保留镜头以外的通知**
+  （`SHOT_` 前缀以外的项）——别的模式 spec 里残留的 `storyboard.shots` 不该挡住一次与它无关的渲染。
 
 ---
 

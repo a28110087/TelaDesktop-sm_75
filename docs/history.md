@@ -1,6 +1,7 @@
 # 历史归档 · 交付与验证记录
 
-> 本文件是 `AGENTS.md` §1「当前状态」的完整归档。§1 是 **0.5.0** 的增量，
+> 本文件是 `AGENTS.md` §1「当前状态」的完整归档。§0 是 **0.6.0** 的增量，
+> §1 是 **0.5.0** 的增量，
 > §2 是 **2026-12-10（应用 `0.4.0`）** 的完整快照（原文照录，未做删改）。
 > AGENTS.md 只回答「现在是怎样」；这里回答「怎么变成现在这样」——逐条记录每次交付、
 > 验证与踩过的坑。**原文照录，未做删改**，仅供追溯，不要把它当作当前状态的依据；
@@ -8,6 +9,157 @@
 >
 > 追加规则：每次里程碑或版本交付后，把 AGENTS.md §1 里被精简掉的旧条目追加到这里，
 > 新条目按时间倒序或正序都行，但要标日期与版本。
+
+---
+
+## 0. 0.6.0（2026-12-12）· M5 故事板编辑器
+
+> 应用 `0.5.0` → `0.6.0`。本轮只交付**故事板**：RefMod 向导按用户决定顺延到下一个里程碑，
+> 局部重绘 · FaceFix 仍是工具页上的灰色占位。
+
+### 0.1 起因
+
+- M5「创作增强」在 `design.md` 与 `features.md` 里一直挂着三项：RefMod / 故事板 / 局部重绘·FaceFix。
+  之前的故事板只在 Spec 与 argv 层可用（能生成 `--shots @storyboard.json`），没有任何可视化编辑，
+  用户得手写 JSON。本轮把这块补齐，并顺手修掉命令层的一个硬缺陷。
+- 设计前先用真机引擎 **tela 0.5.18** 做了行为探测，结论直接决定了实现形态。**不先做这步会写出
+  引擎根本不接受的 argv。**
+
+### 0.2 引擎事实（决定了设计，全部实测）
+
+1. **`--shots` 与 `--prompt` 互斥**（引擎原文：`--shots cannot be combined with --prompt`）。
+   `build_args()` 此前**无条件**追加 `--prompt @<file>`，所以故事板一旦真的走 `--shots`
+   就会被引擎拒绝。这是必须在命令构建层修掉的缺陷，不是 UI 问题。
+2. **`--shots` 不接受空数组**（`--shots` 必须是至少一个镜头）。
+3. **镜头对象只认 `prompt` / `frames` / `seconds` / `seed` / `prompt_neg`**；`prompt` 是唯一必填项。
+   `prev` 无论 `true` 还是 `1` 都报 **`unknown option 'prev'`** —— 所以 `design.md` 里写的
+   「`prev` 串接」在 0.5.18 上**不存在**，本轮按用户决定**不做串接**，界面明确写「各镜独立生成，
+   不做首尾帧串接」。
+4. **`--shots` 时不汇总时长**：dry-run 的 `frames` / 总量恒为全局 `--frames`（不给则 `0`），
+   不会按镜头相加。所以故事板的总帧数只能**按镜头求和后估算**，并在 UI 标注为估算。
+5. 每镜 `frames` 仍必须落在 **17k+5** 网格（1 或 `5 + 17k`）。
+
+能力探测无需新增：`tela --help` 里已有 `shots`，现有 `EngineManager.capabilities()` 返回的
+`subcommands` / `flags` 直接复用，抽成 `validate.storyboard_supported()` 供规则与运行器共用。
+
+### 0.3 命令层与运行器
+
+- `app/command.py`：
+  - `build_args(prompt_path=None)` —— `prompt_path is None` 时**不发** `--prompt` / `--prompt-neg`
+    （与 `--shots` 互斥）；其余渲染模式行为逐字节不变。
+  - 新增 `build_storyboard_args(spec, storyboard_path=…)`：一条 `--shots @file`，从不带提示词文件。
+  - 新增 `build_spec_args(...)`：按 `spec.mode` 选构造器，`preview_command()` 与
+    `/api/command/export` 都走它，避免「预览对、导出错」。
+  - 新增 `storyboard_payload()` / `normalize_shot()`：按引擎白名单裁剪并返回 issues
+    （空提示词 block、帧数离网 block、`frames` 与 `seconds` 同给 warn 且只保留 `frames`、
+    超长提示词截断、未知字段 info 丢弃）。
+  - 新增 `stored_storyboard_path()`：只有 `source: "file"` 才回外部文件路径，避免 inline 故事板
+    从陈旧 `filePath` 渲染。
+- `app/spec.py`：`MAX_STORYBOARD_SHOTS = 100`，`storyboard.shots` 逐镜归一化。
+- `app/runner.py`：`submit()` 判定 `mode == "storyboard"` 后把清洗过的镜头原子写入
+  `<job_dir>/assets/storyboard.json`，再用 `build_storyboard_args`；`--preview` 只在 body 首个
+  子命令是 `render` 时才追加（`refmod` 将来不会有这个 flag）。入队门禁 `_gate_notices()`：
+  故事板模式转发全部 notices，其他模式只转发 **非 `SHOT_` 前缀**的——别的模式 spec 里残留的
+  `storyboard.shots` 不该挡住一次与它无关的渲染。
+
+### 0.4 存储与端点
+
+- 新文件 **`app/tools.py`**（221 行）：`StoryboardStore`，故事板存
+  `config/storyboards/<id>.json`（schema 1），与草稿同一套约定：
+  - id 校验 `^[a-z0-9][a-z0-9._-]{0,63}$`，并拒绝 Windows 保留设备名（`con` / `prn` / `aux` /
+    `nul` / **`com1`…`com9`** / **`lpt1`…`lpt9`**，按 `Path.stem` 判 —— 是全部 9 个，不是 4 个）；
+  - 新建 id 形如 `sb-YYYYMMDD-HHMMSS-mmm-NNN`（进程内计数器，同毫秒不撞）；
+  - 原子写；**2 MiB 上限按整份序列化文档计算，包含 `title`** —— 只算 spec 时一个几 MB 的标题
+    能直接绕过上限；
+  - `list()` 跳过损坏 / 不合法 id 的文件，按 `savedAtEpoch`（缺失时 mtime）倒序；
+  - `save()` 强制 `mode = "storyboard"`、`source = "inline"`、`filePath = ""`，再跑 `prepare_spec`，
+    所以落盘的一定可渲染。
+- **8 条** `/api/storyboards*` 端点（不是 7 条；`limits` 与 `import` 是后补的两条）：
+
+  | 方法 | 路径 |
+  |---|---|
+  | GET | `/api/storyboards` |
+  | GET | `/api/storyboards/limits` |
+  | GET | `/api/storyboards/{id}` |
+  | POST | `/api/storyboards` |
+  | POST | `/api/storyboards/import` |
+  | DELETE | `/api/storyboards/{id}` |
+  | POST | `/api/storyboards/preflight` |
+  | POST | `/api/storyboards/{id}/submit` |
+
+  - `GET /api/storyboards/limits` **必须注册在 `/{id}` 之前**：FastAPI 按声明顺序匹配，
+    否则 `limits` 会被当成一个故事板 id 去 load 并 404。它返回 `maxShots` / `defaultFrames` /
+    `maxShotPrompt` / `maxBytes`，前端不再私藏一份镜头上限。
+  - `POST /api/storyboards/import` **故意**读任意用户选的 `.json` 绝对路径，不走
+    `/api/media/preview`：那条路由只服务可解码的图片 / 视频 / 音频，为 JSON 放开白名单等于把
+    媒体接口变成通用文件读取器。约束只有三条：后缀 `.json`、必须是文件、≤ 2 MiB；内容接受
+    裸镜头数组或 `{"shots": […]}` 文档。**媒体白名单没有放宽**。
+  - `POST /api/storyboards/preflight` 只校验不入队，返回
+    `{ spec, shots, shotFrames, totalFrames, totalSeconds, frameMode: "sum", issues, summary, estimate }`；
+    `frameMode: "sum"` 明示总量是**按镜头求和**的估算，不是引擎自报。`estimate` 用克隆 spec
+    （`output.frames` 换成 `totalFrames`）跑 `estimate_job()`。允许空镜头列表（编辑器边写边看），
+    此时 `summary.ok` 为 false 而不是 400。
+  - 新增错误码：`STORYBOARD_NOT_FOUND`(404)；`STORYBOARD_ID_INVALID` / `STORYBOARD_TOO_LARGE` /
+    `STORYBOARD_SPEC_INVALID` / `STORYBOARD_EMPTY` / `STORYBOARD_IMPORT_INVALID` /
+    `STORYBOARD_IMPORT_EMPTY` / `JOB_STORYBOARD_UNSUPPORTED`(400)；引擎侧诊断码
+    `JOB_STORYBOARD_SHOT_INVALID`（不映射 HTTP，认出 `--shots: shot N is missing a string 'prompt'`，
+    排在 `JOB_PATH_UNENCODABLE` / `JOB_MODEL_MISSING` 之后，避免被无关错误遮蔽）。全部进
+    `_status_for()`。**`JOB_STORYBOARD_UNSUPPORTED` 目前没有直接抛出点**：引擎不支持 `--shots` 时
+    入队实际被校验拦住（`400 JOB_SPEC_BLOCKED`，`detail` 里带 `V30_STORYBOARD_UNSUPPORTED`），
+    这个码只是先在 `_status_for()` 里登记好 400 映射；测试 `test_storyboard_submit_is_refused_when_the_engine_lacks_shots`
+    因此接受 `{"JOB_SPEC_BLOCKED", "JOB_STORYBOARD_UNSUPPORTED"}` 两种结果。
+
+### 0.5 规则 30
+
+- `app/validate.py` 新增 `V30_STORYBOARD_SHOTS`（空故事板，block）、`V30_STORYBOARD_UNSUPPORTED`
+  （引擎能力里没有 `render` 或 `--shots`，block，修复入口跳 `#/settings/engine`），并**重新推导**
+  逐镜结论（调 `command.storyboard_payload()`，与 argv 构造器共用同一个清洗器，规则不各写一套）。
+  能力**未知**（`capabilities is None`）时不报，与 `_rule_flags` 的容忍策略一致。
+- **规则总数 29 → 30**。`V28` 对故事板保持豁免。
+
+### 0.6 前端
+
+- 新增 `web/src/pages/Tools.tsx`（工具页）：故事板卡片可进入，RefMod 标「下一阶段」、
+  局部重绘 · FaceFix 标「后续」，两张卡片用 `tool-card is-disabled` 样式 + 禁用按钮 + Tooltip
+  说明原因（按钮文案「尚未开放」），不伪装可用；
+  下方是「最近的故事板」列表（来自 `GET /api/storyboards`）。
+- 新增 `web/src/pages/Storyboard.tsx` + `web/src/components/storyboard/`
+  （`ShotCard` / `ShotList` / `Timeline` / `StoryboardBar` / `ModelCard`）：
+  镜头卡片列表、横向时间轴、三种时长模式（跟随全局 / 指定帧数 / 指定秒数）、
+  每镜 `prompt` / `frames` / `seconds` / `seed` / `prompt_neg`、500 ms 防抖
+  `POST /api/storyboards/preflight`、800 ms 自动保存、离开页面前冲刷未保存改动、`beforeunload` 提示。
+- 路由：`#/tools`、`#/tools/storyboard`、`#/tools/storyboard/<id>`；
+  **`#/soon/tools` 解析后重定向到 `#/tools`**（旧链接不落 404）。侧边栏「工具」指向 `#/tools`，
+  `NUMBERED_PAGES` 增加 `tools`，所以 `Ctrl+1…8` 里 `Ctrl+7` 是工具页、`Ctrl+8` 才是设置。
+  `#/tools/storyboard/<id>` 不进「记住上次页面」（与队列 / 作品库详情一致）。
+
+### 0.7 文档
+
+`docs/api.md`（新增 §4.1 故事板：端点表、五种信封 `{storyboards}` / `{storyboard}` / `{limits}` /
+`{shots}` / `{job}`、preflight 形状、错误码表、导入白名单说明）、
+`docs/usage.md`（新增「故事板」一节 + 快捷键 `Ctrl+1…8` + 已知限制改写）、`README.md`
+（功能列表 / 路由表 / 规则数 / 目录布局）、`features.md`（§6 规则 30、§4.1 导航、G 节实现现状、
+§11 M3 部分交付）、`design.md`（§2.2、§5.1 模块、§7.4.6、§12 的 M5/M6 摘要与规则数）、
+`AGENTS.md`（§1 状态、§3 目录与路由、§8 覆盖、§9 新增两条坑）、本文件。
+
+### 0.8 验证
+
+- **`pytest` 762 passed**（0.5.0 时是 655，本轮 +107）。沙箱里用
+  `$env:PYTHONPATH=".tmp"; python -m pytest -q -p aclfix --basetemp .tmp\pt` 跑的，
+  用 `aclfix` 插件绕开 pytest 临时目录的 `mode=0700` ACL 限制。
+- **`tsc --noEmit` 通过（退出码 0）**。`pnpm` 在沙箱里会在依赖检查阶段就
+  `EPERM … web\_tmp_…` 失败，所以直接用仓库内 `node node_modules\typescript\bin\tsc --noEmit`。
+- **本轮没有跑 `pnpm build`，也没有跑 `build.ps1` / NSIS**（沙箱里 Vite/esbuild 会
+  `spawn EPERM`，打包需要完整权限环境）。因此**没有**新的 bundle 体积、产物 FileVersion 或
+  安装包可报；`dist\` 下仍是 **0.5.0** 的产物，需要后续在完整权限环境里重打 0.6.0。
+- 没有新增前端单测（项目仍无 Vitest），不声称有。
+
+### 0.9 仍未做
+
+- **RefMod 向导**：顺延到下一个里程碑（工具页置灰，标「下一阶段」）。
+- **局部重绘 · FaceFix**：仍是参数层可用、没有画布（工具页置灰，标「后续」）。
+- **镜头间首尾帧串接**：引擎 0.5.18 不认 `prev`，不做；等引擎提供后再评估。
+- 镜头拖拽排序（本轮只有上移 / 下移）、故事板按镜头不同尺寸 / 采样（`--shots` 只接受全局采样参数）。
 
 ---
 

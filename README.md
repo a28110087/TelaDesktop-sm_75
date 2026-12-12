@@ -5,10 +5,11 @@ Tela Desktop 是 [tela](https://github.com/sfumato-ai/tela) 推理引擎的 Wind
 模型资产与下载中心、作品库与诊断，全部跑在本机，**没有遥测、不上传任何用户数据**
 （联网只发生在两处：检查/下载 tela 引擎，以及从 Hugging Face 或其镜像下载模型权重）。
 
-目前已接通的 CLI 能力是 `render` 与 `doctor`；`refmod` / `serve` / `quantize` 还没有 GUI
-（工具页与服务页是 `#/soon/*` 占位页，Spec 层能生成合法 argv）。
+目前已接通的 CLI 能力是 `render` 与 `doctor`（含 `render --shots` 的故事板整板渲染）；
+`refmod` / `serve` / `quantize` 还没有 GUI（Spec 层能生成合法 argv）。工具页 `#/tools` 已有
+故事板编辑器，服务页 `#/soon/serve` 仍是占位页。
 
-- 当前版本：`0.3.4`
+- 当前版本：`0.6.0`
 - 平台：Windows 10/11 x64（仅 NVIDIA RTX 30/40/50 系，`sm_86` / `sm_89` / `sm_120` / `sm_121`）
 - 形态：单实例桌面进程，WebView2 窗口 + 本地 FastAPI，SPA 与 API 同源
 
@@ -95,7 +96,7 @@ python -m pytest -q
 - **引擎**：安装 / 升级 / 单备份回滚 / 删除保护 / 外部只读；zip 路径穿越、绝对路径、
   符号链接拒绝；缓存复用、失败保留缓存、移动锁重试。
 - **基础设施**：设置深合并、API 鉴权、bootstrap 形状、诊断 zip、SPA 托管、SSE 重放。
-- **Spec 与校验**：归一化与恶意输入防护、模型扫描、命令构建与预览、29 条校验规则。
+- **Spec 与校验**：归一化与恶意输入防护、模型扫描、命令构建与预览、30 条校验规则。
 - **工作台**：草稿存储（id 校验、体积上限、损坏容忍、往返）、媒体探测（PNG/JPEG/GIF/BMP
   头解析）、预览白名单（允许根、原生选择记忆、跨根拒绝、草稿引用回灌）。
 - **任务**：进度解析（不伪造、不越界）、失败诊断（11 类映射 + 未知回退 + 取消退出码）、
@@ -109,6 +110,10 @@ python -m pytest -q
   SHA256 校验、Range 续传、镜像切换仍续传、revision 变更重新开始、服务器忽略 Range 时清空重下、
   4xx 不重试、断网重试、暂停保留字节、取消删除 `.part`、已存在不再下载、目标不可写提前失败，
   以及下载 API 的形状、整包下载、排队取消、404 / 400。
+- **M5 增量（故事板）**：`--shots` 时 argv 不含 `--prompt` / `--prompt-neg`、镜头白名单清洗与
+  `prev` 丢弃、`StoryboardStore` 往返 / 损坏容忍 / id 校验 / 超体积 / 排序、`V30` 各分支、
+  `preflight` 的求和估算、8 条故事板端点与 `import` 的格式校验、整板入队写出
+  `assets/storyboard.json`。
 
 改前端后至少运行：
 
@@ -168,7 +173,7 @@ app/                 FastAPI 后端、引擎管理、任务运行器、窗口/�
   main.py            入口：参数、单实例、启动 uvicorn、WebView2 窗口
   server.py          FastAPI 工厂、鉴权中间件、REST、SSE、SPA、诊断 zip
   spec.py            模式元数据、默认值、归一化与自动吸附
-  validate.py        29 条硬约束规则、Issue 分级与修复建议
+  validate.py        30 条硬约束规则、Issue 分级与修复建议
   command.py         Spec → tela argv、命令预览与 .ps1/.bat 格式化
   models.py          模型根扫描、角色分组、精度推断、缺失检测
   manifest.py        模型下载清单（resources/models/manifest.json）解析、URL 与推荐包
@@ -183,7 +188,8 @@ app/                 FastAPI 后端、引擎管理、任务运行器、窗口/�
   services.py        后台安装线程、进度状态机、SSE 事件
 tests/               pytest（不依赖真实引擎或 GPU）
 web/                 React 18 + TypeScript + Vite 前端
-  src/pages/         Overview / Generate / Queue / Library / Assets / Settings / Soon
+  src/pages/         Overview / Generate / Queue / Library / Assets / Presets / Tools（工具）/ Storyboard（故事板编辑器）/ Settings / Soon
+  src/components/storyboard/  镜头卡片、镜头列表、时间轴、故事板底栏、模型卡
   src/components/    AppShell、workbench/、queue/、library/、settings/
   src/lib/           api.ts、queries.ts、spec.ts、router.ts、useEvents.ts
   src/stores/        Zustand：ui / live / toasts / workbench
@@ -203,8 +209,11 @@ main.py              PyInstaller 入口（窗口版异常落盘）
 | `#/queue`、`#/queue/<jobId>` | 任务队列 |
 | `#/library`、`#/library/<itemId>` | 作品库 |
 | `#/assets`、`#/assets/downloads` | 模型资产（后者展开下载中心） |
+| `#/presets` | 配方库 |
+| `#/tools` | 工具页（故事板可用；RefMod / 局部重绘是禁用占位） |
+| `#/tools/storyboard`、`#/tools/storyboard/<id>` | 故事板编辑器（新建 / 打开指定故事板） |
 | `#/settings`、`#/settings/<tab>` | 设置（`general` / `paths` / `engine` / `appearance` / `diagnostics` / `about`） |
-| `#/soon/<key>` | 尚未实现功能的占位页（`tools`、`serve`） |
+| `#/soon/<key>` | 尚未实现功能的占位页（`serve`；`#/soon/tools` 会重定向到 `#/tools`） |
 
 安装后（按用户安装，`%LOCALAPPDATA%\TelaStudio`）：
 
@@ -218,13 +227,14 @@ engines\tela\        受管引擎
 config\              设置、实例锁、能力缓存
   settings.json      用户设置
   specs\<id>.json    生成工作台草稿
+  storyboards\<id>.json  故事板（镜头列表 + 渲染 spec）
 logs\                轮转日志
 webview\             WebView2 用户数据
 jobs\                任务快照与索引
   index.sqlite3      可重建的查询索引
   <jobId>\job.json   事实快照：spec、argv、状态、产物
           run.log    stdout + stderr 合并日志
-          assets\    prompt.txt、prompt-neg.txt
+          assets\    prompt.txt、prompt-neg.txt；故事板任务另写 storyboard.json
 library\             作品库索引与缩略图缓存
 downloads\           模型下载的 .part / .part.json / .state.json（不进模型根）
 ```
@@ -301,7 +311,7 @@ downloads\           模型下载的 .part / .part.json / .state.json（不进�
 | ✅ | 六段式提示词分区编辑与纯文本双向同步、台词标签计数、引用一致性检查 |
 | ✅ | 参数面板：checkpoint / LoRA / 采样 / 输出 / 分部件精度 / 加速与显存 / 专家模式 |
 | ✅ | 帧数网格吸附、尺寸 32 倍数强制，输入时给预览提示，权威值来自后端 |
-| ✅ | 29 条硬约束分级校验、定位到控件、一键修复 |
+| ✅ | 30 条硬约束分级校验、定位到控件、一键修复 |
 | ✅ | 命令预览（argv / 展示串 / PowerShell / 批处理）与 `.ps1` / `.bat` 导出 |
 | ✅ | 草稿自动保存（1.2 秒防抖）、另存为、删除 |
 | ✅ | 显存与耗时预估，随帧数 / 步数 / 分辨率 / 精度单调变化并分级 |
@@ -311,7 +321,7 @@ downloads\           模型下载的 .part / .part.json / .state.json（不进�
 | ✅ | 失败即停：失败策略逐任务生效，`stop` 只取消同批排队任务，不影响手动开始的任务 |
 | ✅ | 队列导入导出（schema 1，≤50 条，坏 spec 单条跳过） |
 | ✅ | 配方与示例：保存 / 加载 / 删除配方，5 个只读内置示例一键载入 |
-| 🚧 | 故事板镜头编辑器的可视化界面（Spec 与 argv 已支持） |
+| ✅ | 故事板编辑器（`#/tools`）：多镜卡片 + 时间轴、每镜时长三选一、`V30` 校验、导入导出 `storyboard.json`、整板一次渲染 |
 | 🚧 | 局部重绘 / FaceFix 的遮罩可视化（Spec 与 argv 已支持） |
 | 🚧 | RefMod 创建向导 |
 | 🚧 | 提示词库、独立示例工程 |
@@ -344,7 +354,7 @@ downloads\           模型下载的 .part / .part.json / .state.json（不进�
 | ✅ | 任务结束的 Windows 通知（窗口不在前台时）与任务栏进度条；可在「设置 → 通用」关闭 |
 | 🚧 | `tela serve` 控制台与端点试调（服务页仍是占位） |
 | 🚧 | `tela quantize` 向导（UI 挂在工具页，排期归平台化这一批） |
-| 🚧 | 其余快捷键（`Ctrl+K` / `Ctrl+O` / `Ctrl+L` / `F1` / `Esc`；已实现 `Ctrl+Enter`、`Ctrl+S`、`Ctrl+,`、`Ctrl+1…7`、`F5`）、多语言、主题切换、便携模式 |
+| 🚧 | 其余快捷键（`Ctrl+K` / `Ctrl+O` / `Ctrl+L` / `F1` / `Esc`；已实现 `Ctrl+Enter`、`Ctrl+S`、`Ctrl+,`、`Ctrl+1…8`、`F5`）、多语言、主题切换、便携模式 |
 | 🚧 | Authenticode 代码签名（安装包与 exe 目前未签名） |
 
 明确不做：节点图 / 连线工作流、模型训练、视频剪辑时间线、云端推理、CPU 推理，
@@ -421,7 +431,8 @@ Tela Desktop 是一个仍在快速成型的个人项目，欢迎任何人参与�
   欢迎用真实的大文件验证极端网络下的续传。
 - **本地 LLM 提示词助手**（计划中）：集成 llama.cpp，做提示词优化 / 扩写。
   这里要重点处理与渲染任务的显存竞争。
-- **专业工具页**：RefMod 向导、故事板镜头编辑器、局部重绘 / FaceFix 遮罩。
+- **专业工具页**：故事板编辑器已交付（`#/tools`）；RefMod 向导与局部重绘 / FaceFix 遮罩还没做，
+  工具页里是标着「下一阶段」「后续」的灰色卡片。
   量化向导最终也落在工具页，但按平台化（`design.md` M6）排期，不随创作增强一起做。
 - **真实引擎下的边界情况**：不同驱动版本、长视频、超大分辨率、显存不足的失败路径。
 

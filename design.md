@@ -59,7 +59,7 @@
 | # | 目标 | 可衡量标准 | 现状 |
 |---|---|---|---|
 | G1 | 零命令行完成一次生成 | 新用户 10 分钟内跑出第一个 mp4 | ✅ 真机跑通（t2v 73 帧） |
-| G2 | 运行前拦截硬约束 | features.md §6 的 29 条规则 100% 有 UI 反馈，阻断项不进入子进程 | ✅ |
+| G2 | 运行前拦截硬约束 | features.md §6 的 30 条规则 100% 有 UI 反馈，阻断项不进入子进程 | ✅ |
 | G3 | 产物可复现 | 每个产物可由 `job.json` 还原为一条可直接执行的命令 | ✅ |
 | G4 | 长任务可控 | 取消 3 秒内结束进程树；崩溃后队列状态可恢复且不误判完成 | ✅（显存检查未做） |
 | G5 | 引擎可运维 | 内置即用；检查更新 → 校验 → 原子切换 → 一键回滚，全程不碰命令行 | ✅ |
@@ -106,10 +106,11 @@
 
 ### 2.2 迭代增量
 
-> 编号对应 §12：M2 已交付、M3 已交付（含缺口）、M4 已交付、M5/M6 未开始。
+> 编号对应 §12：M2 已交付、M3 已交付（含缺口）、M4 已交付、**M5 的故事板部分已交付**（`0.6.0`）、
+> M5 的其余项与 M6 未开始。
 
 - **M4**：FL2VA / T2V / 首尾帧 / pi-H3 / Viggle Remake 全模式（按模式引导 + 一键载入示例）、批量矩阵、命名模板、失败策略、队列导入导出、配方库 —— **已交付**
-- **M5**：RefMod、故事板、长视频窗口、局部重绘 / FaceFix、对比视图
+- **M5**：故事板编辑器 —— **已交付（`0.6.0`）**；RefMod、长视频窗口、局部重绘 / FaceFix、对比视图 —— **未做**
 - **M6**：`serve` 控制台、`quantize`、i18n、便携模式（诊断包与 3 条快捷键已做）
 
 ### 2.3 关键约束（来自上游，不可协商）
@@ -281,7 +282,7 @@
 |---|---|
 | CLI 唯一事实来源 | 所有推理参数由 `Spec → argv` 单向生成；不存在第二套逻辑 ✅ |
 | 可复现 | `job.json` 固化 argv、spec、引擎版本、seed、耗时 ✅。**未固化**：GPU/驱动、峰值显存（不采样） |
-| 校验先行 | 后端权威校验（29 条规则）✅。**未实现**：前端没有独立的「即时校验」，而是 250ms 防抖后调后端 |
+| 校验先行 | 后端权威校验（30 条规则）✅。**未实现**：前端没有独立的「即时校验」，而是 250ms 防抖后调后端 |
 | 硬件自适应 | `sm_arch` 判定 + 档位推荐 ✅。**未实现**：UI 没有 per-field 的「推荐值」徽标（只有模式切换套用推荐默认值） |
 | 长任务友好 | 进程树可控 ✅、日志落盘 ✅、进度不伪造 ✅、崩溃可恢复 ✅ |
 | 离线友好 | 引擎支持内置/本地 zip ✅；**ffmpeg 不内置**，模型**没有**离线导入；镜像切换 ✅ |
@@ -299,6 +300,13 @@
 > 没有 `models.py` 的推荐包模块独立化（`manifest.py` + `modelplan.py` 承担）；
 > ③ `config.py` **不是 pydantic**，是手写 JSON 深合并；④ 前端没有 `app/` / `features/` / `i18n/` 分层，
 > 是 `src/pages` + `src/components` + `src/lib` + `src/stores`；⑤ `resources/models/manifest.json` 存在且已接入。
+>
+> **实现现状（2026-12-12，`0.6.0`）**：`app/tools.py` 是**新增的真实模块**（故事板存储
+> `StoryboardStore`，`config/storyboards/<id>.json`），不是本图上 `app/api/` 里的 `tools.py`
+> （路由仍集中在 `server.py`）。同样已存在但图上没画的：`pathalias.py` / `nvsmi.py` /
+> `substitute.py` / `batchplan.py` / `queueio.py` / `presets.py` / `modelplan.py` / `thumbs.py` /
+> `diagnose.py` / `jobprobe.py` / `drafts.py`。故事板页为
+> `src/pages/Tools.tsx`、`src/pages/Storyboard.tsx` 与 `src/components/storyboard/`。
 
 ```
 tela-gui/
@@ -312,7 +320,7 @@ tela-gui/
 │  ├─ models.py                 # 模型清单、扫描、缺失、推荐包
 │  ├─ spec.py                   # 生成规格 dataclass + JSON Schema
 │  ├─ command.py                # Spec → argv
-│  ├─ validate.py               # 29 条规则
+│  ├─ validate.py               # 30 条规则
 │  ├─ runner.py                 # 子进程、Job Object、日志、进度、显存
 │  ├─ jobs.py                   # 队列、持久化、恢复
 │  ├─ serve_manager.py          # tela serve 生命周期
@@ -461,6 +469,7 @@ tela-gui/
 > 已落地：bootstrap、system/{hardware,doctor,ports,diagnostics,open-external}、engine 全套、models/{,scan,downloads*}、
 > validate、jobs 全套 + batch、events、library 全套、files/{meta,stream,thumb}、media/{probe,preview,thumb}、
 > fs/{pick,probe,open,reveal}、command/{preview,export}、spec/{modes,defaults,normalize}、specs CRUD、
+> **storyboards 全套（8 条，见 `docs/api.md` §4.1，`0.6.0`）**、
 > logs/tail、settings、window/focus、health、shutdown、instance。
 > **未实现**：`/api/models/missing`、`/api/models/reveal`、`/api/packs`、`/api/downloads*`（改成了 `/api/models/downloads*`）、
 > `/api/library/{id}/reveal`（改成了 `POST /api/jobs/{id}/reveal` 与 `POST /api/fs/reveal`）、`/api/library/reindex`（改成了 `POST /api/library/scan`）、
@@ -922,10 +931,11 @@ type Spec = {
 
 #### 6.7.1 双端共享
 
-> **实现现状（2026-12-09）**：**不是**双端共享。规则只在后端 `app/validate.py` 实现（29 条），
-> 前端没有 `resources/validation/rules.json`，也**没有 TS 侧规则**（`web/src/lib/spec.ts` 只有输入时的
-> 吸附预览 `nearestGrid` / `nearest32`，不参与判定）。前端 250ms 防抖调 `/api/validate` 拿权威结果；
-> `/api/jobs` 入队前再校验一次，命中阻断即拒绝（`JOB_BLOCKED`）。
+> **实现现状（2026-12-12）**：**不是**双端共享。规则只在后端 `app/validate.py` 实现（30 条，含故事板的
+> `V30`），前端没有 `resources/validation/rules.json`，也**没有 TS 侧规则**（`web/src/lib/spec.ts` 只有输入时的
+> 吸附预览 `nearestGrid` / `nearest32`，不参与判定）。前端 250ms 防抖调 `/api/validate` 拿权威结果
+> （故事板编辑器用 `/api/storyboards/preflight`，同一套规则）；`/api/jobs` 入队前再校验一次，
+> 命中阻断即拒绝（`JOB_SPEC_BLOCKED`）。
 
 - 目标（未实现）：规则元数据用 JSON 描述 + 双端同名实现 + CI 一致性测试。
 - 实际：后端唯一权威；前端只做展示与快速预览。
@@ -1257,7 +1267,8 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 > ① **没有独立的顶部状态条**：总览页（`#/`）用卡片展示 GPU / 驱动 / 引擎 / 模型状态，
 > 各页面顶栏只有标题与页面级操作。② **底部操作条不是全局的**：它只存在于工作台
 > （校验摘要 + 命令预览 + 开始生成）；队列详情把日志放在右侧面板。
-> ③ 侧边栏折叠与宽度记忆已实现；导航项为 总览 / 生成 / 队列 / 作品库 / 资产 / 工具(M5) / 服务(M6) / 设置。
+> ③ 侧边栏折叠与宽度记忆已实现；导航项为 总览 / 生成 / 队列 / 作品库 / 资产 / 配方 / 工具 / 服务(M6) / 设置
+> （工具是真实页 `#/tools`，故事板可用，RefMod / 局部重绘置灰）。
 
 ### 7.2 设计系统
 
@@ -1573,14 +1584,18 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 
 > **排期边界**：本页的入口只有三项属于 **M5 · 创作增强**（RefMod / 故事板 / 局部重绘·FaceFix）。
 > **量化向导虽然最终也放在工具页，但排期归 M6 · 平台化**（`tela quantize` 是与 serve 同批的平台能力），
-> 所以 `#/soon/tools` 的预告里不列它。
+> 所以工具页的预告里不列它。
+>
+> **实现现状（2026-12-12，`0.6.0`）**：本页已交付为 `#/tools`（不再是 `#/soon/tools` 占位，
+> 旧链接会重定向过来）。**故事板**是唯一可用的入口；RefMod 与局部重绘 / FaceFix 是标着
+> 「下一阶段」「后续」的灰色卡片，没有伪装成可用。
 
 | 工具 | 形态 | 要点 | 里程碑 |
 |---|---|---|---|
-| RefMod 向导 | 3 步对话框 | 参考素材 → 概念/描述/保留度/尺寸 → 输出名与预检（路径、重名、预计耗时） | M5 |
-| 故事板 | 全页编辑器 | 镜头卡片列表 + 横向时间轴；每镜字段；`prev` 串接；导入/导出 `storyboard.json`；整体渲染 | M5 |
-| 局部重绘 | 工作台模式 | canvas 与 mask 槽、遮罩微调（invert/grow/feather）、denoise、facefix、原音轨保留；对比视图 | M5 |
-| 量化 | 向导 | 输入 INT8、格式（INT4/NVFP4）、Hessian/act-scales、LoRA 折叠、输出；适用性检查；长任务进度 | **M6** |
+| RefMod 向导 | 3 步对话框 | 参考素材 → 概念/描述/保留度/尺寸 → 输出名与预检（路径、重名、预计耗时） | **未做**（下一阶段，工具页置灰） |
+| 故事板 | 全页编辑器 | **已交付（`0.6.0`，`#/tools/storyboard`）**：镜头卡片列表 + 横向时间轴；每镜 `prompt` / `frames` / `seconds` / `seed` / `prompt_neg`；三种时长模式（跟随全局 / 指定帧数 / 指定秒数）；导入导出 `storyboard.json`；整板一次渲染；规则 `V30`。**`prev` 串接未实现**——引擎 0.5.18 把 `prev` 当未知选项拒绝，各镜独立生成，界面明确标注不做首尾帧串接 | M5 ✅ |
+| 局部重绘 | 工作台模式 | canvas 与 mask 槽、遮罩微调（invert/grow/feather）、denoise、facefix、原音轨保留；对比视图 | **未做**（工具页置灰） |
+| 量化 | 向导 | 输入 INT8、格式（INT4/NVFP4）、Hessian/act-scales、LoRA 折叠、输出；适用性检查；长任务进度 | **M6**（未做） |
 
 #### 7.4.7 设置（P0）
 
@@ -2011,7 +2026,8 @@ ffmpeg: PATH（或「未找到」）
 
 > 人力假设：1 名全栈 + 1 名前端（可并行）。周为估算，含自测。
 >
-> **交付现状（2026-12-10，应用 `0.4.1`）：M0 / M1 / M2 / M3 / M4 已交付；M5 / M6 未开始。**
+> **交付现状（2026-12-12，应用 `0.6.0`）：M0 / M1 / M2 / M3 / M4 已交付；M5 已交付故事板编辑器
+> （RefMod 与局部重绘 / FaceFix 顺延）；M6 未开始。**
 > 「已交付」里仍有缺口，逐条列在下面各节；版本记录与提交信息里的「M3」指**本节的 M3（模型资产 / 下载中心）**，
 > 与 [features.md](./features.md) §11 的 M3（创作增强）不是一回事。
 
@@ -2033,7 +2049,7 @@ ffmpeg: PATH（或「未找到」）
 |---|---|---|
 | Spec 数据模型、JSON Schema、草稿持久化 | 类型与迁移 | ✅（草稿是后端 JSON，无版本迁移） |
 | 命令构建器 + 黄金测试 | 与 CLI 一致的 argv | ✅ |
-| 29 条规则 + 双端一致性测试 | 校验 API 与前端内联提示 | ✅ |
+| 30 条规则 + 双端一致性测试 | 校验 API 与前端内联提示 | ✅ |
 | 素材槽、六段式编辑器、参数检查器 | 工作台可用（不含运行） | ✅ |
 
 **出口**：任意配置都能生成正确命令并通过校验。（已达成）
@@ -2066,7 +2082,8 @@ ffmpeg: PATH（或「未找到」）
   - 命名模板：`app/substitute.py` 的 `substitute()` / `safe_output_name()` / `DEFAULT_NAME_TEMPLATE = "{mode}_{seed}"`；
     `default_output_path()` 优先 `output.name`，否则渲染 `output.nameTemplate`。占位符 `{mode}` `{seed}`
     `{steps}` `{frames}` `{size}` `{sampler}`；`{size}` 在 `prepare_spec` 丢弃 `output.size` 后回退成 `{width}x{height}`；
-    非法模板返回 `None` 并被规则 29 `V29_OUTPUT_NAME_INVALID`（block）阻断。规则总数 **28 → 29**。
+    非法模板返回 `None` 并被规则 29 `V29_OUTPUT_NAME_INVALID`（block）阻断。规则总数 **28 → 29**
+    （M5 的故事板又加了规则 30，见下面 M5 一节）。
   - 失败策略：`JobRunner.submit(..., failure_policy="continue"|"stop")`，**逐 job** 存在 `_policies`，
     不是逐批次——一条批量的失败不会取消用户手动开始的任务；`stop` 只取消同样 `stop` 的排队任务。未知值 → `JOB_POLICY_INVALID`。
   - 批量矩阵：`app/batchplan.py` 的 `expand_matrix()`，seed × 步数 × 采样器 × 尺寸 × CFG 笛卡尔积，
@@ -2078,10 +2095,20 @@ ffmpeg: PATH（或「未找到」）
 - 显存/耗时预估 ✅（M2-D）、配方库 ✅（`app/presets.py`：`config/presets/<id>.json` + 5 个只读内置示例
   `example:t2v` / `example:i2v` / `example:fl2va` / `example:long-video` / `example:image`）、示例 ✅（内置示例，非独立「示例工程」）
 
-### M5 · 创作增强（⏳ 未开始）
+### M5 · 创作增强（✅ 故事板已交付；其余未开始）
 
-- RefMod 向导、故事板编辑器 —— 未做（`#/soon/tools` 占位）
-- 局部重绘（遮罩导入/微调/绘制）、FaceFix —— 未做（只有参数）
+- **故事板编辑器 —— 已交付（`0.6.0`，2026-12-12）**：`#/tools` 工具页 + `#/tools/storyboard/<id>`
+  编辑器（`web/src/pages/Tools.tsx` / `Storyboard.tsx` + `web/src/components/storyboard/`），
+  后端 `app/tools.py`（`StoryboardStore`，`config/storyboards/<id>.json`，原子写、2 MiB 上限含 title、
+  损坏跳过、id `sb-YYYYMMDD-HHMMSS-mmm-NNN`、拒绝 Windows 保留设备名含 `COM1–9` / `LPT1–9`）、
+  8 条 `/api/storyboards*` 端点、规则 **30**（`V30_STORYBOARD_SHOTS` / `V30_STORYBOARD_UNSUPPORTED`，
+  并从 `command.storyboard_payload` 复用逐镜结论）。命令层新增 `build_storyboard_args` /
+  `build_spec_args` / `storyboard_payload` / `normalize_shot` / `stored_storyboard_path`，
+  **`--shots` 与 `--prompt` 互斥**所以故事板渲染只发一条 `--shots @file`；`JobRunner` 把清洗后的
+  镜头写到 `<job_dir>/assets/storyboard.json`，`--preview` 只在 `render` 子命令下追加。
+  **`prev` 串接没有实现**：引擎 0.5.18 把 `prev` 当未知选项拒绝，各镜独立生成。
+- RefMod 向导 —— 未做（工具页置灰，标「下一阶段」，**顺延到下一个里程碑**）
+- 局部重绘（遮罩导入/微调/绘制）、FaceFix —— 未做（只有参数；工具页置灰，标「后续」）
 - 对比视图 —— 收藏与标签编辑 ✅（2026-12-10），对比视图 ❌
 - 长视频分窗提示词：编辑器 ✅（按窗口逐段写，用 ` || ` 拼接）；**计划中、暂不开发**——
   把整段提示词自动切分到 N 个窗口（规则未定），**后续可考虑接本地 LLM 按每窗时长改写**

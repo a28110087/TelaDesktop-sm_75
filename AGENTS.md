@@ -8,26 +8,27 @@
 4. `design.md` —— 架构、数据布局、引擎安装算法与 M0–M6 里程碑（约 112 KB，建议用 `grep` + 分段 `read`）。
 5. `features.md` —— 产品功能清单与 MVP 边界。
 
-当前仓库处于 **M0–M4 已交付**，版本 **`0.5.0`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+当前仓库处于 **M0–M4 已交付、M5 的故事板编辑器已交付**，版本 **`0.6.0`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
 
 ---
 
-## 1. 当前状态（2026-12-10）
+## 1. 当前状态（2026-12-12）
 
 > 逐条交付记录、历史验证日志与每次构建的细节已归档到 `docs/history.md`。
 > 这里只保留「现在是怎样」和必须遵守的约束。
 
-- 应用版本：`0.5.0`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。
-- 已完成（M0–M4；逐条细节见 `docs/history.md`）：
+- 应用版本：`0.6.0`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。
+- 已完成（M0–M4 + M5 故事板；逐条细节见 `docs/history.md`）：
   - **M0 外壳**：WebView2 桌面壳（失败降级到浏览器）、FastAPI 本地 API（会话 Cookie / Origin 白名单 / CSP / 单实例 / 日志 / SSE）、GPU 与 `tela doctor --json` 检测、设置与诊断包、PyInstaller onedir + NSIS 安装包。
   - **M1 建模与运行**：Spec 归一化与硬约束校验、`#/generate` 工作台（素材槽 / 六段式提示词 / 参数 / 校验 / 命令预览 / 草稿）、串行 JobRunner（子进程 + Job Object + 取消兜底）、`#/queue` 队列与失败诊断、`#/library` 作品库索引与一键复现。
   - **M2 资产与体验**：`#/assets` 模型扫描与缺失提示、引擎互斥（有任务运行时 409）、显存/耗时预估、批量 seed、任务通知、阻止休眠、记住上次页面、`.ps1`/`.bat` 命令导出。
   - **M3 下载中心**：清单驱动的模型下载（Range 续传 / 并发 2 / 暂停 / 镜像切换）、ComfyUI 目录只读复用、模型文件导入 / 删除（回收站）/ 移动 / 缓存清理。
   - **M4 模式与批量**：输出文件名模板（规则 29）、批量矩阵（seed × 步数 × 采样器 × 尺寸 × CFG，上限 50）、逐 job 失败策略、队列导入导出、配方库与 5 个内置示例、`#/presets` 页、按模式的空素材引导。
-  - 仍未做：`tela serve` 控制台（`#/soon/serve`）、专业工具页（RefMod / 故事板 / 局部重绘，`#/soon/tools`）、模型离线 zip 导入。
-- 验证状态（最近一次，`0.5.0`）：`pytest` **655 passed**、`tsc --noEmit` 通过、`pnpm build` 通过（`index-DFv_vTQJ.js` 554.86 kB / `index-D1xmHgWc.css` 72.26 kB）；真实引擎（tela 0.5.18）跑通中文素材 + 中文输出目录出片，并复现/修复了输出目录枚举导致的 Win32 1113（见 §9）；另用 0.5.19 复现并兜住了它的 `activeCodePage` 缺陷（`app/nvsmi.py`，见 §9）。产物 FileVersion/ProductVersion 与 headless `/api/bootstrap`、`/api/health` 都是 `0.5.0`。沙箱里怎么跑见 §8。
-- 产物（最近一次打包：2026-12-11 23:02，**0.5.0**；`-SkipWeb`，未内置引擎；**含中文路径修复、「全部素材」筛选与 0.5.19 的 nvidia-smi 兼容层**，与 0.4.1 内容相同、仅版本号不同）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（44.8 MB）。
+  - **M5 故事板（已交付，`0.6.0`）**：`#/tools` 工具页（故事板可用；RefMod 标「下一阶段」、局部重绘·FaceFix 标「后续」，均为禁用占位）+ `#/tools/storyboard/<id>` 全页编辑器（镜头卡片 / 时间轴 / 三种时长模式 / 导入导出 `storyboard.json` / 整板一次渲染）、规则 **30**（`V30`，规则总数 29 → 30）、`app/tools.py` 的 `StoryboardStore`（`config/storyboards/<id>.json`）、8 条 `/api/storyboards*` 端点。**不做镜间首尾帧串接**（引擎 0.5.18 不认 `prev`）。
+  - 仍未做：`tela serve` 控制台（`#/soon/serve`）、RefMod 向导（顺延到下一个里程碑）、局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入。
+- 验证状态（最近一次，`0.6.0`）：`pytest` **762 passed**、`tsc --noEmit` 通过（0 退出码）。**本轮没有跑 `pnpm build` 与打包/安装器**，所以没有新的 bundle 体积与产物版本号可报；上一份产物仍是 `0.5.0`（见下条）。真实引擎（tela 0.5.18）跑通中文素材 + 中文输出目录出片，并复现/修复了输出目录枚举导致的 Win32 1113（见 §9）；另用 0.5.19 复现并兜住了它的 `activeCodePage` 缺陷（`app/nvsmi.py`，见 §9）。沙箱里怎么跑见 §8。
+- 产物（最近一次打包：2026-12-11 23:02，**`0.5.0`**；`-SkipWeb`，未内置引擎；**含中文路径修复、「全部素材」筛选与 0.5.19 的 nvidia-smi 兼容层**）：`dist\` 下仍是 0.5.0 的 exe / 安装包，**尚未用 `0.6.0` 源码重打**。
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（44.8 MB，0.5.0）。
   - `dist\TelaDesktop-Setup-0.5.0.exe` —— NSIS 安装包（21.4 MB）。
   - `F:\TelaStudio-发布\TelaDesktop-Setup-0.5.0.exe` —— 工作区外的发布副本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
@@ -68,7 +69,8 @@ app/                     Python 后端
   batchplan.py           批量矩阵展开：seed × 步数 × 采样器 × 尺寸 × CFG 笛卡尔积（上限 50）
   queueio.py             队列导出 / 导入（schema 1，只带 title / mode / spec）
   presets.py             配方库：config/presets/<id>.json 用户配方 + 代码内只读内置示例
-  validate.py            29 条硬约束规则、Issue 分级与修复建议
+  validate.py            30 条硬约束规则（含故事板 V30）、Issue 分级与修复建议
+  tools.py               故事板存储（config/storyboards/<id>.json）：id 校验、原子写、2 MiB 上限、损坏跳过
   drafts.py              草稿存储（config/specs/<id>.json）：id 校验、原子写、列表
   media.py               素材探测（图片头解析 / ffprobe 时长）与媒体预览白名单
   jobs.py                任务索引（SQLite）+ job.json 快照 + run.log + 启动恢复
@@ -90,8 +92,11 @@ app/                     Python 后端
 tests/                   pytest；假 tela.exe，不依赖 GPU/真实引擎
 web/                     React + TypeScript 前端
   src/App.tsx            QueryClient、首屏 bootstrap、路由分发、Onboarding
-  src/pages/             Overview / Generate（工作台）/ Queue（队列）/ Library（作品库）/ Assets（模型资产）/ Presets（配方库）/ Settings / Soon 占位
+  src/pages/             Overview / Generate（工作台）/ Queue（队列）/ Library（作品库）/ Assets（模型资产）/ Presets（配方库）/ Tools（工具页）/ Storyboard（故事板编辑器）/ Settings / Soon 占位
   src/pages/Presets.tsx  配方库页：内置示例 + 用户配方列表，加载 / 删除
+  src/pages/Tools.tsx    工具页：故事板卡片 + 最近列表；RefMod（下一阶段）/ 局部重绘·FaceFix（后续）禁用占位
+  src/pages/Storyboard.tsx  故事板编辑器：镜头列表 + 时间轴 + 模型卡，防抖预检与自动保存
+  src/components/storyboard/  ShotCard、ShotList、Timeline、StoryboardBar、ModelCard
   src/components/library/ 作品卡片、媒体预览（图片/视频/回退提示）
   src/components/        AppShell、Sidebar、TopBar、Toaster、设置分区
   src/components/workbench/  模式选择器、素材槽、提示词编辑器、参数面板、IssueList、命令预览、草稿条
@@ -127,9 +132,13 @@ README.md                用户向说明、开发/测试/打包、目录与数�
 - `#/assets` → 模型资产（按角色分组的扫描结果、缺失提示、定位文件）
 - `#/assets/downloads` → 同一个模型资产页，打开时展开下载中心
 - `#/presets` → 配方库（内置示例 + 用户配方）
+- `#/tools` → 工具页：故事板卡片（可进入）+ 最近故事板列表；RefMod（下一阶段）/ 局部重绘·FaceFix（后续）是禁用占位
+- `#/tools/storyboard` 或 `#/tools/storyboard/<id>` → 故事板编辑器（不带 id 时打开最近编辑的故事板或新建）
 - `#/settings` 或 `#/settings/<tab>` → 设置；tab 为 `general`、`paths`、`engine`、`appearance`、`diagnostics`、`about`
-- `#/soon/<key>` → 尚未实现功能的占位页（`tools`、`serve`）
+- `#/soon/<key>` → 尚未实现功能的占位页（只剩 `serve`）；**`#/soon/tools` 解析后重定向到 `#/tools`**，旧链接不落 404
 - 其他 → 404 页
+
+快捷键 `Ctrl+1…8` 按 `NUMBERED_PAGES`（`router.ts`）的顺序跳转：总览 / 生成 / 队列 / 作品库 / 资产 / 配方 / **工具** / 设置。
 
 ---
 
@@ -394,7 +403,7 @@ $env:PYTHONPATH=".tmp"; python -m pytest -q -p aclfix --basetemp .tmp\pt
 - **`pnpm build` 在沙箱里跑不了**：Vite/esbuild 要 spawn 子进程并捕获管道，直接 `spawn EPERM`（`--configLoader runner` 也走 `exec`）。这是沙箱边界不是代码问题，需要完整权限环境。
 - 不需要 GPU、真实 600 MB 引擎或网络。
 - `tests/conftest.py` 用 `make_engine_zip()` 生成带假 `tela.exe` 的 release 结构；monkeypatch `run_capture`，让 `--version` 读取假 exe 里的版本标记。
-- 当前覆盖：安装/升级/单备份回滚/删除保护/外部只读、zip 路径穿越与符号链接、设置深合并、API 鉴权、bootstrap 形状、诊断 zip、SPA 托管、SSE 重放、缓存复用、失败保留缓存、移动锁重试；M1-A 另含 Spec 归一化/恶意输入防护、模型扫描、命令构建与预览、29 条校验规则、Spec/模型/校验/命令 API；M1-B 另含草稿存储（id 校验、体积上限、损坏容忍、往返）、媒体探测（PNG/JPEG/GIF/BMP 头解析、缺失/未知类型）、预览白名单（允许根、原生选择记忆、跨根拒绝、草稿引用回灌）、草稿与媒体 API；M1-C 另含进度解析（step/frame/百分比、不伪造、不越界）、失败诊断（9 类映射 + 未知回退 + 取消退出码）、任务存储（快照/日志序号/分页/恢复/索引重建/同秒排序/并发读写不 404/UTC 耗时）、JobRunner（成功/OOM/参数错/取消/排队取消/串行/缺引擎/重试/阻断/事件/关闭清理）、jobs API（形状/鉴权/校验 400/取消 409/重试新 id）；M1-D 另含作品库存储（增量扫描/幂等/隐藏文件跳过/缺失清理/收藏标签/搜索/删除语义/旁车/spec 往返/路径白名单）、files API（Range 206、缩略图缓存命中、非图片 415、越权 403）、library API（列表/详情/收藏/删除/spec 归一化与 409）；M2 另含显存/耗时预估（帧数/步数/分辨率/精度的单调性与上限分级、畸形输入回退）、批量 seed（序列/上限夹取/阻断整批拒绝/缺少 spec）、引擎互斥（运行中 409、结束后放行）；M4 另含模板替换与文件名安全校验、批量矩阵展开（seed-major 顺序 / 轴夹取 / 独立深拷贝 / 上限与非法轴两种错误码）、队列导入导出（schema 校验 / 往返 / 跳过坏 spec）、配方库（内置只读 / 损坏容忍 / 归一化落盘）、逐 job 失败策略（stop 取消同批 / 不误伤手动任务 / 已取消的任务不启动引擎）、不支持硬件（issue #1：`V01`/`V02`/`V26` 不带 `field`、`estimate` 降级为 `block`、`/api/engine/install` 的 release 与 zip 两条路径都 400 `ENGINE_GPU_UNSUPPORTED` 且 install 状态仍为 `idle`、`/api/validate` 在 block 机器上不报 `ok`）。
+- 当前覆盖：安装/升级/单备份回滚/删除保护/外部只读、zip 路径穿越与符号链接、设置深合并、API 鉴权、bootstrap 形状、诊断 zip、SPA 托管、SSE 重放、缓存复用、失败保留缓存、移动锁重试；M1-A 另含 Spec 归一化/恶意输入防护、模型扫描、命令构建与预览、校验规则、Spec/模型/校验/命令 API；M1-B 另含草稿存储（id 校验、体积上限、损坏容忍、往返）、媒体探测（PNG/JPEG/GIF/BMP 头解析、缺失/未知类型）、预览白名单（允许根、原生选择记忆、跨根拒绝、草稿引用回灌）、草稿与媒体 API；M1-C 另含进度解析（step/frame/百分比、不伪造、不越界）、失败诊断（9 类映射 + 未知回退 + 取消退出码）、任务存储（快照/日志序号/分页/恢复/索引重建/同秒排序/并发读写不 404/UTC 耗时）、JobRunner（成功/OOM/参数错/取消/排队取消/串行/缺引擎/重试/阻断/事件/关闭清理）、jobs API（形状/鉴权/校验 400/取消 409/重试新 id）；M1-D 另含作品库存储（增量扫描/幂等/隐藏文件跳过/缺失清理/收藏标签/搜索/删除语义/旁车/spec 往返/路径白名单）、files API（Range 206、缩略图缓存命中、非图片 415、越权 403）、library API（列表/详情/收藏/删除/spec 归一化与 409）；M2 另含显存/耗时预估（帧数/步数/分辨率/精度的单调性与上限分级、畸形输入回退）、批量 seed（序列/上限夹取/阻断整批拒绝/缺少 spec）、引擎互斥（运行中 409、结束后放行）；M4 另含模板替换与文件名安全校验、批量矩阵展开（seed-major 顺序 / 轴夹取 / 独立深拷贝 / 上限与非法轴两种错误码）、队列导入导出（schema 校验 / 往返 / 跳过坏 spec）、配方库（内置只读 / 损坏容忍 / 归一化落盘）、逐 job 失败策略（stop 取消同批 / 不误伤手动任务 / 已取消的任务不启动引擎）；M5 另含 `--shots` 时 argv 不含 `--prompt` / `--prompt-neg`、`build_storyboard_args` 黄金 argv、`storyboard_payload` 白名单与 `prev` 丢弃、`StoryboardStore` 往返/损坏容忍/id 校验/超体积/排序、`V30` 各分支、8 条故事板端点与 `import` 格式校验、`preflight` 求和估算、整板入队写出 `assets/storyboard.json`；不支持硬件（issue #1：`V01`/`V02`/`V26` 不带 `field`、`estimate` 降级为 `block`、`/api/engine/install` 的 release 与 zip 两条路径都 400 `ENGINE_GPU_UNSUPPORTED` 且 install 状态仍为 `idle`、`/api/validate` 在 block 机器上不报 `ok`）。
 
 改引擎安装逻辑时，至少补：
 
@@ -479,7 +488,20 @@ pnpm build
 - **`/api/queue/export` 必须逐 job 回填 spec**：`JobStore.list()` 用 `include_spec=False`，列表里没有 `spec` 键；直接拼导出会得到空队列并抛 `QUEUE_EMPTY`（404）。导入时**单条坏 spec 跳过而非整批失败**，坏的进 `skipped`；只有文件格式本身不对（非 `schema: 1`、`jobs` 空、超过 50）才抛 `QUEUE_IMPORT_INVALID`。
 - **配方落盘前走 `prepare_spec`**（与草稿一致），所以存下的配方一定可渲染。内置示例按 id 前缀 `example:` 判只读，写/删报 `PRESET_BUILTIN_READONLY`（409）；示例 spec 返回前深拷贝，调用方改不到模块级常量。前端保存入口还要自己挡 `example:` 前缀——`DRAFT_ID_RE` 允许冒号，不挡会白点一下再吃 409。
 - **长视频分窗必须每窗一段提示词**：`||` 段数 ≠ 窗口数时引擎把整段脚本喂给每个窗口，成片就是重复画面；而**单段提示词时引擎不打印任何警告**（最危险的是静默路径）。规则 `V28_WINDOW_PROMPT_BEATS`（warn）用 `1 + ceil((frames-W)/(W-O))` 算窗口数，工作台把这条显示在提示词卡片里。
-- 当前是 git 仓库，`main` 已包含 M0–M3；M4 在分支 `feature/m4-all-modes-and-batch` 上。不要假设可以随意 `git checkout` 回滚改动。
+- **故事板：`build_args` 与 `--shots` 互斥**：tela 明确拒绝 `--shots` 与 `--prompt` 同时出现
+  （`--shots cannot be combined with --prompt`）。所以故事板渲染必须走 `build_storyboard_args()`
+  （或按 mode 分派的 `build_spec_args()`），**绝不能在 `--shots` 旁边再发 `--prompt` / `--prompt-neg`**；
+  `build_args(prompt_path=None)` 只是「不发提示词文件」的通用入口，不要用它渲染故事板。
+  `command.preview_command()` 与 `POST /api/command/export` 都按 mode 分支，导出时写出
+  `<stem>.storyboard.json` 而不是 `.prompt.txt`；runner 写 `<job_dir>/assets/storyboard.json`。
+  改这条链路时三个落点一起看，否则「预览对、导出错」或反之。
+- **`--shots` 下引擎不汇总镜头时长**：dry-run 的 `frames` / 总量恒等于命令行上的全局 `--frames`
+  （不给就是 `0`），**不会按镜头相加**。所以总量只有 `validate.storyboard_totals()` 这一个来源，
+  任何界面 / 估算展示它的地方都必须标注为「按镜头求和的估算」，不能说成引擎自报的总量；
+  `preflight` 的 `frameMode: "sum"` 就是这个意思。另外 **`prev` 在 0.5.18 上是未知选项**
+  （`unknown option 'prev'`），逐镜字段只认 `prompt` / `frames` / `seconds` / `seed` / `prompt_neg`，
+  所以**镜头间的首尾帧串接不存在，也不要在 UI 或文档里宣传它**。
+- 当前是 git 仓库，`main` 已包含 M0–M4 与 M5 故事板；不要假设可以随意 `git checkout` 回滚改动。
 - `dist\` 中的 exe/安装包是上次构建的产物；源码或 `web/dist` 改动后不会自动更新。
 - 真实引擎更新可能被杀毒软件/索引服务短暂锁定文件；当前实现会重试并保留缓存，但不要因此跳过错误处理。
 - 安装包未签名，SmartScreen 可能拦截；正式发布需要 Authenticode。
