@@ -29,15 +29,20 @@ export function Timeline({ shots, globalFrames }: { shots: StoryboardShot[]; glo
         {shots.map((_shot, index) => {
           const start = elapsed;
           elapsed += frames[index];
+          // The same sentence is exposed as `aria-label` rather than only in
+          // `title=`: a title tooltip needs a mouse, and these spans are not
+          // focusable, so keyboard and touch users got nothing but the number.
+          const label = `第 ${index + 1} 镜 · ${formatFrames(frames[index])} · ${(start / FPS).toFixed(2)}–${(
+            elapsed / FPS
+          ).toFixed(2)} 秒`;
           return (
             <span
               key={index}
               role="listitem"
               className="shot-timeline-seg"
               style={{ flexGrow: frames[index] }}
-              title={`第 ${index + 1} 镜 · ${formatFrames(frames[index])} · ${(start / FPS).toFixed(2)}–${(
-                elapsed / FPS
-              ).toFixed(2)} 秒`}
+              title={label}
+              aria-label={label}
             >
               {index + 1}
             </span>

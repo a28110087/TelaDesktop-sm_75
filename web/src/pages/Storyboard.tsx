@@ -1,11 +1,17 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowLeft, Download, FolderOpen, Save, Upload } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../lib/api";
-import { useStoryboard, useStoryboardPreflight, useStoryboards } from "../lib/queries";
+import {
+  useModels,
+  useStoryboard,
+  useStoryboardLimits,
+  useStoryboardPreflight,
+  useStoryboards,
+} from "../lib/queries";
 import { storyboardHash } from "../lib/router";
-import { formatFrames, isFrameGridValid, mergeServerFixes } from "../lib/spec";
-import type { Spec, Storyboard, StoryboardShot } from "../lib/types";
+import { applyFix, formatFrames, isFrameGridValid, mergeServerFixes } from "../lib/spec";
+import type { Spec, SpecIssue, Storyboard, StoryboardShot } from "../lib/types";
 import { toast } from "../stores/toasts";
 import {
   Badge,
@@ -18,6 +24,8 @@ import {
   Spinner,
   usePageMeta,
 } from "../components/ui";
+import { IssueList } from "../components/workbench/IssueList";
+import { ModelCard, diffusionOptions } from "../components/storyboard/ModelCard";
 import { MAX_SHOTS, ShotList } from "../components/storyboard/ShotList";
 import { StoryboardBar } from "../components/storyboard/StoryboardBar";
 import { Timeline } from "../components/storyboard/Timeline";
@@ -63,6 +71,32 @@ function stableKey(value: unknown): string {
 }
 
 /**
+ * Deep-merge the server's defaults *under* the local spec: a value the user has
+ * already set wins, a missing one is filled in.
+ *
+ * `mergeServerFixes` is the wrong tool here — it treats every field the server
+ * changed (including the blank `model.checkpoint` its defaults carry) as
+ * authoritative and would wipe a checkpoint picked while the request was in
+ * flight, reproducing exactly the "new board has no checkpoint" defect this
+ * seeding exists to fix.
+ */
+function mergeDefaults(defaults: Spec, current: Spec): Spec {
+  const merge = (base: unknown, over: unknown): unknown => {
+    if (over === undefined || over === null) return base;
+    if (base === null || typeof base !== "object" || Array.isArray(base)) return over;
+    if (typeof over !== "object" || Array.isArray(over)) return over;
+    const baseObj = base as Record<string, unknown>;
+    const overObj = over as Record<string, unknown>;
+    const result: Record<string, unknown> = {};
+    for (const key of new Set([...Object.keys(baseObj), ...Object.keys(overObj)])) {
+      result[key] = merge(baseObj[key], overObj[key]);
+    }
+    return result;
+  };
+  return merge(defaults, current) as Spec;
+}
+
+/**
  * `#/tools/storyboard/<id>` — the storyboard editor.
  *
  * `shots` is the edit buffer: every keystroke updates it locally, an 800 ms
@@ -82,6 +116,7 @@ export function StoryboardPage({
   const queryClient = useQueryClient();
   const boardsQuery = useStoryboards();
   const boardQuery = useStoryboard(initialId || null);
+  const modelsQuery = useModels();
 
   const [boardId, setBoardId] = useState(initialId);
   const [title, setTitle] = useState(DEFAULT_TITLE);
@@ -89,19 +124,34 @@ export function StoryboardPage({
   const [spec, setSpec] = useState<Spec>(emptySpec());
   const [saving, setSaving] = useState(false);
   const [rendering, setRendering] = useState(false);
+  /** Last save error, surfaced in the bar's live region (not just a toast). */
+  const [saveError, setSaveError] = useState("");
   // A new board has nothing to fetch, so it counts as loaded immediately;
   // otherwise it would never autosave and could never get an id.
   const [loaded, setLoaded] = useState(!initialId);
 
   /**
-   * One comparable string for everything this page can edit: title, shots and
-   * the global frame count (the only `spec` field with a control). Deliberately
+   * Whether the mount that owns this state is still on screen. Maintained by the
+   * unmount-flush effect below: it also needs to stay true across StrictMode's
+   * simulated remount, which re-runs that effect.
+   */
+  const mountedRef = useRef(true);
+
+  /**
+   * One comparable string for everything this page can edit: title, shots, the
+   * global frame count and the model card's checkpoint/preset. Deliberately
    * *not* the whole spec — the normalized copy the server returns carries every
    * default, and comparing all of it would make each adopted round-trip look
    * like a fresh edit, saving forever.
    */
   const saveSignature = (nextTitle: string, nextShots: StoryboardShot[], nextSpec: Spec): string =>
-    stableKey({ title: nextTitle, shots: nextShots, frames: nextSpec.output?.frames ?? null });
+    stableKey({
+      title: nextTitle,
+      shots: nextShots,
+      frames: nextSpec.output?.frames ?? null,
+      checkpoint: nextSpec.model?.checkpoint ?? null,
+      preset: nextSpec.model?.preset ?? null,
+    });
 
   /** Signature of the last successful write (or of what was loaded). */
   const [savedSignature, setSavedSignature] = useState(() =>
@@ -116,6 +166,98 @@ export function StoryboardPage({
   const boardIdRef = useRef(initialId);
   /** Serializes saves so two overlapping writes cannot create two boards. */
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  /** Pending autosave timer, so an unmount flush cannot race a debounce. */
+  const autosaveTimer = useRef<number | null>(null);
+  /** Set once the unmount flush has fired, so it can never run twice. */
+  const flushedRef = useRef(false);
+  /**
+   * The last payload handed to `persist`, with its signature and promise.
+   *
+   * The autosave timer can fire a tick before unmount; without this the flush
+   * would enqueue the same content a second time. If that queued write *fails*,
+   * the flush retries it instead of assuming it landed — otherwise navigating
+   * away during a failed save would silently drop the edit.
+   */
+  const lastQueuedRef = useRef<{ sig: string; done: Promise<void> } | null>(null);
+
+  /**
+   * Everything the unmount flush / seeding needs, read at the moment it runs
+   * instead of from the closure of the render that scheduled it.
+   */
+  const latestRef = useRef({ title, shots, spec, dirty });
+  useEffect(() => {
+    latestRef.current = { title, shots, spec, dirty };
+  }, [title, shots, spec, dirty]);
+
+  // -- seed a brand-new board -------------------------------------------
+  // `emptySpec()` only carries `mode`, so `model.checkpoint` is blank and
+  // `MODE_META["storyboard"].requires` can never be satisfied: the preflight
+  // reports `V22_MODEL_MISSING` and 渲染整板 is permanently disabled. Fetching
+  // the mode's defaults gives the board real sampling/output values; the
+  // checkpoint they carry is always empty (the backend does not guess a model),
+  // so the second effect below adopts the first loadable diffusion model.
+  //
+  // This is guarded on "no `initialId`", never on a one-shot flag: a flag set
+  // before the request would survive StrictMode's effect replay and its cleanup
+  // would cancel the only fetch, leaving a new board unseeded in development.
+  const seedAdoptedRef = useRef(false);
+  const seedFallbackRef = useRef(false);
+  const [seedSettled, setSeedSettled] = useState(false);
+
+  const baselineSeed = useCallback((next: Spec) => {
+    setSpec(next);
+    // Keep an untouched new board out of the dirty state — otherwise merely
+    // opening 新建故事板 would autosave an empty board. Any real edit made while
+    // the request was in flight keeps `dirty` true and is written as usual.
+    const latest = latestRef.current;
+    if (latest.shots.length === 0 && latest.title === DEFAULT_TITLE) {
+      setSavedSignature(saveSignature(DEFAULT_TITLE, [], next));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (initialId || seedAdoptedRef.current) return;
+    // A board already on disk is never re-seeded; only a blank checkpoint means
+    // there is nothing worth preserving.
+    if ((latestRef.current.spec.model?.checkpoint ?? "").trim()) return;
+    let cancelled = false;
+    api
+      .defaults("storyboard")
+      .then((result) => {
+        if (cancelled) return;
+        seedAdoptedRef.current = true;
+        baselineSeed(mergeDefaults(result.spec, latestRef.current.spec));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setSeedSettled(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [baselineSeed, initialId]);
+
+  // If the defaults carried no checkpoint (they never do — that is why the
+  // render button used to be dead on a brand-new board), adopt the first
+  // diffusion model the catalog knows and can actually load. Runs once, after
+  // the defaults request settled, and only while the checkpoint is still blank.
+  useEffect(() => {
+    if (initialId || !seedSettled || seedFallbackRef.current) return;
+    const latest = latestRef.current;
+    if ((latest.spec.model?.checkpoint ?? "").trim()) {
+      seedFallbackRef.current = true;
+      return;
+    }
+    if (!modelsQuery.isSuccess) return;
+    seedFallbackRef.current = true;
+    const first = diffusionOptions(modelsQuery.data?.models).find((option) => !option.broken);
+    if (!first) return;
+    const next: Spec = {
+      ...latest.spec,
+      model: { ...latest.spec.model, checkpoint: first.value },
+    };
+    baselineSeed(next);
+  }, [baselineSeed, initialId, modelsQuery.data, modelsQuery.isSuccess, seedSettled]);
 
   useEffect(() => {
     boardIdRef.current = boardId;
@@ -132,6 +274,12 @@ export function StoryboardPage({
     setSavedSignature(saveSignature(board.title, board.shots, board.spec));
     setLoaded(true);
   }, [boardQuery.data, loaded]);
+
+  // The shot ceiling comes from the server when the endpoint is available and
+  // falls back to the compiled-in constant otherwise (older backend). Import
+  // must truncate on receipt — see `importJson`.
+  const limitsQuery = useStoryboardLimits();
+  const maxShots = limitsQuery.data?.maxShots ?? MAX_SHOTS;
 
   const globalFrames = useMemo(() => {
     const frames = Number(spec.output?.frames ?? FALLBACK_FRAMES);
@@ -165,12 +313,57 @@ export function StoryboardPage({
     [debounced, current],
   );
   const preflight = !preflightStale && preflightQuery.isSuccess ? preflightQuery.data : null;
+  // Blocking issues are counted in the footer badge AND shown as text; a bare
+  // number with no code/route left the user unable to fix anything. A verdict
+  // that does not describe what is on screen is withheld (same rule as the
+  // footer) rather than shown against the wrong spec.
+  const issues = preflight?.issues ?? [];
+  const issueCounts = useMemo(() => {
+    const counts = { block: 0, warn: 0, info: 0 };
+    for (const issue of issues) {
+      if (issue.level === "block") counts.block += 1;
+      else if (issue.level === "warn") counts.warn += 1;
+      else counts.info += 1;
+    }
+    return counts;
+  }, [issues]);
+
+  /**
+   * Apply an IssueList auto-fix. The preflight's shot-level findings carry
+   * `storyboard.shots.<i>.<key>` paths and live in the local `shots` buffer, not
+   * in `spec` (the page always re-injects the buffer before preflighting), so
+   * those are applied to the buffer and everything else to `spec`.
+   */
+  const fixIssue = useCallback((issue: SpecIssue) => {
+    const match = /^storyboard\.shots\.(\d+)\.([A-Za-z_]+)$/.exec(issue.field ?? "");
+    const fix = issue.fix;
+    if (match && fix && (fix.kind === "set" || fix.kind === "clear")) {
+      const index = Number(match[1]);
+      const key = match[2];
+      setShots((prev) => {
+        if (index < 0 || index >= prev.length) return prev;
+        const next = prev.slice();
+        const shot: StoryboardShot = { ...next[index] };
+        (shot as unknown as Record<string, unknown>)[key] =
+          fix.kind === "set" ? fix.value : "";
+        next[index] = shot;
+        return next;
+      });
+    } else {
+      setSpec((prev) => applyFix(prev, issue));
+    }
+    if (fix?.label) toast.info("已应用修复", fix.label);
+  }, []);
 
   const save = useMutation({
     mutationFn: (payload: SavePayload) => api.saveStoryboard(payload),
-    onMutate: () => setSaving(true),
+    onMutate: () => {
+      setSaving(true);
+      setSaveError("");
+    },
     onSuccess: (result, payload) => {
       setSaving(false);
+      setSaveError("");
       setBoardId(result.storyboard.id);
       // Keep the ref in step immediately: `render()` awaits a save and then
       // needs the new id, before the state update has re-rendered.
@@ -188,6 +381,9 @@ export function StoryboardPage({
       setSpec((current) => mergeServerFixes(payload.spec, result.storyboard.spec, current));
       void queryClient.invalidateQueries({ queryKey: ["storyboards"] });
       if (!payload.id) {
+        // A save still in flight when the user navigates away must not rewrite
+        // the URL of the page they moved to, nor toast over it.
+        if (!mountedRef.current) return;
         // First save assigns the id; reflect it in the URL without remounting.
         window.history.replaceState(null, "", storyboardHash(result.storyboard.id));
         toast.success("故事板已保存", "现在可以在底部渲染整板");
@@ -195,7 +391,11 @@ export function StoryboardPage({
     },
     onError: (error) => {
       setSaving(false);
-      toast.error("保存失败", error instanceof ApiError ? error.message : String(error));
+      const message = error instanceof ApiError ? error.message : String(error);
+      // Keep the message in the bar: a transient toast is the only place a
+      // failure used to appear, and it is easy to miss while typing.
+      setSaveError(message);
+      toast.error("保存失败", message);
     },
   });
 
@@ -210,26 +410,116 @@ export function StoryboardPage({
    * - it keeps the autosave and an explicit 渲染整板 from writing twice.
    */
   const persist = (payload: SavePayload): Promise<void> => {
-    const run = saveQueue.current.then(() =>
-      save.mutateAsync({ ...payload, id: boardIdRef.current || undefined }),
-    ).then(() => undefined);
+    const sig = saveSignature(payload.title, payload.shots, payload.spec);
+    const run = saveQueue.current
+      .then(() => save.mutateAsync({ ...payload, id: boardIdRef.current || undefined }))
+      .then(() => undefined);
+    lastQueuedRef.current = { sig, done: run };
     // A failed save must not wedge the queue for later attempts.
     saveQueue.current = run.catch(() => undefined);
     return run;
   };
 
-  // Debounced autosave. Re-runs only on real edits; the mutation object is left
-  // out of the deps on purpose, otherwise every render would reset the timer and
-  // starve the save.
+  /** Latest `persist`, so the unmount cleanup never calls a stale closure. */
+  const persistRef = useRef(persist);
+  useEffect(() => {
+    persistRef.current = persist;
+  });
+
+  // Debounced autosave. Re-runs only on real edits; `persist` and the mutation
+  // object are deliberately left out of the deps — they change identity on every
+  // render, which would reset the timer and starve the save.
   useEffect(() => {
     if (!loaded) return;
     if (saveSignature(title, shots, spec) === savedSignature) return;
-    const timer = window.setTimeout(() => {
-      void persist({ id: boardIdRef.current || undefined, title, shots, spec });
+    autosaveTimer.current = window.setTimeout(() => {
+      autosaveTimer.current = null;
+      void persist({ id: boardIdRef.current || undefined, title, shots, spec }).catch(() => undefined);
     }, AUTOSAVE_MS);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      if (autosaveTimer.current !== null) {
+        window.clearTimeout(autosaveTimer.current);
+        autosaveTimer.current = null;
+      }
+    };
   }, [title, shots, spec, loaded, savedSignature]);
+
+  /**
+   * Tracks whether this mount is on screen, and flushes a pending edit on
+   * unmount.
+   *
+   * The autosave debounce is the only writer, so leaving the page (sidebar,
+   * 返回工具页, 其他故事板, the render→queue jump) used to drop up to 800 ms of
+   * typing. The autosave effect clears its own timer before this cleanup runs, so
+   * the two cannot both write the same edit, and `saveQueue` still serializes
+   * against a request that was already in flight; `flushedRef` makes the flush
+   * idempotent and `lastQueuedRef` skips content the timer already queued.
+   *
+   * The write is deferred one macrotask because StrictMode mounts, unmounts and
+   * immediately remounts effects: a synchronous flush would fire on that
+   * simulated unmount, and the remount would then have to save a board nothing
+   * asked it to. By the time the timeout runs, a remount has already set
+   * `mountedRef` back to true and the flush is skipped.
+   *
+   * Restricted to the board this instance is editing: `App.tsx` keys
+   * `StoryboardPage` by `route.id`, so navigating to a *different* board
+   * unmounts this instance and mounts a fresh one rather than repointing
+   * `boardIdRef`. This flush therefore only writes the board that was just on
+   * screen (or creates a still-unsaved new board) — never the board the user
+   * navigated to.
+   */
+  useEffect(() => {
+    mountedRef.current = true;
+    // Reset on (re)mount: StrictMode's simulated unmount sets this flag, and if
+    // the remount did not clear it the *real* unmount later would never flush.
+    flushedRef.current = false;
+    return () => {
+      mountedRef.current = false;
+      const latest = latestRef.current;
+      if (!latest.dirty || flushedRef.current) return;
+      flushedRef.current = true;
+      if (autosaveTimer.current !== null) {
+        window.clearTimeout(autosaveTimer.current);
+        autosaveTimer.current = null;
+      }
+      const sig = saveSignature(latest.title, latest.shots, latest.spec);
+      const payload: SavePayload = {
+        id: boardIdRef.current || undefined,
+        title: latest.title,
+        shots: latest.shots,
+        spec: latest.spec,
+      };
+      window.setTimeout(() => {
+        if (mountedRef.current) return;
+        const previous = lastQueuedRef.current;
+        if (previous && previous.sig === sig) {
+          // The debounce already queued exactly this content. Only a failed write
+          // needs the retry; a successful one must not be duplicated.
+          void previous.done.then(
+            () => undefined,
+            () => {
+              void persistRef.current(payload).catch(() => undefined);
+            },
+          );
+          return;
+        }
+        void persistRef.current(payload).catch(() => undefined);
+      }, 0);
+    };
+  }, []);
+
+  // A real reload / window close must warn while there is unwritten work. F5 is
+  // intercepted by App.tsx, but that does not cover close or Ctrl+R.
+  useEffect(() => {
+    if (!dirty && !saving) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      // Legacy field some browsers still require for the native prompt.
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty, saving]);
 
   const payloadNow = (): SavePayload => ({
     id: boardIdRef.current || undefined,
@@ -240,19 +530,35 @@ export function StoryboardPage({
 
   const saveNow = () => {
     if (saving) return;
-    void persist(payloadNow());
+    void persist(payloadNow()).catch(() => undefined);
   };
 
   const render = async () => {
-    if (!boardIdRef.current) {
-      toast.info("先保存故事板", "保存成功后即可渲染；编辑后会自动保存。");
+    if (shots.length === 0) {
+      toast.info("还没有镜头", "每个镜头写一段提示词，至少添加一个才能渲染整板。");
       return;
     }
     setRendering(true);
     try {
       // The render reads the board from disk, so a pending edit has to be
-      // flushed first or the engine would render the previous version.
-      if (dirty) await persist(payloadNow());
+      // flushed first or the engine would render the previous version. A board
+      // that was never saved has no id at all, so the same write is what creates
+      // it — 渲染整板 used to just refuse with "先保存故事板".
+      if (!boardIdRef.current || dirty) {
+        try {
+          await persist(payloadNow());
+        } catch (error) {
+          // A failed flush means the board on disk is stale (or missing).
+          // Reporting this as 入队失败 (with a save message) sent the user
+          // looking at the queue for a job that was never created.
+          toast.error("保存失败，未加入队列", error instanceof ApiError ? error.message : String(error));
+          return;
+        }
+      }
+      if (!boardIdRef.current) {
+        toast.error("保存失败，未加入队列", "故事板没有拿到 id");
+        return;
+      }
       const result = await api.submitStoryboard(boardIdRef.current);
       toast.success("已加入队列", `任务 ${result.job.id}`);
       onNavigate(`#/queue/${result.job.id}`);
@@ -294,12 +600,18 @@ export function StoryboardPage({
       // list (`storyboard_payload`), so both a bare array (`tela --shots`
       // format) and an exported board document with a `shots` array work here.
       const { shots: next } = await api.importStoryboard(path);
-      setShots(next);
-      toast.success("已导入镜头", `${next.length} 镜，稍后自动保存`);
-      // Import fully replaces the shot list, so a board that reaches the shot
-      // ceiling here would be silently truncated by the server on save.
-      if (next.length > MAX_SHOTS) {
-        toast.warn("超出上限", `故事板最多 ${MAX_SHOTS} 镜，保存时会丢弃超出的部分`);
+      // Truncate on receipt. `StoryboardStore.save` caps the list at
+      // MAX_STORYBOARD_SHOTS, and the autosave baselines the signature on what
+      // it sent: importing 150 shots and keeping all of them in the buffer made
+      // the UI, the timeline and the totals disagree with the 100 on disk while
+      // `dirty` stayed false, so nothing ever reconciled them.
+      const accepted = next.slice(0, maxShots);
+      setShots(accepted);
+      const dropped = next.length - accepted.length;
+      if (dropped > 0) {
+        toast.warn("已导入镜头", `${accepted.length} 镜；故事板最多 ${maxShots} 镜，已丢弃超出的 ${dropped} 镜`);
+      } else {
+        toast.success("已导入镜头", `${accepted.length} 镜，稍后自动保存`);
       }
     } catch (error) {
       toast.error("导入失败", error instanceof ApiError ? error.message : String(error));
@@ -408,12 +720,34 @@ export function StoryboardPage({
       <div className="storyboard-body">
         <Card className="storyboard-main">
           <CardBody>
-            <ShotList shots={shots} globalFrames={globalFrames} onChange={setShots} />
+            <ShotList
+              shots={shots}
+              globalFrames={globalFrames}
+              onChange={setShots}
+              maxShots={maxShots}
+            />
+            {/* Blocking issues used to be a bare count in the footer: no text, no
+                rule code and no route to the field that caused them. Kept absent
+                (not just collapsed) when nothing is wrong, so an empty board is
+                not noisy. */}
+            {issues.length > 0 && (
+              <div className="form-block storyboard-issues">
+                <div className="form-block-head">
+                  <h4>校验结果</h4>
+                  <span className="muted small">
+                    {issueCounts.block} 阻断 · {issueCounts.warn} 警告 · {issueCounts.info} 提示
+                  </span>
+                </div>
+                <IssueList issues={issues} onFix={fixIssue} onNavigate={onNavigate} />
+              </div>
+            )}
           </CardBody>
         </Card>
 
         <Card className="storyboard-side">
           <CardBody>
+            <ModelCard spec={spec} onChange={setSpec} onNavigate={onNavigate} />
+
             <div className="form-block">
               <div className="form-block-head">
                 <h4>全局帧数</h4>
@@ -482,6 +816,7 @@ export function StoryboardPage({
         loading={preflightStale || preflightQuery.isLoading}
         saving={saving}
         dirty={dirty}
+        saveError={saveError}
         shotCount={shots.length}
         onRender={() => void render()}
         rendering={rendering}

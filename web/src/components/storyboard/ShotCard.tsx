@@ -76,13 +76,18 @@ export function ShotCard({
     delete next.frames;
     delete next.seconds;
     if (mode === "frames") next.frames = resolved;
-    // Round to one decimal so the input shows 3.0 rather than 3.0416667.
-    if (mode === "seconds") next.seconds = Math.round((resolved / FPS) * 10) / 10;
+    // Three decimals, not one. The engine's frame grid is 17k+5, so on the 24 fps
+    // timeline the useful granularity is 1/24 s ≈ 0.0417 s: rounding to one
+    // decimal (e.g. 90 帧 -> 3.8 s) makes `framesForDuration` come back to 107 帧,
+    // i.e. merely switching the dropdown to 秒数 silently rewrites the shot's
+    // length for 60 of the 201 grid values. Three decimals round-trip every grid
+    // value exactly, so the toggle is a pure representation change.
+    if (mode === "seconds") next.seconds = Math.round((resolved / FPS) * 1000) / 1000;
     onChange(next);
   };
 
   return (
-    <article className="shot-card" data-shot={index + 1}>
+    <article className="shot-card" data-shot={index + 1} data-field={`storyboard.shots.${index}`}>
       <header className="shot-head">
         <span className="shot-index" aria-hidden>
           {index + 1}
@@ -121,6 +126,9 @@ export function ShotCard({
         aria-label={`第 ${index + 1} 镜提示词`}
         spellCheck={false}
         disabled={disabled}
+        // Matches the `field` the backend puts on rule-30 issues, so
+        // IssueList's 定位字段 can scroll the offending control into view.
+        data-field={`storyboard.shots.${index}.prompt`}
       />
 
       <div className="shot-fields">
@@ -141,7 +149,7 @@ export function ShotCard({
         {lengthMode === "frames" && (
           // A <div>, not a <label>: the snap button is a second interactive
           // element, and a label may only own one control.
-          <div className="field">
+          <div className="field" data-field={`storyboard.shots.${index}.frames`}>
             <span className="field-label">帧数（1 或 5+17k）</span>
             <Input
               type="number"
@@ -169,11 +177,11 @@ export function ShotCard({
         )}
 
         {lengthMode === "seconds" && (
-          <label className="field">
+          <label className="field" data-field={`storyboard.shots.${index}.seconds`}>
             <span className="field-label">秒数</span>
             <Input
               type="number"
-              step="0.1"
+              step="0.001"
               min={0.1}
               value={shot.seconds ?? 1}
               onChange={(event) => {

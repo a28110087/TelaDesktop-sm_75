@@ -181,6 +181,11 @@ ul {
   color: var(--warn);
 }
 
+/* Same idea as `.warn-text`; used by the storyboard bar's save-failure line. */
+.danger-text {
+  color: var(--danger-text);
+}
+
 .row {
   display: flex;
   align-items: center;
@@ -5550,6 +5555,22 @@ html[data-reduce-motion="true"] *::after {
   grid-template-columns: minmax(0, 1fr) 320px;
   gap: 12px;
   align-items: start;
+}
+
+/* Grid children default to a content-based min-width, which lets a long shot
+   prompt push the side column off-screen. Both columns are declared so the
+   class names in Storyboard.tsx are real rules rather than inert markers. */
+.storyboard-main,
+.storyboard-side {
+  min-width: 0;
+}
+
+/* Preflight issues under the shot list. Separated from the list because both
+   are `<div class="form-block">`s and would otherwise share one gap rhythm. */
+.storyboard-issues {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-soft);
 }
 
 .shot-list {

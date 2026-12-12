@@ -1,0 +1,185 @@
+import { AlertTriangle, RotateCcw } from "lucide-react";
+import { useMemo, type Dispatch, type SetStateAction } from "react";
+import { useModels } from "../../lib/queries";
+import type { ModelCatalog, ModelEntry, Spec } from "../../lib/types";
+import { Badge, IconButton, Input, Select, Tooltip } from "../ui";
+
+/** One row of the checkpoint `<select>`: the value the engine gets, plus a label. */
+export interface CheckpointOption {
+  value: string;
+  label: string;
+  /** DiT the engine's loader cannot open (`adaln_t_table` missing). */
+  broken: boolean;
+}
+
+/**
+ * Checkpoint options for a diffusion model catalog.
+ *
+ * This is a deliberate copy of the private `toOptions` helper in
+ * `web/src/components/workbench/ParamsPanel.tsx`, not a re-derivation: the value
+ * written into `model.checkpoint` must be byte-identical to what the workbench
+ * writes, or a model picked here could fail to load even though it renders from
+ * `#/generate`. If that rule changes there, change it here too.
+ *
+ * The value has to be something the engine can resolve: it joins a relative
+ * value onto `<TELA_MODELS>/<role dir>/` with no recursion and no cross-root
+ * lookup, so only a file sitting directly in the primary root's role directory
+ * may keep its bare name. Everything else — nested, or from a borrowed root such
+ * as ComfyUI — is passed as an absolute path, which the engine does accept for
+ * `--checkpoint`.
+ *
+ * `relPath` includes the role directory (`diffusion_models/x.safetensors`), so
+ * the compare is against the path relative to that directory.
+ */
+export function diffusionOptions(catalog: ModelCatalog | undefined): CheckpointOption[] {
+  if (!catalog) return [];
+  const primaryRoot = catalog.root ?? "";
+  return (catalog.roles.diffusion ?? []).map((entry: ModelEntry) => {
+    const sameRoot = !primaryRoot || entry.root === primaryRoot;
+    const cut = entry.relPath.indexOf("/");
+    const inner = cut >= 0 ? entry.relPath.slice(cut + 1) : entry.name;
+    const bareName = sameRoot && inner === entry.name;
+    const value = bareName ? entry.name : entry.path;
+    const where = sameRoot ? "" : " · 外部目录";
+    // A checkpoint the engine cannot load at all (wrong tensor layout, e.g. a
+    // ComfyUI-native export) still shows up in the scan. Say so in the label
+    // instead of letting the user discover it from a failed job.
+    const broken = entry.role === "diffusion" && entry.engineLoadable === false;
+    const warn = broken ? " · 引擎无法加载" : "";
+    const label = bareName ? `${entry.name}${where}${warn}` : `${inner}${where}${warn}`;
+    return { value, label, broken };
+  });
+}
+
+/**
+ * Keep a selected value visible even when the scan no longer returns it (e.g. the
+ * file moved): otherwise the `<select>` silently shows the first item while the
+ * spec still holds the old value. Same wording as the workbench panel.
+ */
+function withCurrent(options: CheckpointOption[], current: string): CheckpointOption[] {
+  const value = (current || "").trim();
+  if (!value || options.some((item) => item.value === value)) return options;
+  // A draft may still hold the bare filename of a nested or external file. The
+  // engine cannot resolve that (which is why options now carry a full path), so
+  // keep the value — silently rewriting the draft would hide the change — but
+  // label it with the real entry and ask for a re-pick.
+  const stem = value.split(/[\\/]/).pop() ?? value;
+  const sameFile = options.find((item) => item.value.split(/[\\/]/).pop() === stem);
+  if (sameFile) {
+    return [{ value, label: `${sameFile.label}（旧值，请重选）`, broken: sameFile.broken }, ...options];
+  }
+  return [{ value, label: `${value}（未在模型目录中）`, broken: false }, ...options];
+}
+
+/**
+ * The 模型 card of the storyboard editor.
+ *
+ * `MODE_META["storyboard"].requires` includes `"checkpoint"`, so without one the
+ * preflight reports `V22_MODEL_MISSING` forever and 渲染整板 can never enable.
+ * The editor therefore needs its own checkpoint control: the workbench's
+ * ParamsPanel owns the `#/generate` spec, not this page's local one.
+ *
+ * Both controls write through the page's own `setSpec`, exactly like the global
+ * frames input, so the preflight, the autosave signature and the saved board all
+ * see the same state.
+ */
+export function ModelCard({
+  spec,
+  onChange,
+  onNavigate,
+}: {
+  spec: Spec;
+  onChange: Dispatch<SetStateAction<Spec>>;
+  onNavigate: (hash: string) => void;
+}) {
+  const modelsQuery = useModels();
+  const catalog = modelsQuery.data?.models;
+  const options = useMemo(() => diffusionOptions(catalog), [catalog]);
+  const diffusion = catalog?.roles.diffusion ?? [];
+  const checkpoint = (spec.model?.checkpoint ?? "").trim();
+  const preset = (spec.model?.preset ?? "").trim();
+  // A preset also satisfies the backend requirement (`missing_models` in
+  // app/models.py), so the hint must not claim a hard block in that case.
+  const missing = !checkpoint;
+
+  const setCheckpoint = (value: string) =>
+    onChange((prev) => ({
+      ...prev,
+      model: { ...(prev.model ?? {}), checkpoint: value } as unknown as Spec["model"],
+    }));
+
+  const setPreset = (value: string) =>
+    onChange((prev) => ({
+      ...prev,
+      model: { ...(prev.model ?? {}), preset: value } as unknown as Spec["model"],
+    }));
+
+  return (
+    <section className="form-block">
+      <div className="form-block-head">
+        <h4>模型</h4>
+        <Tooltip content="重新扫描模型根">
+          <IconButton label="刷新模型列表" onClick={() => void modelsQuery.refetch()}>
+            <RotateCcw size={13} />
+          </IconButton>
+        </Tooltip>
+      </div>
+
+      <div className="field" data-field="model.checkpoint">
+        <label className="field-label" htmlFor="storyboard-checkpoint">
+          checkpoint
+          {catalog && !catalog.exists && <Badge tone="warn">模型根不存在</Badge>}
+        </label>
+        <Select
+          id="storyboard-checkpoint"
+          className="mono"
+          value={spec.model?.checkpoint ?? ""}
+          onChange={(event) => setCheckpoint(event.target.value)}
+          aria-describedby="storyboard-checkpoint-hint"
+        >
+          <option value="">
+            {options.length === 0 ? "（diffusion_models 里没有模型）" : "（未选择）"}
+          </option>
+          {withCurrent(options, spec.model?.checkpoint ?? "").map((item) => (
+            <option key={item.value} value={item.value}>
+              {item.label}
+            </option>
+          ))}
+        </Select>
+        <span className="field-hint" id="storyboard-checkpoint-hint">
+          {catalog
+            ? `diffusion_models · ${diffusion.length} 个 · 根目录 ${catalog.root}` +
+              (catalog.roots.length > 1 ? `（另含 ${catalog.roots.length - 1} 个只读目录）` : "")
+            : modelsQuery.isError
+              ? "模型扫描失败，可到设置里确认模型根。"
+              : "扫描中…"}
+        </span>
+      </div>
+
+      <label className="field" data-field="model.preset">
+        <span className="field-label">preset（可空）</span>
+        <Input
+          value={spec.model?.preset ?? ""}
+          onChange={(event) => setPreset(event.target.value)}
+          placeholder="（可空）"
+          spellCheck={false}
+        />
+      </label>
+
+      {missing && (
+        <p className="warn-text small row gap-1" role="status">
+          <AlertTriangle size={12} />
+          <span>
+            {preset
+              ? "没有选 checkpoint；后端只在你填了 preset 时才放行，多数情况下仍要选一个模型。"
+              : "还没有选 checkpoint，校验会判为阻断、无法渲染整板。"}
+            请在下拉框里挑一个 diffusion 模型，或到设置里确认模型路径。
+            <button type="button" className="link-btn" onClick={() => onNavigate("#/settings/paths")}>
+              去设置模型路径
+            </button>
+          </span>
+        </p>
+      )}
+    </section>
+  );
+}

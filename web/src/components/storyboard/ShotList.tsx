@@ -7,6 +7,9 @@ import { ShotCard } from "./ShotCard";
  * The board's hard shot ceiling, mirroring `MAX_STORYBOARD_SHOTS` in
  * `app/spec.py`. The server truncates anything past it on save, so offering an
  * add button that silently loses the shot would be worse than refusing.
+ *
+ * Prefer the value from `/api/storyboards/limits` (`maxShots`); this constant is
+ * only the fallback for a backend that predates that endpoint.
  */
 export const MAX_SHOTS = 100;
 
@@ -20,11 +23,14 @@ export function ShotList({
   globalFrames,
   onChange,
   disabled = false,
+  maxShots = MAX_SHOTS,
 }: {
   shots: StoryboardShot[];
   globalFrames: number;
   onChange: (next: StoryboardShot[]) => void;
   disabled?: boolean;
+  /** Server-reported ceiling; defaults to the compiled-in mirror. */
+  maxShots?: number;
 }) {
   const replace = (index: number, next: StoryboardShot) => {
     const copy = shots.slice();
@@ -40,7 +46,7 @@ export function ShotList({
     onChange(copy);
   };
   const duplicate = (index: number) => {
-    if (shots.length >= MAX_SHOTS) return;
+    if (shots.length >= maxShots) return;
     const copy = shots.slice();
     // Copy the values but not the identity: `prompt_neg` and length overrides
     // come along, which is what "再拍一条一样的" should mean.
@@ -51,13 +57,15 @@ export function ShotList({
     onChange(shots.filter((_item, at) => at !== index));
   };
   const append = () => {
-    if (shots.length >= MAX_SHOTS) return;
+    if (shots.length >= maxShots) return;
     onChange([...shots, { prompt: "" }]);
   };
-  const atLimit = shots.length >= MAX_SHOTS;
+  const atLimit = shots.length >= maxShots;
 
   return (
-    <div className="shot-list">
+    // `data-field` matches rule 30's board-level issues so IssueList's 定位字段
+    // can bring the list into view when it has no per-shot field.
+    <div className="shot-list" data-field="storyboard.shots">
       {shots.length === 0 ? (
         <EmptyState
           icon={<Plus size={24} />}
@@ -102,7 +110,7 @@ export function ShotList({
           >
             添加镜头
           </Button>
-          {atLimit && <Badge tone="warn">已达上限 {MAX_SHOTS} 镜</Badge>}
+          {atLimit && <Badge tone="warn">已达上限 {maxShots} 镜</Badge>}
         </div>
       )}
     </div>

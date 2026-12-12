@@ -181,3 +181,17 @@ export function useStoryboardPreflight(spec: Spec | null) {
     retry: 0,
   });
 }
+
+/**
+ * Shot ceiling and default frame count, read from the backend so the editor
+ * never keeps a private copy of `MAX_STORYBOARD_SHOTS` / the mode default.
+ * `Infinity` is deliberate: these are build-time constants.
+ */
+export function useStoryboardLimits() {
+  return useQuery({
+    queryKey: ["storyboard-limits"],
+    queryFn: () => api.storyboardLimits().then((data) => data.limits),
+    staleTime: Infinity,
+    retry: 0,
+  });
+}

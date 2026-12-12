@@ -1,4 +1,4 @@
-import { AlertTriangle, Clapperboard, Save } from "lucide-react";
+import { AlertTriangle, Clapperboard, Save, XCircle } from "lucide-react";
 import type { StoryboardPreflight } from "../../lib/types";
 import { Badge, Button, Spinner } from "../ui";
 
@@ -9,12 +9,17 @@ import { Badge, Button, Spinner } from "../ui";
  * `totalFrames` / `totalSeconds` come from the preflight and are a *sum over
  * shots*, not the engine's own total — under `--shots` tela never sums. The
  * badge is worded 估算 so the footer does not claim a precision we do not have.
+ *
+ * `preflight === null` means "no verdict for what is on screen yet", not "ok":
+ * the 可渲染 badge and the total are withheld in that case, and only a *known*
+ * block count disables 渲染整板 (`loading` already does).
  */
 export function StoryboardBar({
   preflight,
   loading,
   saving,
   dirty,
+  saveError,
   shotCount,
   onRender,
   rendering,
@@ -24,6 +29,7 @@ export function StoryboardBar({
   loading: boolean;
   saving: boolean;
   dirty: boolean;
+  saveError?: string;
   shotCount: number;
   onRender: () => void;
   rendering: boolean;
@@ -31,6 +37,8 @@ export function StoryboardBar({
 }) {
   const block = preflight?.summary.block ?? 0;
   const warn = preflight?.summary.warn ?? 0;
+  // Only a verdict that is present *and* not superseded may claim 可渲染.
+  const renderable = !loading && preflight !== null && block === 0;
   return (
     <footer className="storyboard-bar">
       <span className="row gap-2 wrap">
@@ -42,10 +50,22 @@ export function StoryboardBar({
         )}
         {block > 0 && <Badge tone="danger">{block} 个阻断</Badge>}
         {warn > 0 && <Badge tone="warn">{warn} 个提示</Badge>}
-        {!loading && block === 0 && preflight && <Badge tone="success">可渲染</Badge>}
+        {renderable && <Badge tone="success">可渲染</Badge>}
+        {loading && (
+          <span className="muted small row gap-1">
+            <Spinner size={12} /> 正在预检…
+          </span>
+        )}
       </span>
-      <span className="row gap-2 muted small" aria-live="polite">
-        {saving ? (
+      <span
+        className={saveError ? "row gap-2 small danger-text" : "row gap-2 muted small"}
+        aria-live="polite"
+      >
+        {saveError ? (
+          <>
+            <XCircle size={12} /> 保存失败：{saveError}
+          </>
+        ) : saving ? (
           <>
             <Spinner size={12} /> 保存中…
           </>
