@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import pytest
+
+from app.command import stored_storyboard_path
+from app.spec import MAX_STORYBOARD_SHOTS
+from app.tools import StoryboardError, StoryboardStore
+
+
+def _store(tmp_path: Path) -> StoryboardStore:
+    return StoryboardStore(tmp_path / "storyboards")
+
+
+def _shots(*prompts: str) -> list[dict]:
+    return [{"prompt": text} for text in prompts]
+
+
+def test_save_list_load_delete_round_trip(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    saved = store.save(None, "第一块板", _shots("a", "b"), {"model": {"checkpoint": "x.safetensors"}})
+    assert saved["id"].startswith("sb-")
+    assert saved["shotCount"] == 2
+    listed = store.list()
+    assert [item["id"] for item in listed] == [saved["id"]]
+    loaded = store.load(saved["id"])
+    assert loaded["shots"] == _shots("a", "b")
+    assert loaded["spec"]["mode"] == "storyboard"
+    assert store.delete(saved["id"]) is True
+    with pytest.raises(StoryboardError) as excinfo:
+        store.load(saved["id"])
+    assert excinfo.value.code == "STORYBOARD_NOT_FOUND"
+
+
+def test_save_keeps_created_at_and_updates_title(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    first = store.save(None, "one", _shots("a"), {})
+    second = store.save(first["id"], "two", _shots("a", "b"), {})
+    assert second["createdAt"] == first["createdAt"]
+    assert second["title"] == "two"
+    assert second["shotCount"] == 2
+
+
+@pytest.mark.parametrize("bad", ["../evil", "Upper", "", "x" * 80])
+def test_rejects_bad_id(tmp_path: Path, bad: str) -> None:
+    store = _store(tmp_path)
+    with pytest.raises(StoryboardError) as excinfo:
+        store.load(bad)
+    assert excinfo.value.code == "STORYBOARD_ID_INVALID"
+
+
+def test_corrupt_file_is_skipped_and_save_overwrites_it(tmp_path: Path) -> None:
+    root = tmp_path / "storyboards"
+    root.mkdir()
+    (root / "sb-broken.json").write_text("{not json", encoding="utf-8")
+    store = StoryboardStore(root)
+    assert store.list() == []
+    store.save("sb-broken", "ok", _shots("a"), {})
+    assert store.load("sb-broken")["shots"] == _shots("a")
+
+
+def test_oversized_storyboard_is_rejected(tmp_path: Path) -> None:
+    # 400 long shots get sliced to MAX_STORYBOARD_SHOTS (100) before the ceiling
+    # is checked, so the shots alone never reach it. A large passthrough field
+    # (``accel`` is kept verbatim by prepare_spec) is what pushes the encoded
+    # spec past 2 MB — 100 shots alone would only be ~700 KB.
+    store = _store(tmp_path)
+    huge = [{"prompt": "x" * 7000} for _ in range(400)]
+    assert len(huge) > MAX_STORYBOARD_SHOTS
+    spec = {"accel": {"blob": "x" * (3 * 1024 * 1024)}}
+    with pytest.raises(StoryboardError) as excinfo:
+        store.save(None, "big", huge, spec)
+    assert excinfo.value.code == "STORYBOARD_TOO_LARGE"
+    assert store.list() == []
+
+
+def test_save_forces_storyboard_mode(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    saved = store.save(None, "t", _shots("a"), {"mode": "t2v"})
+    assert store.load(saved["id"])["spec"]["mode"] == "storyboard"
+
+
+def test_list_is_newest_first(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save("sb-a", "a", _shots("a"), {})
+    time.sleep(0.01)  # savedAtEpoch is a float; keep the two saves off one instant
+    store.save("sb-b", "b", _shots("b"), {})
+    assert [item["id"] for item in store.list()] == ["sb-b", "sb-a"]
+
+
+def test_new_id_is_unique_within_one_millisecond(tmp_path: Path) -> None:
+    """Two ``save(None, ...)`` calls back to back must not collide or overwrite."""
+    store = _store(tmp_path)
+    first = store.save(None, "a", _shots("a"), {})
+    second = store.save(None, "b", _shots("b"), {})
+    assert first["id"] != second["id"]
+    assert second["title"] == "b"
+    assert first["title"] == "a"
+    assert sorted(item["id"] for item in store.list()) == sorted([first["id"], second["id"]])
+
+
+def test_save_trims_shots_to_the_engine_ceiling(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    saved = store.save(None, "long", _shots(*[f"shot-{i}" for i in range(MAX_STORYBOARD_SHOTS + 5)]), {})
+    assert saved["shotCount"] == MAX_STORYBOARD_SHOTS
+
+
+def test_saved_spec_renders_from_inline_shots(tmp_path: Path) -> None:
+    """A stored board must be renderable: inline shots, not a stale file path."""
+    store = _store(tmp_path)
+    saved = store.save(
+        None,
+        "t",
+        _shots("a"),
+        {"storyboard": {"source": "file", "filePath": "C:/somewhere/shot.json"}},
+    )
+    spec = store.load(saved["id"])["spec"]
+    assert spec["storyboard"]["source"] == "inline"
+    assert spec["storyboard"]["filePath"] == ""
+    assert stored_storyboard_path(spec) == ""
+
+
+def test_delete_missing_board_is_not_found(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    with pytest.raises(StoryboardError) as excinfo:
+        store.delete("sb-missing")
+    assert excinfo.value.code == "STORYBOARD_NOT_FOUND"
+
+
+def test_shots_must_be_a_list(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    with pytest.raises(StoryboardError) as excinfo:
+        store.save(None, "t", "a", {})
+    assert excinfo.value.code == "STORYBOARD_SPEC_INVALID"
+
+
+def test_non_id_file_is_skipped_by_list(tmp_path: Path) -> None:
+    root = tmp_path / "storyboards"
+    root.mkdir()
+    good = _store(tmp_path).save("sb-ok", "ok", _shots("a"), {})
+    (root / "Upper.json").write_text('{"title": "x", "spec": {}}', encoding="utf-8")
+    assert [item["id"] for item in StoryboardStore(root).list()] == [good["id"]]
