@@ -283,3 +283,59 @@ def test_command_export_writes_storyboard_json_for_a_storyboard_spec(client_env)
     assert "--shots" in text
     assert "--prompt" not in text
 
+
+def test_command_export_refuses_a_storyboard_without_shots(client_env) -> None:
+    client, _ctx, tmp_path = client_env
+    spec = {
+        "mode": "storyboard",
+        "output": {"dir": str(tmp_path), "frames": 73},
+        "storyboard": {"source": "inline", "filePath": "", "shots": []},
+    }
+    target = tmp_path / "empty.ps1"
+    response = client.post("/api/command/export", json={"spec": spec, "format": "ps1", "path": str(target)})
+    assert response.status_code == 400
+    assert "镜头" in response.json()["error"]["message"]
+    assert not (tmp_path / "empty.storyboard.json").exists()
+    assert not target.exists()
+
+
+def test_command_export_refuses_a_storyboard_with_a_blank_shot(client_env) -> None:
+    client, _ctx, tmp_path = client_env
+    spec = {
+        "mode": "storyboard",
+        "output": {"dir": str(tmp_path), "frames": 73},
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a"}, {"prompt": "  "}]},
+    }
+    target = tmp_path / "blank.ps1"
+    response = client.post("/api/command/export", json={"spec": spec, "format": "ps1", "path": str(target)})
+    assert response.status_code == 400
+    assert "第 2 镜" in response.json()["error"]["message"]
+    assert not (tmp_path / "blank.storyboard.json").exists()
+    assert not target.exists()
+
+
+def test_command_export_names_a_storyboard_file_write_failure(client_env, monkeypatch) -> None:
+    """The storyboard branch writes ``{stem}.storyboard.json``, not a prompt file.
+
+    A real read-only directory is unreliable on Windows (and under the test
+    sandbox), so the write itself is made to fail: the behavior under test is
+    the message, not the filesystem.
+    """
+
+    def boom(_path, _data) -> None:
+        raise OSError("boom")
+
+    monkeypatch.setattr(server_module, "atomic_write_json", boom)
+    client, _ctx, tmp_path = client_env
+    spec = {
+        "mode": "storyboard",
+        "output": {"dir": str(tmp_path), "frames": 73},
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a"}]},
+    }
+    target = tmp_path / "denied.ps1"
+    response = client.post("/api/command/export", json={"spec": spec, "format": "ps1", "path": str(target)})
+    assert response.status_code == 400
+    detail = response.json()["error"]["message"]
+    assert "故事板文件" in detail
+    assert "prompt" not in detail
+    assert not target.exists()

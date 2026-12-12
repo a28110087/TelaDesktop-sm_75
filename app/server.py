@@ -1378,16 +1378,26 @@ def create_app(ctx: AppContext) -> FastAPI:
             # shots file instead of a prompt file.
             is_storyboard = str(spec.get("mode") or "") == "storyboard"
             shots_path = parent / f"{stem}.storyboard.json"
+            if is_storyboard:
+                # A script the engine rejects is worse than no script: tela
+                # needs a non-empty shots array and a prompt on every shot.
+                shots, shot_issues = storyboard_payload((spec.get("storyboard") or {}).get("shots"))
+                blockers = [item for item in shot_issues if item.get("level") == "block"]
+                if not shots:
+                    raise HTTPException(status_code=400, detail="故事板没有镜头，无法导出")
+                if blockers:
+                    detail = "；".join(str(item.get("message") or "") for item in blockers[:3])
+                    raise HTTPException(status_code=400, detail=f"故事板有镜头未写好：{detail}")
             try:
                 if is_storyboard:
-                    shots, _shot_issues = storyboard_payload((spec.get("storyboard") or {}).get("shots"))
                     await run_in_threadpool(lambda: atomic_write_json(shots_path, shots))
                 else:
                     await run_in_threadpool(lambda: atomic_write_text(prompt_path, prompt_text, encoding="utf-8"))
                     if negative_text:
                         await run_in_threadpool(lambda: atomic_write_text(negative_path, negative_text, encoding="utf-8"))
             except OSError as exc:
-                raise HTTPException(status_code=400, detail=f"无法写入 prompt 文件：{exc}") from exc
+                label = "故事板文件" if is_storyboard else "prompt 文件"
+                raise HTTPException(status_code=400, detail=f"无法写入{label}：{exc}") from exc
             if is_storyboard:
                 argv = [
                     engine_exe,
