@@ -64,6 +64,20 @@ def _safe_float(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _int_text(value: int) -> str:
+    """Printable form of an untrusted int for an issue message; never raises.
+
+    CPython refuses to stringify ints beyond ``sys.get_int_max_str_digits()``
+    (4300 digits by default), and f-strings, ``%d`` and ``str`` all raise for
+    those. ``prepare_spec`` feeds shots from arbitrary JSON into here, so fall
+    back to a magnitude instead of turning a bad input into a 500.
+    """
+    try:
+        return str(value)
+    except ValueError:
+        return f"<{value.bit_length()} bit int>"
+
+
 def format_ref(ref: dict[str, Any]) -> str:
     path = str(ref.get("path") or "")
     size = str(ref.get("sizeExpr") or "").strip()
@@ -164,6 +178,19 @@ def default_output_path(spec: dict[str, Any], *, fallback_dir: str | Path | None
         return None
 
 
+def stored_storyboard_path(spec: dict[str, Any]) -> str:
+    """The spec's saved shots file, or ``""`` when it does not really point at one.
+
+    Only a ``source: "file"`` storyboard references an external file; an inline
+    one keeps ``filePath`` as a leftover from an older draft, and rendering from
+    that stale path would hand the engine a shots file the user no longer means.
+    """
+    storyboard = spec.get("storyboard") or {}
+    if str(storyboard.get("source") or "") != "file":
+        return ""
+    return str(storyboard.get("filePath") or "")
+
+
 def _render_argv(
     spec: dict[str, Any],
     *,
@@ -196,11 +223,13 @@ def _render_argv(
             argv.extend(["--ref", token])
     for item in spec.get("refmods") or []:
         argv.extend(["--refmod", format_refmod(item)])
-    storyboard = spec.get("storyboard") or {}
     # ``storyboard_path`` (a storyboard job's own shots file) wins over a stored
-    # ``filePath``; emitting both produced a duplicated ``--shots`` flag.
-    if not storyboard_path and storyboard.get("filePath"):
-        argv.extend(["--shots", f"@{storyboard['filePath']}"])
+    # ``filePath``; emitting both produced a duplicated ``--shots`` flag. Only a
+    # ``source: "file"`` storyboard really points at an external file, so an
+    # inline one never renders from a leftover path.
+    stored = stored_storyboard_path(spec)
+    if not storyboard_path and stored:
+        argv.extend(["--shots", f"@{stored}"])
     _add(argv, "--first-frame", spec.get("firstFrame"))
     _add(argv, "--last-frame", spec.get("lastFrame"))
 
@@ -342,7 +371,7 @@ def build_spec_args(
     directory.
     """
     if str(spec.get("mode") or "") == "storyboard":
-        path = storyboard_path or str((spec.get("storyboard") or {}).get("filePath") or "")
+        path = storyboard_path or stored_storyboard_path(spec)
         return build_storyboard_args(spec, storyboard_path=path, output_path=output_path)
     return build_args(
         spec,
@@ -410,7 +439,7 @@ def normalize_shot(raw: Any, index: int) -> tuple[dict[str, Any], list[dict[str,
                     "SHOT_FRAMES_OFF_GRID",
                     30,
                     "block",
-                    f"第 {index} 镜的帧数 {frames} 不在 17k+5 网格上",
+                    f"第 {index} 镜的帧数 {_int_text(frames)} 不在 17k+5 网格上",
                     field=f"storyboard.shots.{index - 1}.frames",
                     hint="使用 1 或 5, 22, 39, 56, 73, 90, …（1 + 17k）。",
                 )

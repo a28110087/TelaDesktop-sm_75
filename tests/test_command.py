@@ -258,6 +258,36 @@ def test_storyboard_argv_drops_prompt_and_adds_shots() -> None:
     assert args[-2:] == ["-o", "D:/out/story.mp4"]
 
 
+def test_build_spec_args_ignores_a_stale_file_path_for_inline_storyboards() -> None:
+    from app.command import build_spec_args
+
+    spec, _ = prepare_spec(
+        {
+            "mode": "storyboard",
+            "output": {"frames": 73},
+            "storyboard": {"source": "inline", "filePath": "D:/saved/old.json", "shots": [{"prompt": "a"}]},
+        }
+    )
+    args = build_spec_args(spec, prompt_path="P")
+    assert "--shots" not in args
+    assert "--prompt" not in args
+
+
+def test_build_spec_args_uses_a_file_storyboards_saved_path() -> None:
+    from app.command import build_spec_args
+
+    spec, _ = prepare_spec(
+        {
+            "mode": "storyboard",
+            "output": {"frames": 73},
+            "storyboard": {"source": "file", "filePath": "D:/saved/board.json", "shots": [{"prompt": "a"}]},
+        }
+    )
+    args = build_spec_args(spec, prompt_path="P")
+    assert args[args.index("--shots") + 1] == "@D:/saved/board.json"
+    assert "--prompt" not in args
+
+
 def test_build_args_without_prompt_path_skips_prompt_flags() -> None:
     spec, _ = prepare_spec({"mode": "t2v", "prompt": {"text": "x", "negative": "y"}})
     args = build_args(spec, prompt_path=None, negative_path="n.txt")
@@ -313,6 +343,21 @@ def test_storyboard_payload_rejects_blank_prompt_and_bad_frames() -> None:
     assert "SHOT_PROMPT_MISSING" in codes
     assert "SHOT_FRAMES_OFF_GRID" in codes
     assert "SHOT_SECONDS_INVALID" in codes
+
+
+def test_storyboard_payload_reports_absurd_frames_without_raising() -> None:
+    """An off-grid frames value past the int-to-str limit must still produce an issue.
+
+    f-string, ``%d`` and ``str`` all raise ``ValueError`` in that range, so the
+    message goes through ``_int_text``; otherwise ``prepare_spec`` would 500.
+    """
+    from app.command import storyboard_payload
+
+    shots, issues = storyboard_payload([{"prompt": "p", "frames": 10**5000}])
+    assert shots == [{"prompt": "p"}]
+    off_grid = [item for item in issues if item["code"] == "SHOT_FRAMES_OFF_GRID"]
+    assert len(off_grid) == 1
+    assert "bit int" in off_grid[0]["message"]
 
 
 def test_storyboard_payload_clamps_seed_and_prompt_length() -> None:

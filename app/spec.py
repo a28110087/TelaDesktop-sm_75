@@ -30,6 +30,10 @@ MAX_DIMENSION = 65_536
 MAX_SEED = 2**31 - 1
 MAX_CRF = 51  # tela render --crf <0..51>
 
+# A storyboard is one render; each shot costs a prompt encode, so the list is
+# capped well below anything that would take days to finish.
+MAX_STORYBOARD_SHOTS = 100
+
 # Upper bound for integers left in passthrough sections so the planned JSON
 # response (``json.dumps(..., allow_nan=False)``) always stays encodable.
 MAX_JSON_INT = 2**53 - 1
@@ -588,6 +592,32 @@ def _normalize_loras(value: Any) -> list[dict[str, Any]]:
     return result
 
 
+def _normalize_storyboard_shots(raw: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Clean every shot with the same rules the argv builder applies.
+
+    Imported lazily: ``app.command`` imports this module for the frame grid, so a
+    module-level import back would be circular.
+    """
+    from .command import storyboard_payload
+
+    if not isinstance(raw, list):
+        return [], []
+    issues: list[dict[str, Any]] = []
+    if len(raw) > MAX_STORYBOARD_SHOTS:
+        issues.append(
+            make_issue(
+                "SHOT_COUNT_TRUNCATED",
+                30,
+                "info",
+                f"故事板最多 {MAX_STORYBOARD_SHOTS} 镜，多出的 {len(raw) - MAX_STORYBOARD_SHOTS} 镜已丢弃",
+                field="storyboard.shots",
+            )
+        )
+        raw = raw[:MAX_STORYBOARD_SHOTS]
+    shots, shot_issues = storyboard_payload(raw)
+    return shots, [*issues, *shot_issues]
+
+
 def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Merge defaults, coerce types, snap frames/dimensions, and return notices."""
     if not isinstance(raw, dict):
@@ -859,10 +889,12 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     spec["inpaint"] = _as_dict(spec.get("inpaint"))
     default_storyboard = defaults["storyboard"]
     storyboard = _as_dict(spec.get("storyboard"))
+    shots, shot_issues = _normalize_storyboard_shots(storyboard.get("shots"))
+    issues.extend(shot_issues)
     spec["storyboard"] = {
         "source": _as_str(storyboard.get("source"), _as_str(default_storyboard.get("source"), "inline")),
         "filePath": _as_str(storyboard.get("filePath"), ""),
-        "shots": _as_list(storyboard.get("shots")),
+        "shots": shots,
     }
     viggle = _as_dict(spec.get("viggle"))
     spec["viggle"] = {

@@ -239,6 +239,61 @@ def test_prepare_survives_non_list_storyboard_shots() -> None:
     assert spec["storyboard"]["shots"] == []
 
 
+def test_prepare_normalizes_storyboard_shots() -> None:
+    spec, _issues = prepare_spec(
+        {
+            "mode": "storyboard",
+            "storyboard": {
+                "shots": [
+                    {"prompt": "a", "frames": 22, "prev": True},
+                    {"prompt": "b", "seconds": 2.0, "seed": 3},
+                ]
+            },
+        }
+    )
+    assert spec["storyboard"]["shots"] == [
+        {"prompt": "a", "frames": 22},
+        {"prompt": "b", "seconds": 2.0, "seed": 3},
+    ]
+
+
+def test_prepare_caps_storyboard_shot_count() -> None:
+    from app.spec import MAX_STORYBOARD_SHOTS
+
+    shots = [{"prompt": f"p{i}"} for i in range(MAX_STORYBOARD_SHOTS + 10)]
+    spec, issues = prepare_spec({"mode": "storyboard", "storyboard": {"shots": shots}})
+    assert len(spec["storyboard"]["shots"]) == MAX_STORYBOARD_SHOTS
+    assert any(item["code"] == "SHOT_COUNT_TRUNCATED" for item in issues)
+
+
+def test_prepare_tolerates_storyboard_shots_of_wrong_type() -> None:
+    spec, _issues = prepare_spec({"mode": "storyboard", "storyboard": {"shots": ["x", 3, None]}})
+    assert spec["storyboard"]["shots"] == [
+        {"prompt": ""},
+        {"prompt": ""},
+        {"prompt": ""},
+    ]
+
+
+def test_prepare_reports_shot_problems_once() -> None:
+    """The shot clean-up runs in ``prepare_spec`` only, so issues are not duplicated.
+
+    ``prepare_spec`` output holds no off-list fields left to drop, which also
+    means the argv builder cannot report them again at render time.
+    """
+    spec, issues = prepare_spec(
+        {"mode": "storyboard", "storyboard": {"shots": [{"prompt": "a", "prev": True, "frames": 10}]}}
+    )
+    codes = [item["code"] for item in issues]
+    assert codes.count("SHOT_FIELD_DROPPED") == 1
+    assert codes.count("SHOT_FRAMES_OFF_GRID") == 1
+
+    from app.command import storyboard_payload
+
+    _shots, render_issues = storyboard_payload(spec["storyboard"]["shots"])
+    assert render_issues == []
+
+
 def test_prepare_survives_infinite_frames() -> None:
     spec, _issues = prepare_spec({"mode": "i2v", "output": {"frames": float("inf")}})
     assert spec["output"]["frames"] == 73
@@ -300,7 +355,12 @@ def test_prepare_sanitizes_adversarial_passthrough_values() -> None:
     assert spec["inpaint"]["grow"] == 2**53 - 1
     assert spec["accel"]["qkvChunk"] == 2**53 - 1
     assert spec["memory"]["vramBudget"] == 0.0
-    assert spec["storyboard"]["shots"][0]["frames"] == 2**53 - 1
+    # Shots now go through the same clean-up the argv builder uses, and an
+    # off-grid frames value is dropped rather than clamped: snapping it would
+    # rewrite the user's number, and 10**5000 is not on the 17k+5 grid at all.
+    # The shot still has to stay JSON-encodable and be loudly flagged.
+    assert "frames" not in spec["storyboard"]["shots"][0]
+    assert any(item["code"] == "SHOT_FRAMES_OFF_GRID" for item in _issues)
 
 
 def test_prepare_sanitizes_non_finite_passthrough_floats() -> None:
