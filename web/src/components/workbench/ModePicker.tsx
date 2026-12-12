@@ -5,10 +5,16 @@ import { Badge, Spinner } from "../ui";
 
 // Grouping mirrors how often each mode is used, not the mode id order in
 // app/spec.py. Editing these ids means touching that tuple's docs too.
+//
+// `storyboard` is deliberately absent: the workbench can only edit the global
+// prompt, not the per-shot list, so rule 30 always blocked the start button and
+// the user had no way forward. The mode is still supported by the backend and
+// is edited on its own page (`#/tools/storyboard`), which is the intended entry
+// point. Do not add it back here without also giving the workbench a shot editor.
 const GROUPS: { title: string; ids: string[] }[] = [
   { title: "核心模式", ids: ["t2v", "i2v", "fl2va-keyframes", "ref2va-multi", "image-16mp", "image-4-8mp"] },
   { title: "扩展视频", ids: ["ref2va-swap", "long-video", "pih3-fast"] },
-  { title: "专业工具", ids: ["storyboard", "inpaint", "viggle-remake", "refmod", "quantize"] },
+  { title: "专业工具", ids: ["inpaint", "viggle-remake", "refmod", "quantize"] },
 ];
 
 export function ModePicker({

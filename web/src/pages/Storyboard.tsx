@@ -34,8 +34,6 @@ const AUTOSAVE_MS = 800;
 /** Shorter than the autosave so the footer reacts before the write lands. */
 const PREFLIGHT_MS = 500;
 const DEFAULT_TITLE = "新故事板";
-/** `output.frames` default used only when the spec has no usable value yet. */
-const FALLBACK_FRAMES = 73;
 
 /** What the save mutation writes; the payload is also the dirty baseline. */
 interface SavePayload {
@@ -280,11 +278,18 @@ export function StoryboardPage({
   // must truncate on receipt — see `importJson`.
   const limitsQuery = useStoryboardLimits();
   const maxShots = limitsQuery.data?.maxShots ?? MAX_SHOTS;
+  // Server-reported default; the `73` below is only the offline last resort.
+  const defaultFrames = limitsQuery.data?.defaultFrames;
 
   const globalFrames = useMemo(() => {
-    const frames = Number(spec.output?.frames ?? FALLBACK_FRAMES);
-    return Number.isFinite(frames) && frames > 0 ? Math.round(frames) : FALLBACK_FRAMES;
-  }, [spec]);
+    // The backend's own `defaultFrames` is the source of truth (`73` in
+    // app/spec.py). The literal is kept as an explicit last resort for a
+    // backend that predates `/api/storyboards/limits` or whose request failed,
+    // so the editor still renders something instead of 0 frames.
+    const fallback = defaultFrames ?? 73;
+    const frames = Number(spec.output?.frames ?? fallback);
+    return Number.isFinite(frames) && frames > 0 ? Math.round(frames) : fallback;
+  }, [defaultFrames, spec]);
 
   // What the preflight is asked about: always mode "storyboard" with the local
   // inline shot list, whatever mode the stored spec happened to carry.

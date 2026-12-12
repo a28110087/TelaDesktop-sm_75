@@ -5619,6 +5619,12 @@ html[data-reduce-motion="true"] *::after {
   font-family: inherit;
 }
 
+/* Per-shot negative prompt: a single secondary row under the length/seed
+   fields, so its label stays quieter than the ones that shape the shot. */
+.shot-neg .field-label {
+  color: var(--text-faint);
+}
+
 .shot-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));

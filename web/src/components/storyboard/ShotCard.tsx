@@ -19,7 +19,9 @@ export function shotFrames(shot: StoryboardShot, globalFrames: number): number {
   if (typeof shot.frames === "number" && shot.frames > 0) return shot.frames;
   // 300 s is the engine's ceiling for a shot's `seconds` (long-video bound);
   // passing it keeps the snapping identical to `validate.storyboard_totals`.
-  if (typeof shot.seconds === "number" && shot.seconds > 0) return framesForDuration(shot.seconds, 300);
+  // The floor is 1 frame, not 1 second: a shot may legitimately be a single
+  // frame, and a 1 s floor would rewrite 1 / 5 / 22-frame shots to 39 frames.
+  if (typeof shot.seconds === "number" && shot.seconds > 0) return framesForDuration(shot.seconds, 300, 1 / FPS);
   return globalFrames;
 }
 
@@ -53,6 +55,9 @@ export function ShotCard({
     typeof shot.frames === "number" ? "frames" : typeof shot.seconds === "number" ? "seconds" : "inherit";
   const resolved = shotFrames(shot, globalFrames);
   const gridOk = isFrameGridValid(resolved);
+  // Unique per shot: the index is the shot's position, so the label/input pair
+  // stays unambiguous for screen readers even with 100 cards on the page.
+  const promptNegId = `shot-${index}-prompt-neg`;
 
   // Hold the caret while the parent hands back a normalized copy of the shot:
   // the draft is only trusted while the incoming prompt is still the value we
@@ -71,6 +76,19 @@ export function ShotCard({
     onChange({ ...shot, prompt: value });
   };
 
+  // `prompt_neg` is a real per-shot key (`normalize_shot` keeps it and the
+  // import path round-trips it), but the backend *drops* a blank one instead of
+  // storing `""`. Mirror that: an empty / whitespace-only value deletes the key
+  // so the saved shot stays canonical and the dirty signature does not churn
+  // between `undefined` and `""`. The text itself is kept exactly as typed —
+  // trimming on every keystroke would eat the space between words.
+  const writePromptNeg = (value: string) => {
+    const next: StoryboardShot = { ...shot };
+    if (value.trim()) next.prompt_neg = value;
+    else delete next.prompt_neg;
+    onChange(next);
+  };
+
   const changeLengthMode = (mode: LengthMode) => {
     const next: StoryboardShot = { ...shot };
     delete next.frames;
@@ -81,7 +99,8 @@ export function ShotCard({
     // decimal (e.g. 90 帧 -> 3.8 s) makes `framesForDuration` come back to 107 帧,
     // i.e. merely switching the dropdown to 秒数 silently rewrites the shot's
     // length for 60 of the 201 grid values. Three decimals round-trip every grid
-    // value exactly, so the toggle is a pure representation change.
+    // value exactly, so the toggle is a pure representation change. `shotFrames`
+    // reads the value back with a 1-frame floor, so the 1 帧 still rounds to 1.
     if (mode === "seconds") next.seconds = Math.round((resolved / FPS) * 1000) / 1000;
     onChange(next);
   };
@@ -182,16 +201,20 @@ export function ShotCard({
             <Input
               type="number"
               step="0.001"
-              min={0.1}
+              // One frame is the shortest shot the engine accepts, so the floor
+              // is 1/24 s rather than a whole second.
+              min={1 / FPS}
               value={shot.seconds ?? 1}
               onChange={(event) => {
                 const value = Number(event.target.value);
-                onChange({ ...shot, seconds: Number.isFinite(value) && value > 0 ? value : 0.1 });
+                onChange({ ...shot, seconds: Number.isFinite(value) && value > 0 ? value : 1 / FPS });
               }}
               aria-label={`第 ${index + 1} 镜秒数`}
               disabled={disabled}
             />
-            <span className="field-hint">换算成帧时会吸附到 17k+5 网格（约 {formatFrames(resolved)}）。</span>
+            <span className="field-hint">
+              换算成帧时吸附到 1 或 17k+5 网格（约 {formatFrames(resolved)}）。
+            </span>
           </label>
         )}
 
@@ -214,6 +237,27 @@ export function ShotCard({
           />
         </label>
       </div>
+
+      {/* Secondary, single-row control: `prompt_neg` is part of the engine's
+          shot whitelist but is only used occasionally, so it stays a compact
+          line under the length/seed fields instead of a second prompt box. */}
+      <label
+        className="field shot-neg"
+        htmlFor={promptNegId}
+        data-field={`storyboard.shots.${index}.prompt_neg`}
+      >
+        <span className="field-label">
+          负面提示词（<code className="mono">prompt_neg</code>，可空）
+        </span>
+        <Input
+          id={promptNegId}
+          value={shot.prompt_neg ?? ""}
+          placeholder="这一镜不想出现的内容；留空会从镜头里删掉这个字段"
+          onChange={(event) => writePromptNeg(event.target.value)}
+          aria-label={`第 ${index + 1} 镜负面提示词`}
+          disabled={disabled}
+        />
+      </label>
 
       {!shot.prompt.trim() && (
         <p className="field-error" role="alert">

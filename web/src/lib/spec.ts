@@ -160,11 +160,29 @@ export function durationBoundsFor(mode: string | undefined): { min: number; max:
 
 /**
  * Mirrors app/spec.py frames_for_duration:
- * `max(5, round(a*24)) + (5 - max(5, round(a*24)) % 17) % 17`
+ * `round(a*24)` yields one frame when it comes out <= 1, otherwise the count is
+ * raised to at least 5 and snapped to `5 + 17k`.
+ *
+ * `minSeconds` is the floor for the *conversion*, not the whole clip. Whole-clip
+ * lengths keep the default 1 s; the per-shot conversions pass `1 / FPS` so a
+ * 1 / 5 / 22-frame shot survives frames → seconds → frames instead of being
+ * clamped up to 1 s (39 frames).
+ *
+ * `1` is deliberately off the 17k+5 grid (`isFrameGridValid` allows it as the
+ * special still value), so it is returned as-is instead of snapped up to 5.
  */
-export function framesForDuration(seconds: number, maxSeconds: number = DURATION_MAX): number {
-  const clamped = Math.min(Math.max(Number.isFinite(seconds) ? seconds : DURATION_MIN, DURATION_MIN), maxSeconds);
-  const base = Math.max(5, Math.round(clamped * FPS));
+export function framesForDuration(
+  seconds: number,
+  maxSeconds: number = DURATION_MAX,
+  minSeconds: number = DURATION_MIN,
+): number {
+  // A floor above the ceiling must not win: clamp the floor to the ceiling.
+  const floor = Math.min(minSeconds, maxSeconds);
+  const value = Number.isFinite(seconds) ? seconds : DURATION_MIN;
+  const clamped = Math.min(Math.max(value, floor), maxSeconds);
+  const rounded = Math.round(clamped * FPS);
+  if (rounded <= 1) return 1;
+  const base = Math.max(5, rounded);
   return base + ((5 - (base % 17)) % 17 + 17) % 17;
 }
 
