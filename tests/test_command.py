@@ -232,3 +232,34 @@ def test_size_token_uses_resolved_dimensions(tmp_path) -> None:
         "output": {"dir": str(tmp_path), "seed": 3, "frames": 73, "width": 544, "height": 960, "nameTemplate": "{mode}_{size}_{seed}"},
     }
     assert default_output_path(spec) == str(tmp_path / "i2v_544x960_3.mp4")
+
+
+def test_storyboard_argv_drops_prompt_and_adds_shots() -> None:
+    from app.command import build_storyboard_args
+
+    spec, _ = prepare_spec(
+        {
+            "mode": "storyboard",
+            "model": {"checkpoint": "minimax_h3_ref2va_int4.safetensors"},
+            "output": {"dir": "D:/out", "frames": 73, "seed": 7},
+            "audio": {"mode": "generate"},
+            "quant": {"dit": "w4a8"},
+        }
+    )
+    args = build_storyboard_args(
+        spec,
+        storyboard_path="D:/jobs/1/assets/storyboard.json",
+        output_path="D:/out/story.mp4",
+    )
+    assert args[0] == "render"
+    assert "--prompt" not in args
+    assert "--prompt-neg" not in args
+    assert args[args.index("--shots") + 1] == "@D:/jobs/1/assets/storyboard.json"
+    assert args[-2:] == ["-o", "D:/out/story.mp4"]
+
+
+def test_build_args_without_prompt_path_skips_prompt_flags() -> None:
+    spec, _ = prepare_spec({"mode": "t2v", "prompt": {"text": "x", "negative": "y"}})
+    args = build_args(spec, prompt_path=None, negative_path="n.txt")
+    assert "--prompt" not in args
+    assert "--prompt-neg" not in args

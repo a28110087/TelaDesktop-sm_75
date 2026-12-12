@@ -163,13 +163,20 @@ def default_output_path(spec: dict[str, Any], *, fallback_dir: str | Path | None
         return None
 
 
-def build_args(
+def _render_argv(
     spec: dict[str, Any],
     *,
-    prompt_path: str,
+    prompt_path: str | None,
     negative_path: str | None = None,
     output_path: str | None = None,
+    storyboard_path: str | None = None,
 ) -> list[str]:
+    """Shared ``render`` argv builder for a prompt render and a storyboard render.
+
+    ``prompt_path is None`` means "no prompt file": tela rejects ``--shots``
+    combined with ``--prompt`` (``--shots cannot be combined with --prompt``), so
+    the storyboard path must not emit it either.
+    """
     argv: list[str] = ["render"]
     model = spec.get("model") or {}
 
@@ -208,10 +215,13 @@ def build_args(
     if viggle.get("remake"):
         argv.extend(["--remake", "on"])
 
-    argv.extend(["--prompt", f"@{prompt_path}"])
-    negative = str((spec.get("prompt") or {}).get("negative") or "").strip()
-    if negative and negative_path:
-        argv.extend(["--prompt-neg", f"@{negative_path}"])
+    if storyboard_path:
+        argv.extend(["--shots", f"@{storyboard_path}"])
+    elif prompt_path is not None:
+        argv.extend(["--prompt", f"@{prompt_path}"])
+        negative = str((spec.get("prompt") or {}).get("negative") or "").strip()
+        if negative and negative_path:
+            argv.extend(["--prompt-neg", f"@{negative_path}"])
 
     sampling = spec.get("sampling") or {}
     for flag, key in (
@@ -278,6 +288,38 @@ def build_args(
         argv.extend(["-o", output_path])
 
     return argv
+
+
+def build_args(
+    spec: dict[str, Any],
+    *,
+    prompt_path: str | None,
+    negative_path: str | None = None,
+    output_path: str | None = None,
+) -> list[str]:
+    """Render argv for a prompt-driven spec."""
+    return _render_argv(
+        spec,
+        prompt_path=prompt_path,
+        negative_path=negative_path,
+        output_path=output_path,
+    )
+
+
+def build_storyboard_args(
+    spec: dict[str, Any],
+    *,
+    storyboard_path: str,
+    output_path: str | None = None,
+) -> list[str]:
+    """Render argv for a storyboard: one ``--shots @file``, never a prompt file."""
+    return _render_argv(
+        spec,
+        prompt_path=None,
+        negative_path=None,
+        output_path=output_path,
+        storyboard_path=storyboard_path,
+    )
 
 
 def _quote(arg: str) -> str:
