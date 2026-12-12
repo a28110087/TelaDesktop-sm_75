@@ -149,11 +149,11 @@
   用 `aclfix` 插件绕开 pytest 临时目录的 `mode=0700` ACL 限制。
 - **`tsc --noEmit` 通过（退出码 0）**。`pnpm` 在沙箱里会在依赖检查阶段就
   `EPERM … web\_tmp_…` 失败，所以直接用仓库内 `node node_modules\typescript\bin\tsc --noEmit`。
-- **构建（完整权限环境，2026-12-12 22:00）**：
-  - `pnpm build` 通过：`tsc --noEmit` + Vite，产物 `dist/assets/index-CijQIJBK.js` **584.48 kB**
-    （gzip 174.98 kB）/ `index-B3fFAEVm.css` **74.64 kB**（gzip 13.04 kB），1746 模块。
+- **构建（完整权限环境，2026-12-12 22:32，含本轮全部修复）**：
+  - `pnpm build` 通过：`tsc --noEmit` + Vite，产物 `dist/assets/index-BUTxl0Hj.js` **585.69 kB**
+    （gzip 175.40 kB）/ `index-Na3cHplz.css` **74.69 kB**（gzip 13.05 kB），1746 模块。
   - `build.ps1 -SkipWeb` 跑通：版本自检 `0.6.0`（app / web / 安装包一致）→ PyInstaller onedir
-    （44.9 MB）→ 冒烟通过（健康检查 pid 4364 / 端口 7319、硬件 RTX 5090 + 驱动 621.47）→ NSIS。
+    （44.9 MB）→ 冒烟通过（健康检查 pid 20148 / 端口 3190、硬件 RTX 5090 + 驱动 621.47）→ NSIS。
   - `dist\TelaDesktop\TelaDesktop.exe` 的 `FileVersion` / `ProductVersion` 都是 **`0.6.0`**。
   - **打包产物 headless 实测**（`.tmp/frozen_probe.py`，生成物不入库）：直接启动
     `dist\TelaDesktop\TelaDesktop.exe --no-window --dev --port 8799`（`TELA_DATA_DIR` 指向
@@ -161,9 +161,11 @@
     `/api/storyboards/limits` = `{maxShots:100, defaultFrames:73, maxShotPrompt:8000, maxBytes:2097152}`、
     `preflight` 的 `totalFrames=146` / `frameMode=sum`、建板 `shotCount=2`、列表 1 条、
     `import` 回 2 镜、删除 200。**八条故事板端点确实在冻结包里。**
-  - **包内前端也确认**：`_internal\web\dist\index.html` 引用 `assets/index-CijQIJBK.js`（584 kB），
+  - **包内前端也确认**：`_internal\web\dist\index.html` 引用 `assets/index-BUTxl0Hj.js`（585 kB），
     bundle 内含 `tools/storyboard`、`api/storyboards`、`storyboards/limits`、`storyboards/preflight`
     全部标记——故事板 UI 真的被打进去了，不是旧 bundle。
+  - 第一次打包（22:00，`index-CijQIJBK.js` 584.48 kB）在终审修复后作废并重打：那一版没有镜头回滚、
+    亚秒时长、`prompt_neg` 与 `JOB_SHOTS_PROMPT_CODEPAGE` 诊断。
 - 沙箱限制的准确边界（供后续参考）：`pnpm exec` 在受限沙箱里会在依赖检查阶段就报
   `EPERM … web\_tmp_…`，`node node_modules\typescript\bin\tsc --noEmit` 可以绕过；
   `pnpm build` 与 `build.ps1` 必须**完整权限**，且 `build.ps1` 仍要按 §5.5 的 scriptblock 方式跑
@@ -171,10 +173,10 @@
   否则 PowerShell 按 CP936 解析中文注释、直接语法错误。
 - 没有新增前端单测（项目仍无 Vitest），不声称有。
 
-### 0.9 产物（2026-12-12 22:00，**`0.6.0`**；`-SkipWeb`，未内置引擎）
+### 0.9 产物（2026-12-12 22:32，**`0.6.0`**；`-SkipWeb`，未内置引擎）
 
-- `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（44.9 MB）。
-- `dist\TelaDesktop-Setup-0.6.0.exe` —— NSIS 安装包（21.5 MB，22,498,538 字节）。
+- `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（44.9 MB，FileVersion/ProductVersion 均为 `0.6.0`）。
+- `dist\TelaDesktop-Setup-0.6.0.exe` —— NSIS 安装包（21.5 MB，22,499,458 字节）。
 - `F:\TelaStudio-发布\TelaDesktop-Setup-0.6.0.exe` —— 工作区外的发布副本。
 
 ### 0.10 仍未做

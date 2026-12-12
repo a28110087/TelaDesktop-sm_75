@@ -139,6 +139,8 @@ Clash 之类 TUN 代理的 fake-ip 默认池）与 `169.254.0.0/16`（DHCP 失�
 | `STORYBOARD_IMPORT_EMPTY` | 400 | 文件解析成功但没有一个可用镜头 |
 | `JOB_STORYBOARD_UNSUPPORTED` | 400 | 引擎不支持 `--shots`（`subcommands` 不含 `render`，或 `flags` 不含 `--shots`）。**注意今天没有代码直接抛它**：入队实际是被校验拦下的 `400 JOB_SPEC_BLOCKED`，其 `detail` 里带 `V30_STORYBOARD_UNSUPPORTED`；这个码保留在 `_status_for()` 的 400 映射里，供将来直接调用 |
 | `JOB_STORYBOARD_SHOT_INVALID` | — | **引擎侧诊断码**（不是 HTTP 错误码）：`run.log` 出现 `--shots: shot N is missing a string 'prompt'`。出现在任务详情 `error.code`，规则排在 `JOB_PATH_UNENCODABLE` / `JOB_MODEL_MISSING` 之后，避免被无关的路径或文件错误遮蔽 |
+| `JOB_SUBMIT_FAILED` | 400 | 任务记录已创建、但落盘镜头文件等提交后步骤失败；`submit()` 回滚该记录、失败策略与 ASCII 工作区后抛出 |
+| `JOB_SHOTS_PROMPT_CODEPAGE` | — | **引擎侧诊断码**：storyboard 任务（`mode: "storyboard"`）的 `run.log` 出现 Win32 1113。原因是 tela 0.5.18 的 `--shots` 读取非 ASCII 镜头提示词时的编码缺陷（同一段文字走 `--prompt` 正常），与输出目录无关。分流顺序：取消码 → `JOB_ENGINE_CODEPAGE`（0.5.19 的 `activeCodePage` 缺陷）→ 本码 → `JOB_PATH_UNENCODABLE`。补救是升级引擎 / 拆成单镜在工作台渲染 / 调整措辞 |
 
 ### 1.4 返回信封
 
