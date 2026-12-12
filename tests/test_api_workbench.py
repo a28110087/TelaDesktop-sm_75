@@ -339,3 +339,19 @@ def test_command_export_names_a_storyboard_file_write_failure(client_env, monkey
     assert "故事板文件" in detail
     assert "prompt" not in detail
     assert not target.exists()
+
+
+def test_validate_reports_a_blank_shot_prompt_once(client_env) -> None:
+    """``prepare_spec`` notices and rule 30 both flag the shot; the UI shows one row."""
+    client, _ctx, _tmp = client_env
+    spec = {
+        "mode": "storyboard",
+        "model": {"checkpoint": "h3.safetensors"},
+        "output": {"frames": 73},
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a"}, {"prompt": "  "}]},
+    }
+    payload = client.post("/api/validate", json={"spec": spec}).json()
+    hits = [i for i in payload["issues"] if i["code"] == "SHOT_PROMPT_MISSING"]
+    assert len(hits) == 1
+    assert hits[0]["field"] == "storyboard.shots.1.prompt"
+

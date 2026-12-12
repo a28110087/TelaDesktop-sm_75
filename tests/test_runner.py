@@ -359,6 +359,48 @@ def test_rejects_blocking_spec(tmp_path: Path, fake_engine: Path) -> None:
     assert not [name for name, _ in events if name == "job.created"]
 
 
+def test_storyboard_with_a_blank_shot_is_refused_before_the_engine_starts(
+    tmp_path: Path, fake_engine: Path
+) -> None:
+    """A blank shot prompt must block the enqueue, not fail after tela started.
+
+    The per-shot findings live in ``prepare_spec``'s notices, which ``submit``
+    drops; rule 30 re-derives them through ``storyboard_payload``.
+
+    ``ValidationContext()`` (hardware / models / capabilities all ``None``) is
+    used on purpose, exactly like ``test_rejects_blocking_spec``: every rule that
+    depends on the machine (GPU, models, engine flags) stays silent, so
+    ``SHOT_PROMPT_MISSING`` is guaranteed to be among the first blockers in
+    ``JobError.detail`` (which lists only three) whether or not tela is
+    installed. A populated context would make the test depend on the host's GPU.
+    """
+    from app.jobs import JobError
+    from app.spec import prepare_spec
+    from app.validate import ValidationContext, validate_spec
+
+    runner, store, events, out_dir = _runner(
+        tmp_path, fake_engine, validation_context=ValidationContext()
+    )
+    raw = {
+        "mode": "storyboard",
+        "model": {"checkpoint": "h3.safetensors"},
+        "output": {"dir": str(out_dir), "frames": 73},
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a"}, {"prompt": " "}]},
+    }
+    # Guard the premise: the validator itself, not the notices, must block this.
+    prepared, _notices = prepare_spec(raw)
+    direct = validate_spec(prepared, ValidationContext())
+    assert [i["code"] for i in direct if i["level"] == "block"] == ["SHOT_PROMPT_MISSING"], direct
+
+    with pytest.raises(JobError) as excinfo:
+        runner.submit(raw)
+    assert excinfo.value.code == "JOB_SPEC_BLOCKED"
+    assert "SHOT_PROMPT_MISSING" in excinfo.value.detail
+    # Refused before enqueue: no job record, no work handed to the engine.
+    assert store.list() == []
+    assert not [name for name, _ in events if name == "job.created"]
+
+
 def test_validation_unavailable_fails_closed(tmp_path: Path, fake_engine: Path) -> None:
     """A broken validation provider must refuse to enqueue, not skip the gate."""
     from app.jobs import JobError

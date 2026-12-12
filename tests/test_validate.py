@@ -749,3 +749,96 @@ def test_safe_name_template_is_accepted(tmp_path: Path) -> None:
     )
     issues = validate_spec(spec)
     assert not [issue for issue in issues if issue["code"] == "V29_OUTPUT_NAME_INVALID"]
+
+
+# ---------------------------------------------------------------------------
+# Rule 30: storyboard (--shots)
+#
+# Per-shot findings (blank prompt, off-grid frames, dropped fields) are emitted
+# by ``app/command.py::storyboard_payload`` and surface through
+# ``prepare_spec``'s notices. Rule 30 calls that same sanitizer so the runner's
+# enqueue gate (which drops the notices) also blocks them; the server collapses
+# the overlap for ``/api/validate``.
+# ---------------------------------------------------------------------------
+
+
+def _storyboard(**overrides):
+    from app.spec import prepare_spec
+
+    raw = {
+        "mode": "storyboard",
+        "model": {"checkpoint": "h3.safetensors"},
+        "output": {"frames": 73},
+        "storyboard": {"shots": [{"prompt": "a"}, {"prompt": "b"}]},
+    }
+    raw.update(overrides)
+    # ``prepare_spec`` returns ``(spec, notices)``; only the normalized spec is
+    # used here, so the tests see exactly what ``validate_spec`` can see.
+    return prepare_spec(raw)[0]
+
+
+def test_storyboard_without_shots_is_blocked() -> None:
+    from app.validate import validate_spec
+
+    spec = _storyboard(storyboard={"shots": []})
+    issues = validate_spec(spec)
+    assert any(i["code"] == "V30_STORYBOARD_SHOTS" and i["level"] == "block" for i in issues)
+
+
+def test_storyboard_blank_shot_prompt_points_at_that_shot() -> None:
+    from app.validate import validate_spec
+
+    spec = _storyboard(storyboard={"shots": [{"prompt": "a"}, {"prompt": "  "}]})
+    issues = validate_spec(spec)
+    hit = [i for i in issues if i["code"] == "SHOT_PROMPT_MISSING"]
+    assert hit and hit[0]["field"] == "storyboard.shots.1.prompt"
+
+
+def test_validate_itself_blocks_a_blank_shot_prompt() -> None:
+    """The runner's enqueue gate only reads ``validate_spec``, never the notices."""
+    from app.validate import validate_spec
+
+    spec = _storyboard(storyboard={"shots": [{"prompt": "a"}, {"prompt": "  "}]})
+    hit = [i for i in validate_spec(spec) if i["code"] == "SHOT_PROMPT_MISSING"]
+    assert hit and hit[0]["level"] == "block"
+    assert hit[0]["field"] == "storyboard.shots.1.prompt"
+
+
+def test_storyboard_engine_without_shots_flag_blocks() -> None:
+    from app.validate import ValidationContext, validate_spec
+
+    ctx = ValidationContext(capabilities={"subcommands": ["render"], "flags": ["--ref"]})
+    issues = validate_spec(_storyboard(), ctx)
+    assert any(i["code"] == "V30_STORYBOARD_UNSUPPORTED" and i["level"] == "block" for i in issues)
+
+
+def test_storyboard_unknown_capabilities_do_not_block() -> None:
+    from app.validate import ValidationContext, validate_spec
+
+    issues = validate_spec(_storyboard(), ValidationContext(capabilities=None))
+    assert not any(i["code"] == "V30_STORYBOARD_UNSUPPORTED" for i in issues)
+
+
+def test_storyboard_totals_sum_shot_lengths() -> None:
+    from app.spec import prepare_spec
+    from app.validate import storyboard_totals
+
+    spec = prepare_spec(
+        {
+            "mode": "storyboard",
+            "output": {"frames": 73},
+            "storyboard": {"shots": [{"prompt": "a", "frames": 22}, {"prompt": "b", "seconds": 2.0}, {"prompt": "c"}]},
+        }
+    )[0]
+    frames, seconds, per_shot = storyboard_totals(spec)
+    assert per_shot == [22, 56, 73]
+    assert frames == 151
+    assert seconds == 151 / 24
+
+
+def test_storyboard_rule_ignores_other_modes() -> None:
+    from app.spec import prepare_spec
+    from app.validate import validate_spec
+
+    spec = prepare_spec({"mode": "t2v", "prompt": {"text": "x"}})[0]
+    assert not any(i["code"].startswith("V30") for i in validate_spec(spec))

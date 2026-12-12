@@ -224,6 +224,25 @@ def _error_payload(code: str, message: str, detail: str = "", actions: list[dict
     return {"error": body}
 
 
+def _dedupe_issues(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse issues that ``prepare_spec`` notices and rule 30 both report.
+
+    Both paths clean storyboard shots, so the same finding can arrive from the
+    normalizer and again from validation. The UI must show one row per problem.
+    Order is kept stable and ``prepare_spec``'s notices stay first: they carry
+    the ``field`` the UI focuses.
+    """
+    seen: set[tuple[str, str, str]] = set()
+    result: list[dict[str, Any]] = []
+    for issue in issues:
+        key = (str(issue.get("code") or ""), str(issue.get("field") or ""), str(issue.get("message") or ""))
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(issue)
+    return result
+
+
 def _status_for(code: str) -> int:
     if code in {"ENGINE_BUSY", "JOB_NOT_CANCELLABLE", "JOB_ALREADY_RUNNING", "JOB_ACTIVE", "LIBRARY_NO_SPEC"}:
         return 409
@@ -1306,6 +1325,7 @@ def create_app(ctx: AppContext) -> FastAPI:
         spec, issues = prepare_spec(raw)
         context = await _validation_context(spec)
         issues.extend(validate_spec(spec, context))
+        issues = _dedupe_issues(issues)
         return {
             "spec": spec,
             "issues": issues,
@@ -1327,6 +1347,7 @@ def create_app(ctx: AppContext) -> FastAPI:
         spec, issues = prepare_spec(raw)
         context = await _validation_context(spec)
         issues.extend(validate_spec(spec, context))
+        issues = _dedupe_issues(issues)
         preview = preview_command(spec, engine_exe=payload.engineExe or "tela.exe")
         return {
             "spec": spec,

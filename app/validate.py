@@ -9,9 +9,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .command import build_args
+from .command import build_args, storyboard_payload
 from .models import ENGINE_FIXED_ASSETS, ROLE_DIRS, find_model, missing_models
-from .spec import MODE_META, make_issue, normalize_size_expr, snap_dimension
+from .spec import (
+    FRAMES_PER_SECOND,
+    MODE_META,
+    frames_for_duration,
+    make_issue,
+    normalize_size_expr,
+    snap_dimension,
+)
 from .util import version_key
 
 MIN_CUDA = "12.8"
@@ -126,6 +133,7 @@ def validate_spec(
     _rule_window(spec, ctx, issues)
     _rule_long_video(spec, ctx, issues)
     _rule_window_prompt_beats(spec, ctx, issues)
+    _rule_storyboard(spec, ctx, issues)
     _rule_serve(spec, ctx, issues)
     _rule_flags(spec, ctx, issues)
     return _dedupe(issues)
@@ -1038,6 +1046,109 @@ def _rule_window_prompt_beats(
         field="prompt.text",
         hint=hint,
     )
+
+
+def storyboard_supported(capabilities: dict[str, Any] | None) -> bool | None:
+    """Whether the engine takes ``--shots``; ``None`` when capabilities are unknown.
+
+    ``V27`` only inspects ``advanced.extraArgs``, so it never sees the ``--shots``
+    that the storyboard path adds. The runner reuses this same verdict, so the
+    preflight and the enqueue gate cannot disagree.
+    """
+    if not capabilities:
+        return None
+    if "render" not in (capabilities.get("subcommands") or []):
+        return False
+    return "--shots" in (capabilities.get("flags") or [])
+
+
+def storyboard_totals(spec: dict[str, Any]) -> tuple[int, float, list[int]]:
+    """Frame count per shot, the summed total and the derived seconds.
+
+    tela does not sum shots: its dry-run reports the global ``--frames`` (or 0).
+    Everything the UI shows as a total must therefore come from here and be
+    labelled as an estimate for the progress bar, not as the engine's own count.
+    """
+    out = spec.get("output") or {}
+    default_frames = _safe_frames(out.get("frames"))
+    per_shot: list[int] = []
+    for shot in _as_shot_list(spec):
+        frames = shot.get("frames")
+        seconds = shot.get("seconds")
+        if isinstance(frames, int) and not isinstance(frames, bool) and frames > 0:
+            per_shot.append(frames)
+        elif isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds > 0:
+            # Same 17k+5 snapping the engine applies when it turns a shot's
+            # ``seconds`` into frames, so the estimate matches the shot list.
+            per_shot.append(frames_for_duration(seconds, max_seconds=300))
+        else:
+            # No per-shot length: tela falls back to the global ``--frames``.
+            per_shot.append(default_frames)
+    total = sum(per_shot)
+    return total, total / FRAMES_PER_SECOND, per_shot
+
+
+def _safe_frames(value: Any) -> int:
+    try:
+        frames = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 1
+    return frames if frames > 0 else 1
+
+
+def _as_shot_list(spec: dict[str, Any]) -> list[dict[str, Any]]:
+    shots = (spec.get("storyboard") or {}).get("shots")
+    if not isinstance(shots, list):
+        return []
+    return [item for item in shots if isinstance(item, dict)]
+
+
+def _rule_storyboard(
+    spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]
+) -> None:
+    """Rule 30: a storyboard needs renderable shots and an engine that takes them.
+
+    Blank prompts, off-grid frames and dropped fields are reported by
+    ``command.storyboard_payload`` (rule 30 as well) and surface through
+    ``prepare_spec``'s notices. The runner's enqueue gate ignores those notices,
+    so this rule re-derives them by calling the same sanitizer the argv builder
+    uses; without it a blank shot prompt passed the gate and only failed once
+    tela was already running.
+    """
+    if str(spec.get("mode") or "") != "storyboard":
+        return
+    supported = storyboard_supported(ctx.capabilities)
+    # ``supported is False`` only: unknown capabilities (``None``) must not block,
+    # because ``/api/validate`` does not always have an engine to probe.
+    if supported is False:
+        _add(
+            issues,
+            "V30_STORYBOARD_UNSUPPORTED",
+            30,
+            "block",
+            "当前引擎不支持 --shots，无法整体渲染故事板",
+            field="storyboard",
+            hint="在「设置 → 引擎」更新或切换到支持 --shots 的版本；也可把镜头逐条加入队列分批渲染。",
+            fix={"kind": "openSettings", "label": "打开引擎设置", "route": "#/settings/engine"},
+        )
+    shots = _as_shot_list(spec)
+    if not shots:
+        _add(
+            issues,
+            "V30_STORYBOARD_SHOTS",
+            30,
+            "block",
+            "故事板还没有镜头",
+            field="storyboard.shots",
+            hint="至少添加一个镜头并写好提示词，才能整体渲染。",
+        )
+        return
+    # ``prepare_spec`` sanitizes the shots and returns findings in its *notices*,
+    # which the runner's enqueue gate throws away. Re-deriving them here is what
+    # makes a blank shot prompt block the render before tela starts; the server
+    # de-duplicates the overlap with the notices (see ``_dedupe_issues``).
+    _clean, shot_issues = storyboard_payload(shots)
+    issues.extend(shot_issues)
 
 
 def _rule_output_name(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
