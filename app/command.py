@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .spec import MAX_SEED, is_valid_frames, make_issue
 from .substitute import DEFAULT_NAME_TEMPLATE, safe_output_name, substitute
 
 QUANT_ORDER = (
@@ -196,7 +197,9 @@ def _render_argv(
     for item in spec.get("refmods") or []:
         argv.extend(["--refmod", format_refmod(item)])
     storyboard = spec.get("storyboard") or {}
-    if storyboard.get("filePath"):
+    # ``storyboard_path`` (a storyboard job's own shots file) wins over a stored
+    # ``filePath``; emitting both produced a duplicated ``--shots`` flag.
+    if not storyboard_path and storyboard.get("filePath"):
         argv.extend(["--shots", f"@{storyboard['filePath']}"])
     _add(argv, "--first-frame", spec.get("firstFrame"))
     _add(argv, "--last-frame", spec.get("lastFrame"))
@@ -320,6 +323,121 @@ def build_storyboard_args(
         output_path=output_path,
         storyboard_path=storyboard_path,
     )
+
+
+# Shot keys tela 0.5.18 actually reads. Anything else is dropped: `prev` in
+# particular is rejected outright ("unknown option 'prev'"), and silently
+# forwarding it turned a working storyboard into a failed render.
+SHOT_KEYS = ("prompt", "frames", "seconds", "seed", "prompt_neg")
+MAX_SHOT_PROMPT = 8000
+
+
+def normalize_shot(raw: Any, index: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Coerce one shot onto the engine's allow-list and report what was dropped."""
+    issues: list[dict[str, Any]] = []
+    if not isinstance(raw, dict):
+        raw = {}
+    prompt = raw.get("prompt")
+    prompt = prompt if isinstance(prompt, str) else ""
+    shot: dict[str, Any] = {"prompt": prompt[:MAX_SHOT_PROMPT]}
+    if len(prompt) > MAX_SHOT_PROMPT:
+        issues.append(
+            make_issue(
+                "SHOT_PROMPT_TRUNCATED",
+                30,
+                "info",
+                f"第 {index} 镜的提示词超过 {MAX_SHOT_PROMPT} 字，已截断",
+                field=f"storyboard.shots.{index - 1}.prompt",
+            )
+        )
+    if not shot["prompt"].strip():
+        issues.append(
+            make_issue(
+                "SHOT_PROMPT_MISSING",
+                30,
+                "block",
+                f"第 {index} 镜没有提示词",
+                field=f"storyboard.shots.{index - 1}.prompt",
+                hint="每一镜都必须写提示词；引擎对空提示词的镜头直接拒绝（--shots: shot N is missing a string 'prompt'）。",
+            )
+        )
+
+    frames = _safe_int(raw.get("frames"))
+    seconds = _safe_float(raw.get("seconds"))
+    if frames is not None and seconds is not None:
+        issues.append(
+            make_issue(
+                "SHOT_FRAMES_AND_SECONDS",
+                30,
+                "warn",
+                f"第 {index} 镜同时给了 frames 与 seconds，将只使用 frames",
+                field=f"storyboard.shots.{index - 1}.frames",
+            )
+        )
+    if frames is not None:
+        if is_valid_frames(frames) and frames >= 1:
+            shot["frames"] = frames
+        else:
+            issues.append(
+                make_issue(
+                    "SHOT_FRAMES_OFF_GRID",
+                    30,
+                    "block",
+                    f"第 {index} 镜的帧数 {frames} 不在 17k+5 网格上",
+                    field=f"storyboard.shots.{index - 1}.frames",
+                    hint="使用 1 或 5, 22, 39, 56, 73, 90, …（1 + 17k）。",
+                )
+            )
+    elif seconds is not None:
+        if seconds > 0:
+            shot["seconds"] = seconds
+        else:
+            issues.append(
+                make_issue(
+                    "SHOT_SECONDS_INVALID",
+                    30,
+                    "block",
+                    f"第 {index} 镜的时长必须大于 0",
+                    field=f"storyboard.shots.{index - 1}.seconds",
+                )
+            )
+
+    seed = _safe_int(raw.get("seed"))
+    if seed is not None:
+        shot["seed"] = min(max(seed, 0), MAX_SEED)
+
+    negative = raw.get("prompt_neg")
+    if isinstance(negative, str) and negative.strip():
+        shot["prompt_neg"] = negative.strip()[:MAX_SHOT_PROMPT]
+
+    dropped = sorted(
+        str(key) for key, value in raw.items() if key not in SHOT_KEYS and value not in (None, "", [], {})
+    )
+    if dropped:
+        issues.append(
+            make_issue(
+                "SHOT_FIELD_DROPPED",
+                30,
+                "info",
+                f"第 {index} 镜的字段 {', '.join(dropped)} 不被当前引擎支持，已忽略",
+                field=f"storyboard.shots.{index - 1}",
+                hint="引擎只接受 prompt / frames / seconds / seed / prompt_neg；镜头之间当前不做首尾帧串接。",
+            )
+        )
+    return shot, issues
+
+
+def storyboard_payload(shots: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Sanitized shot array for ``--shots``, plus the issues produced on the way."""
+    if not isinstance(shots, list):
+        return [], []
+    result: list[dict[str, Any]] = []
+    issues: list[dict[str, Any]] = []
+    for index, raw in enumerate(shots, start=1):
+        shot, shot_issues = normalize_shot(raw, index)
+        result.append(shot)
+        issues.extend(shot_issues)
+    return result, issues
 
 
 def _quote(arg: str) -> str:

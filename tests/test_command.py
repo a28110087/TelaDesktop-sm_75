@@ -263,3 +263,80 @@ def test_build_args_without_prompt_path_skips_prompt_flags() -> None:
     args = build_args(spec, prompt_path=None, negative_path="n.txt")
     assert "--prompt" not in args
     assert "--prompt-neg" not in args
+
+
+def test_storyboard_payload_keeps_only_engine_fields() -> None:
+    from app.command import storyboard_payload
+
+    shots, issues = storyboard_payload(
+        [
+            {"prompt": "p1", "frames": 22, "seed": 3, "prev": True, "notes": "x"},
+            {"prompt": "p2", "seconds": 2.5, "prompt_neg": "bad"},
+        ]
+    )
+    assert shots == [
+        {"prompt": "p1", "frames": 22, "seed": 3},
+        {"prompt": "p2", "seconds": 2.5, "prompt_neg": "bad"},
+    ]
+    dropped = [item for item in issues if item["code"] == "SHOT_FIELD_DROPPED"]
+    # One info issue per shot listing every dropped key; shot 2 drops nothing.
+    assert len(dropped) == 1
+    assert dropped[0]["message"].startswith("第 1 镜")
+    assert "prev" in dropped[0]["message"]
+    assert "notes" in dropped[0]["message"]
+
+
+def test_storyboard_payload_prefers_frames_over_seconds() -> None:
+    from app.command import storyboard_payload
+
+    shots, issues = storyboard_payload([{"prompt": "p", "frames": 39, "seconds": 3.0}])
+    assert shots == [{"prompt": "p", "frames": 39}]
+    assert any(item["code"] == "SHOT_FRAMES_AND_SECONDS" for item in issues)
+
+
+def test_storyboard_payload_rejects_blank_prompt_and_bad_frames() -> None:
+    from app.command import storyboard_payload
+
+    shots, issues = storyboard_payload(
+        [
+            {"prompt": "   "},
+            {"prompt": "p", "frames": 10},
+            {"prompt": "p", "seconds": 0},
+            "not-an-object",
+        ]
+    )
+    # Blank prompt is kept verbatim so the user can still see and fix it in the UI.
+    assert shots[0] == {"prompt": "   "}
+    assert shots[1] == {"prompt": "p"}
+    assert shots[2] == {"prompt": "p"}
+    codes = {item["code"] for item in issues}
+    assert "SHOT_PROMPT_MISSING" in codes
+    assert "SHOT_FRAMES_OFF_GRID" in codes
+    assert "SHOT_SECONDS_INVALID" in codes
+
+
+def test_storyboard_payload_clamps_seed_and_prompt_length() -> None:
+    from app.command import storyboard_payload
+    from app.spec import MAX_SEED
+
+    shots, _issues = storyboard_payload(
+        [{"prompt": "x" * 9000, "seed": 10**12}, {"prompt": "p", "seed": -5}]
+    )
+    assert len(shots[0]["prompt"]) == 8000
+    assert shots[0]["seed"] == MAX_SEED
+    assert shots[1]["seed"] == 0
+
+
+def test_storyboard_path_wins_over_a_stored_file_path() -> None:
+    from app.command import build_storyboard_args
+
+    spec, _ = prepare_spec(
+        {
+            "mode": "storyboard",
+            "output": {"frames": 73},
+            "storyboard": {"source": "file", "filePath": "D:/old/story.json", "shots": [{"prompt": "a"}]},
+        }
+    )
+    args = build_storyboard_args(spec, storyboard_path="D:/jobs/1/assets/storyboard.json")
+    assert args.count("--shots") == 1
+    assert args[args.index("--shots") + 1] == "@D:/jobs/1/assets/storyboard.json"
