@@ -174,3 +174,41 @@ def test_engine_missing_helper() -> None:
     result = engine_missing()
     assert result["code"] == "JOB_ENGINE_MISSING"
     assert result["hint"]
+
+
+def test_shots_missing_prompt_is_diagnosed() -> None:
+    from app.diagnose import diagnose
+
+    error = diagnose(1, "tela: --shots: shot 3 is missing a string 'prompt'", "0.5.18")
+    assert error["code"] == "JOB_STORYBOARD_SHOT_INVALID"
+
+
+def test_plain_prompt_error_is_not_a_storyboard_error() -> None:
+    from app.diagnose import diagnose
+
+    error = diagnose(1, "tela: --prompt is missing", "0.5.18")
+    assert error["code"] != "JOB_STORYBOARD_SHOT_INVALID"
+
+
+def test_empty_shots_array_keeps_the_generic_argument_diagnosis() -> None:
+    """``--shots: expected a non-empty JSON array`` is not a per-shot problem."""
+    from app.diagnose import diagnose
+
+    error = diagnose(1, "tela: --shots: expected a non-empty JSON array of shots", "0.5.18")
+    assert error["code"] != "JOB_STORYBOARD_SHOT_INVALID"
+
+
+def test_storyboard_diagnosis_does_not_mask_the_oom_rule() -> None:
+    from app.diagnose import diagnose
+
+    error = diagnose(1, "CUDA out of memory. --shots: shot 2 is missing a string 'prompt'", "0.5.18")
+    assert error["code"] == "JOB_OOM"
+
+
+def test_unicode_translation_error_still_wins_over_a_shot_error() -> None:
+    from app.diagnose import diagnose
+
+    log = "No mapping for the Unicode character exists in the target multi-byte code page.\n" \
+          "tela: --shots: shot 1 is missing a string 'prompt'"
+    error = diagnose(1, log, "0.5.18")
+    assert error["code"] == "JOB_PATH_UNENCODABLE"

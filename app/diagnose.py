@@ -75,6 +75,37 @@ RULES: tuple[Rule, ...] = (
         "把引擎期望的文本编码器放进 <模型根>/text_encoders，或把模型根换到已含该文件的目录。",
         ("text encoder not found", "tokenizer not found", "text_encoder not found"),
     ),
+    # Win32 1113 (``ERROR_NO_UNICODE_TRANSLATION``). The engine formats this
+    # from a failed ``MultiByteToWideChar`` / ``WideCharToMultiByte``, which it
+    # only does while enumerating the output directory to auto-increment a
+    # target that is already taken — so the real cause is a *sibling file name*
+    # the ANSI code page cannot represent, not the render itself. Keep this
+    # ahead of the generic rules: the engine's text says nothing about paths.
+    #
+    # Engine 0.5.19 raises the same 1113 from a different place (the nvidia-smi
+    # preflight); ``diagnose()`` splits that case out before reaching this rule.
+    #
+    # It also has to stay ahead of JOB_STORYBOARD_SHOT_INVALID: a shot list can
+    # fail on the code page first and quote the shot error further down the log.
+    _rule(
+        "JOB_PATH_UNENCODABLE",
+        "输出目录里有引擎无法转换的文件名",
+        "这个目录里存在当前系统代码页无法表示的文件名（表情符号、特殊符号等）。"
+        "把输出目录换成一个干净的空目录，或重命名 / 移走那个文件后重试；"
+        "也可以直接改输出文件名，让目标文件不与已有文件重名。",
+        _UNICODE_PATTERNS,
+    ),
+    # tela quotes the number of the shot it rejected and nothing else useful
+    # ("--shots: shot 3 is missing a string 'prompt'"). It has to run before
+    # JOB_MODEL_MISSING: that rule matches "no such file", which a malformed
+    # shot list can also produce on the next line.
+    _rule(
+        "JOB_STORYBOARD_SHOT_INVALID",
+        "故事板里有镜头数据不完整",
+        "引擎要求每个镜头都有非空 prompt。在故事板编辑器（#/tools/storyboard）里补齐提示词后重新渲染；"
+        "镜头只支持 prompt / frames / seconds / seed / prompt_neg，其它字段会被丢弃。",
+        ("--shots: shot ", "missing a string 'prompt'"),
+    ),
     _rule(
         "JOB_MODEL_MISSING",
         "找不到所需模型文件",
@@ -102,23 +133,6 @@ RULES: tuple[Rule, ...] = (
         "驱动版本过旧",
         "升级 NVIDIA 驱动到支持 CUDA 12.8 及以上的版本后重试。",
         ("driver version is insufficient", "cuda driver version", "driver too old", "驱动版本"),
-    ),
-    # Win32 1113 (``ERROR_NO_UNICODE_TRANSLATION``). The engine formats this
-    # from a failed ``MultiByteToWideChar`` / ``WideCharToMultiByte``, which it
-    # only does while enumerating the output directory to auto-increment a
-    # target that is already taken — so the real cause is a *sibling file name*
-    # the ANSI code page cannot represent, not the render itself. Keep this
-    # ahead of the generic rules: the engine's text says nothing about paths.
-    #
-    # Engine 0.5.19 raises the same 1113 from a different place (the nvidia-smi
-    # preflight); ``diagnose()`` splits that case out before reaching this rule.
-    _rule(
-        "JOB_PATH_UNENCODABLE",
-        "输出目录里有引擎无法转换的文件名",
-        "这个目录里存在当前系统代码页无法表示的文件名（表情符号、特殊符号等）。"
-        "把输出目录换成一个干净的空目录，或重命名 / 移走那个文件后重试；"
-        "也可以直接改输出文件名，让目标文件不与已有文件重名。",
-        _UNICODE_PATTERNS,
     ),
     _rule(
         "JOB_FFMPEG_MISSING",
