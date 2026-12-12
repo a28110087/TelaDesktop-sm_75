@@ -5531,3 +5531,156 @@ html[data-reduce-motion="true"] *::after {
 .tool-card.is-disabled {
   opacity: 0.7;
 }
+
+/* storyboard editor (M5) */
+.storyboard-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.storyboard-title {
+  font-size: 16px;
+  font-weight: 600;
+  min-width: 220px;
+}
+
+.storyboard-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 12px;
+  align-items: start;
+}
+
+.shot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.shot-card {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--surface-1);
+  min-width: 0;
+}
+
+.shot-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shot-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: var(--radius-sm);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.shot-prompt {
+  width: 100%;
+  height: auto;
+  padding: 8px 10px;
+  line-height: 1.55;
+  resize: vertical;
+  font-family: inherit;
+}
+
+.shot-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  align-items: start;
+}
+
+.shot-timeline-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 8px 0;
+}
+
+.shot-timeline {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+}
+
+.shot-timeline-seg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-basis: 0;
+  min-width: 18px;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 11px;
+  overflow: hidden;
+}
+
+.shot-timeline-total {
+  flex: none;
+  white-space: nowrap;
+}
+
+.storyboard-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-2);
+  flex-wrap: wrap;
+}
+
+/* Inline text action (linked boards, snap-to-grid). Real <button>s, so the UA
+   default background/border has to go or it paints a grey chip. */
+.link-btn {
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.link-btn:hover:not(:disabled) {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}
+
+.link-btn:disabled {
+  color: var(--text-faint);
+  cursor: not-allowed;
+}
+
+@media (max-width: 1080px) {
+  .storyboard-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

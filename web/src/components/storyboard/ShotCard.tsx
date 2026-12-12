@@ -1,0 +1,217 @@
+import { ChevronDown, ChevronUp, Copy, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { FPS, formatFrames, framesForDuration, isFrameGridValid, nearestGrid } from "../../lib/spec";
+import type { StoryboardShot } from "../../lib/types";
+import { Badge, IconButton, Input, Select } from "../ui";
+
+/** How a shot decides its length: inherit the global frames, or override. */
+type LengthMode = "inherit" | "frames" | "seconds";
+
+/**
+ * Resolve the frame count a shot will actually render at.
+ *
+ * `frames` wins over `seconds` (the engine does the same), `seconds` is snapped
+ * with the same `framesForDuration` the backend uses, and a shot that specifies
+ * neither falls back to the global `--frames` value. Keep this in one place:
+ * the card badge, the timeline and the page's totals must not disagree.
+ */
+export function shotFrames(shot: StoryboardShot, globalFrames: number): number {
+  if (typeof shot.frames === "number" && shot.frames > 0) return shot.frames;
+  // 300 s is the engine's ceiling for a shot's `seconds` (long-video bound);
+  // passing it keeps the snapping identical to `validate.storyboard_totals`.
+  if (typeof shot.seconds === "number" && shot.seconds > 0) return framesForDuration(shot.seconds, 300);
+  return globalFrames;
+}
+
+/**
+ * One shot. Only the keys tela reads are editable (`prompt` / `frames` /
+ * `seconds` / `seed` / `prompt_neg`); anything else would be dropped by
+ * `storyboard_payload` on the way to the engine, so it is not offered here.
+ */
+export function ShotCard({
+  shot,
+  index,
+  total,
+  globalFrames,
+  onChange,
+  onMove,
+  onDuplicate,
+  onRemove,
+  disabled = false,
+}: {
+  shot: StoryboardShot;
+  index: number;
+  total: number;
+  globalFrames: number;
+  onChange: (next: StoryboardShot) => void;
+  onMove: (delta: number) => void;
+  onDuplicate: () => void;
+  onRemove: () => void;
+  disabled?: boolean;
+}) {
+  const lengthMode: LengthMode =
+    typeof shot.frames === "number" ? "frames" : typeof shot.seconds === "number" ? "seconds" : "inherit";
+  const resolved = shotFrames(shot, globalFrames);
+  const gridOk = isFrameGridValid(resolved);
+
+  // Hold the caret while the parent hands back a normalized copy of the shot:
+  // the draft is only trusted while the incoming prompt is still the value we
+  // last emitted, so a shot that was moved/duplicated into this slot never shows
+  // the previous occupant's text. Same idea as PromptEditor's `lastEmitted`.
+  const [promptDraft, setPromptDraft] = useState<string | null>(null);
+  const lastEmitted = useRef("");
+  useEffect(() => {
+    if (promptDraft !== null && shot.prompt !== lastEmitted.current) setPromptDraft(null);
+  }, [promptDraft, shot.prompt]);
+  const promptValue = promptDraft !== null && shot.prompt === lastEmitted.current ? promptDraft : shot.prompt;
+
+  const writePrompt = (value: string) => {
+    setPromptDraft(value);
+    lastEmitted.current = value;
+    onChange({ ...shot, prompt: value });
+  };
+
+  const changeLengthMode = (mode: LengthMode) => {
+    const next: StoryboardShot = { ...shot };
+    delete next.frames;
+    delete next.seconds;
+    if (mode === "frames") next.frames = resolved;
+    // Round to one decimal so the input shows 3.0 rather than 3.0416667.
+    if (mode === "seconds") next.seconds = Math.round((resolved / FPS) * 10) / 10;
+    onChange(next);
+  };
+
+  return (
+    <article className="shot-card" data-shot={index + 1}>
+      <header className="shot-head">
+        <span className="shot-index" aria-hidden>
+          {index + 1}
+        </span>
+        <Badge tone={gridOk ? "neutral" : "warn"}>{formatFrames(resolved)}</Badge>
+        <span className="spacer" />
+        <IconButton label={`上移第 ${index + 1} 镜`} onClick={() => onMove(-1)} disabled={disabled || index === 0}>
+          <ChevronUp size={13} />
+        </IconButton>
+        <IconButton
+          label={`下移第 ${index + 1} 镜`}
+          onClick={() => onMove(1)}
+          disabled={disabled || index === total - 1}
+        >
+          <ChevronDown size={13} />
+        </IconButton>
+        <IconButton label={`复制第 ${index + 1} 镜`} onClick={onDuplicate} disabled={disabled}>
+          <Copy size={13} />
+        </IconButton>
+        <IconButton
+          label={`删除第 ${index + 1} 镜`}
+          tone="danger"
+          onClick={onRemove}
+          disabled={disabled || total <= 1}
+        >
+          <Trash2 size={13} />
+        </IconButton>
+      </header>
+
+      <textarea
+        className="input shot-prompt"
+        rows={4}
+        value={promptValue}
+        placeholder="这一镜要发生什么：主体、动作、镜头、光线、声音…"
+        onChange={(event) => writePrompt(event.target.value)}
+        aria-label={`第 ${index + 1} 镜提示词`}
+        spellCheck={false}
+        disabled={disabled}
+      />
+
+      <div className="shot-fields">
+        <label className="field">
+          <span className="field-label">时长来源</span>
+          <Select
+            value={lengthMode}
+            onChange={(event) => changeLengthMode(event.target.value as LengthMode)}
+            aria-label={`第 ${index + 1} 镜时长来源`}
+            disabled={disabled}
+          >
+            <option value="inherit">跟随全局（{formatFrames(globalFrames)}）</option>
+            <option value="frames">指定帧数</option>
+            <option value="seconds">指定秒数</option>
+          </Select>
+        </label>
+
+        {lengthMode === "frames" && (
+          // A <div>, not a <label>: the snap button is a second interactive
+          // element, and a label may only own one control.
+          <div className="field">
+            <span className="field-label">帧数（1 或 5+17k）</span>
+            <Input
+              type="number"
+              min={1}
+              value={shot.frames ?? resolved}
+              onChange={(event) => {
+                const value = Number(event.target.value);
+                onChange({ ...shot, frames: Number.isFinite(value) ? Math.max(1, Math.round(value)) : 1 });
+              }}
+              aria-label={`第 ${index + 1} 镜帧数`}
+              disabled={disabled}
+            />
+            {!gridOk && (
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => onChange({ ...shot, frames: nearestGrid(resolved) })}
+                disabled={disabled}
+              >
+                吸附到 {nearestGrid(resolved)}
+              </button>
+            )}
+            <span className="field-hint">必须是 1 或 ≥5 的 17k+5 帧；不在网格上引擎会拒绝整块故事板。</span>
+          </div>
+        )}
+
+        {lengthMode === "seconds" && (
+          <label className="field">
+            <span className="field-label">秒数</span>
+            <Input
+              type="number"
+              step="0.1"
+              min={0.1}
+              value={shot.seconds ?? 1}
+              onChange={(event) => {
+                const value = Number(event.target.value);
+                onChange({ ...shot, seconds: Number.isFinite(value) && value > 0 ? value : 0.1 });
+              }}
+              aria-label={`第 ${index + 1} 镜秒数`}
+              disabled={disabled}
+            />
+            <span className="field-hint">换算成帧时会吸附到 17k+5 网格（约 {formatFrames(resolved)}）。</span>
+          </label>
+        )}
+
+        <label className="field">
+          <span className="field-label">seed（可空）</span>
+          <Input
+            type="number"
+            min={0}
+            value={shot.seed ?? ""}
+            placeholder="跟随全局"
+            onChange={(event) => {
+              const next: StoryboardShot = { ...shot };
+              const raw = event.target.value.trim();
+              if (!raw) delete next.seed;
+              else next.seed = Math.max(0, Math.round(Number(raw) || 0));
+              onChange(next);
+            }}
+            aria-label={`第 ${index + 1} 镜 seed`}
+            disabled={disabled}
+          />
+        </label>
+      </div>
+
+      {!shot.prompt.trim() && (
+        <p className="field-error" role="alert">
+          这一镜还没有提示词，引擎会拒绝整块故事板。
+        </p>
+      )}
+    </article>
+  );
+}
