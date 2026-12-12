@@ -7,8 +7,9 @@ Layout::
       <jobId>/
         job.json             # the fact snapshot: spec, argv, status, artifacts
         run.log              # merged stdout/stderr, one line per record
-        assets/prompt.txt    # UTF-8, no BOM
+        assets/prompt.txt    # UTF-8, no BOM; prompt renders only
         assets/prompt-neg.txt
+        assets/storyboard.json  # ``--shots`` boards replace the prompt files
 
 The index is only a cache: :meth:`JobStore.list` falls back to reading
 ``job.json`` when a row is missing, so a corrupt index never loses a job.
@@ -185,11 +186,15 @@ class JobStore:
         assets = root / "assets"
         assets.mkdir(parents=True, exist_ok=True)
 
-        prompt = str((spec.get("prompt") or {}).get("text") or "")
-        (assets / "prompt.txt").write_text(prompt, encoding="utf-8")
-        negative = str((spec.get("prompt") or {}).get("negative") or "").strip()
-        if negative:
-            (assets / "prompt-neg.txt").write_text(negative, encoding="utf-8")
+        # A storyboard render passes ``--shots`` and tela rejects it combined with
+        # ``--prompt``; writing the file anyway would leave a stale prompt.txt next
+        # to the shots and invite exactly that mistake when the job is re-exported.
+        if str(spec.get("mode") or "") != "storyboard":
+            prompt = str((spec.get("prompt") or {}).get("text") or "")
+            (assets / "prompt.txt").write_text(prompt, encoding="utf-8")
+            negative = str((spec.get("prompt") or {}).get("negative") or "").strip()
+            if negative:
+                (assets / "prompt-neg.txt").write_text(negative, encoding="utf-8")
 
         created = now_iso()
         created_epoch = time.time()

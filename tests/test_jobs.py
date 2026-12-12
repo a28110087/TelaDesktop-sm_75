@@ -57,6 +57,38 @@ def test_create_writes_negative_prompt_when_present(tmp_path: Path) -> None:
     assert neg.read_text(encoding="utf-8") == "blurry"
 
 
+def test_storyboard_job_writes_shots_not_prompt(tmp_path: Path) -> None:
+    """A storyboard render passes ``--shots``; tela rejects that with ``--prompt``.
+
+    Leaving a prompt.txt next to the shots invites exactly that combination when
+    the job is re-exported or its command is copied out by hand.
+    """
+    store = _store(tmp_path)
+    spec = {
+        "mode": "storyboard",
+        "prompt": {"text": "", "negative": ""},
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a"}]},
+    }
+    job = store.create(spec, title="板", argv=["tela.exe", "render"], display="", output_path=None)
+    assets = store.job_dir(job["id"]) / "assets"
+    assert not (assets / "prompt.txt").exists()
+
+
+def test_storyboard_job_skips_negative_prompt_file(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    spec = {
+        "mode": "storyboard",
+        "prompt": {"text": "ignored", "negative": "blurry"},
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a"}]},
+    }
+    job = store.create(spec, title="板", argv=[], display="")
+    assets = store.job_dir(job["id"]) / "assets"
+    assert assets.is_dir()
+    assert not (assets / "prompt.txt").exists()
+    assert not (assets / "prompt-neg.txt").exists()
+    assert store.get(job["id"])["spec"]["prompt"]["text"] == "ignored"
+
+
 def test_get_roundtrip(tmp_path: Path) -> None:
     store = _store(tmp_path)
     created = store.create(_spec(), title="t", argv=["render"], display="d")
