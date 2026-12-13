@@ -38,6 +38,21 @@ apply to them.
       Tela Desktop only invokes tela.exe as a subprocess; it does not link
       against, embed or relicense the engine.
 
+  * h3-prompt-writing skill text
+      Bundled with permission for use with Tela Desktop's prompt assistant.
+      Source and file hashes are recorded in
+      resources/skills/h3-prompt-writing/SOURCE.md.
+
+  * llama.cpp (https://github.com/ggml-org/llama.cpp)
+      MIT License. Not bundled by default; the application can download a
+      Windows CUDA build on the user's request and install it under the app's
+      tools directory.
+
+  * FFmpeg (https://ffmpeg.org)
+      Core is LGPL 2.1+; the Windows builds downloaded on demand (gyan.dev /
+      BtbN) are GPL builds. Not bundled by default; the application downloads
+      one only when the user asks for it.
+
   * MiniMax-H3 model weights
       Not distributed with this package. Weights are downloaded separately
       by the user and remain under the MiniMax-H3 Community License.

@@ -32,6 +32,12 @@ SIX_SECTIONS = (
     "overall_soundscape",
     "non_diegetic_music",
 )
+BASE_SECTIONS = (
+    "integrated_multimodal_description",
+    "overall_soundscape",
+    "non_diegetic_music",
+)
+BASE_PROMPT_MODES = frozenset({"t2v", "pih3-fast", "i2v", "fl2va-keyframes"})
 # ``build_args`` may emit flags that ``tela --help`` does not advertise. They are
 # still valid, so they must not fail rule 27 just because capability detection
 # did not see them.
@@ -548,36 +554,75 @@ def _rule_shift(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[
 
 def _rule_picture_refs(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
     refs = [ref for ref in spec.get("refs") or [] if ref.get("kind") in {"image", "video"}]
+    # Keyframes are addressed as <Picture 1>/<Picture 2> by the H3 base prompt
+    # guide. V06 already forbids mixing them with image/video refs, so this is a
+    # simple either/or and keeps I2VA/FL2VA prompts from tripping V19.
+    slots = len(refs)
+    if not slots:
+        if spec.get("firstFrame"):
+            slots += 1
+        if spec.get("lastFrame"):
+            slots += 1
     text = str((spec.get("prompt") or {}).get("text") or "")
     for match in PICTURE_RE.finditer(text):
         index = int(match.group(1))
-        if index < 1 or index > len(refs):
+        if index < 1 or index > slots:
             _add(
                 issues,
                 "V19_PICTURE_RANGE",
                 19,
                 "block",
-                f"提示词引用了 <Picture {index}>，但只有 {len(refs)} 个图片/视频槽",
+                f"提示词引用了 <Picture {index}>，但只有 {slots} 个图片/视频槽",
                 field="prompt.text",
-                hint="删除越界引用，或补充素材槽。",
+                hint="删除越界引用，或补充素材槽；首/尾帧按 Picture 1/2 计入。",
             )
 
 
 def _rule_prompt_sections(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
-    if not str(spec.get("mode") or "").startswith("ref2va"):
-        return
+    mode = str(spec.get("mode") or "")
     text = str((spec.get("prompt") or {}).get("text") or "")
-    present = sum(1 for section in SIX_SECTIONS if section in text)
-    if len(text) < 200 or present < 3:
+    if mode.startswith("ref2va") or mode == "viggle-remake":
+        present = sum(1 for section in SIX_SECTIONS if section in text)
+        if len(text) < 200 or present < 3:
+            _add(
+                issues,
+                "V20_PROMPT_SECTIONS",
+                20,
+                "warn",
+                "Ref2VA 提示词过短或缺少六段结构",
+                field="prompt.text",
+                hint="短提示词容易被 guide 视频覆盖；建议使用六段式模板。",
+                fix={"kind": "set", "label": "插入六段骨架", "value": "\n".join(f"{name}: " for name in SIX_SECTIONS)},
+            )
+        return
+    if mode not in BASE_PROMPT_MODES or not text.strip():
+        return
+    present = [section for section in BASE_SECTIONS if section in text]
+    if not present:
         _add(
             issues,
             "V20_PROMPT_SECTIONS",
             20,
-            "warn",
-            "Ref2VA 提示词过短或缺少六段结构",
+            "info",
+            "当前提示词不是 H3 三字段格式",
             field="prompt.text",
-            hint="短提示词容易被 guide 视频覆盖；建议使用六段式模板。",
-            fix={"kind": "set", "label": "插入六段骨架", "value": "\n".join(f"{name}: " for name in SIX_SECTIONS)},
+            hint="H3 基础格式包含 integrated_multimodal_description / overall_soundscape / non_diegetic_music。",
+            fix={
+                "kind": "set",
+                "label": "插入 H3 三字段骨架",
+                "value": "\n".join(f"{name}: " for name in BASE_SECTIONS),
+            },
+        )
+    elif len(present) < len(BASE_SECTIONS):
+        missing = [name for name in BASE_SECTIONS if name not in present]
+        _add(
+            issues,
+            "V20_PROMPT_SECTIONS",
+            20,
+            "info",
+            f"H3 三字段缺少：{', '.join(missing)}",
+            field="prompt.text",
+            hint="补齐后引擎更容易识别镜头与声音结构。",
         )
 
 

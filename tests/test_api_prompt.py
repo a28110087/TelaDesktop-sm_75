@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import SettingsStore
+from app.engine import EngineManager
+from app.events import EventBus
+from app.llm_common import ChatResult
+from app.server import AppContext, create_app
+from app.services import EngineService
+
+TOKEN = "test-token"
+BASE_TEXT = (
+    "integrated_multimodal_description: [Shot 1] A cat on a windowsill.\n\n"
+    "overall_soundscape: Rain.\n\n"
+    "non_diegetic_music: N/A"
+)
+
+
+class FakeCloud:
+    def __init__(self, content: str = BASE_TEXT) -> None:
+        self.content = content
+
+    def configured(self) -> bool:
+        return True
+
+    def public(self) -> dict:
+        return {"baseUrl": "https://example/v1", "model": "m", "keySet": True, "envKey": False}
+
+    def chat(self, _messages, **_kwargs) -> ChatResult:
+        return ChatResult(self.content, "m", "stop", 1, {})
+
+
+@pytest.fixture()
+def api(tmp_path: Path, monkeypatch, fake_probe):
+    monkeypatch.setenv("TELA_DATA_DIR", str(tmp_path / "data"))
+    settings = SettingsStore(tmp_path / "config" / "settings.json")
+    settings.update(
+        {
+            "promptAssistant": {
+                "provider": "cloud",
+                "cloud": {"baseUrl": "https://example/v1", "model": "m"},
+            }
+        }
+    )
+    engine = EngineManager(root=tmp_path / "engines" / "tela")
+    bus = EventBus()
+    ctx = AppContext(
+        settings=settings,
+        engine=engine,
+        bus=bus,
+        service=EngineService(engine, bus),
+        token=TOKEN,
+        port=8793,
+        jobs_root=tmp_path / "data" / "jobs",
+        library_root=tmp_path / "data" / "library",
+    )
+    ctx.secrets.set_llm_api_key("sk-test")
+    ctx.prompts.cloud = FakeCloud()
+    with TestClient(create_app(ctx)) as client:
+        client.cookies.set("tela_session", TOKEN)
+        yield client, ctx, tmp_path
+
+
+def test_llm_status_shape(api) -> None:
+    client, _ctx, _tmp = api
+    body = client.get("/api/llm").json()
+    assert body["provider"] == "cloud"
+    assert body["cloud"]["keySet"] is True
+    assert "local" in body
+
+
+def test_credentials_are_not_in_settings(api) -> None:
+    client, _ctx, _tmp = api
+    response = client.put("/api/llm/credentials", json={"apiKey": "sk-new"})
+    assert response.status_code == 200
+    assert response.json()["keySet"] is True
+    settings = client.get("/api/settings").json()
+    assert "sk-new" not in str(settings)
+
+
+def test_optimize_returns_h3_prompt(api) -> None:
+    client, _ctx, _tmp = api
+    response = client.post(
+        "/api/prompt/optimize",
+        json={
+            "spec": {"mode": "t2v", "output": {"frames": 121}},
+            "brief": "A cat on a windowsill",
+            "action": "draft",
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["prompt"]["h3Mode"] == "T2VA"
+    assert body["prompt"]["missing"] == []
+    assert body["meta"]["provider"] == "cloud"
+
+
+def test_optimize_rejects_empty_brief(api) -> None:
+    client, _ctx, _tmp = api
+    response = client.post(
+        "/api/prompt/optimize",
+        json={"spec": {"mode": "t2v"}, "brief": "", "action": "draft"},
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "PROMPT_EMPTY_BRIEF"
+
+
+def test_optimize_rejects_unsupported_mode(api) -> None:
+    client, _ctx, _tmp = api
+    response = client.post(
+        "/api/prompt/optimize",
+        json={"spec": {"mode": "image-16mp"}, "brief": "A cat", "action": "draft"},
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "PROMPT_MODE_UNSUPPORTED"
+
+
+def test_disabled_provider_returns_llm_disabled(api) -> None:
+    client, ctx, _tmp = api
+    ctx.settings.update({"promptAssistant": {"provider": "off"}})
+    response = client.post(
+        "/api/prompt/optimize",
+        json={"spec": {"mode": "t2v"}, "brief": "A cat", "action": "draft"},
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "LLM_DISABLED"

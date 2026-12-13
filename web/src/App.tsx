@@ -21,6 +21,7 @@ import { AssetsPage } from "./pages/Assets";
 import { PresetsPage } from "./pages/Presets";
 import { ToolsPage } from "./pages/Tools";
 import { StoryboardPage } from "./pages/Storyboard";
+import { PromptAssistantPage } from "./pages/PromptAssistant";
 
 export default function App() {
   const bootstrapQuery = useBootstrap();
@@ -178,6 +179,8 @@ export default function App() {
         return <ToolsPage onNavigate={navigate} />;
       case "storyboard":
         return <StoryboardPage key={route.id} initialId={route.id} onNavigate={navigate} />;
+      case "prompt-assistant":
+        return <PromptAssistantPage onNavigate={navigate} />;
       case "soon":
         return <SoonPage pageKey={route.key} onNavigate={navigate} />;
       case "overview":
@@ -203,7 +206,7 @@ export default function App() {
         <AppShell bootstrap={bootstrap} route={route} onNavigate={navigate}>
           {page}
         </AppShell>
-        <Onboarding open={bootstrap.firstRun && !wizardDismissed} bootstrap={bootstrap} onClose={dismissWizard} />
+        <Onboarding open={bootstrap.firstRun && !wizardDismissed} bootstrap={bootstrap} onClose={dismissWizard} onNavigate={navigate} />
         <Toaster />
       </PageMetaProvider>
     </TooltipProvider>

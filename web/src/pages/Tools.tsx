@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Clapperboard, Layers, Lock, Paintbrush, Trash2, Wrench } from "lucide-react";
+import { Clapperboard, Layers, Lock, Paintbrush, Trash2, Wand2, Wrench } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { storyboardHash } from "../lib/router";
@@ -73,6 +73,23 @@ export function ToolsPage({ onNavigate }: { onNavigate: (hash: string) => void }
             </p>
             <Button variant="secondary" size="sm" onClick={() => onNavigate(storyboardHash())}>
               打开编辑器
+            </Button>
+          </CardBody>
+        </Card>
+
+        <Card className="tool-card">
+          <CardBody>
+            <div className="row gap-2">
+              <Wand2 size={18} />
+              <h3>提示词助手</h3>
+              <Badge tone="success">可用</Badge>
+            </div>
+            <p className="muted small">
+              把一句描述编译成 MiniMax H3 规范提示词；支持 T2VA / I2VA / FL2VA / L2VA / Ref2VA，
+              云端与本地模型二选一。
+            </p>
+            <Button variant="secondary" size="sm" onClick={() => onNavigate("#/tools/prompt")}>
+              打开工具
             </Button>
           </CardBody>
         </Card>

@@ -13,7 +13,7 @@ param(
     [switch]$SkipApp,
     [switch]$NoInstaller,
     [switch]$Clean,
-    [string]$Version = "0.6.2",
+    [string]$Version = "0.7.0",
     [string]$EngineDir = ""
 )
 
@@ -200,6 +200,13 @@ if (-not $SkipApp) {
     if ($pyiExit -ne 0) { throw "PyInstaller 打包失败（退出码 $pyiExit）" }
 
     Assert-File (Join-Path $AppDir "TelaDesktop.exe") "PyInstaller 未生成 TelaDesktop.exe"
+    # .NET Framework 会把某些位置（网络盘、被标记为 Internet 区域的目录）上的程序集
+    # 当作远程加载并拒绝解析，pythonnet 的 Python.Runtime.dll 因此加载失败，
+    # 表现为「WebView2 窗口创建失败」并降级到浏览器。随 exe 附带 app.config，
+    # 显式允许从远程位置加载该程序集（应用只加载自身目录内的 DLL）。
+    $appConfig = Join-Path $Root "installer\TelaDesktop.exe.config"
+    Assert-File $appConfig "缺少 installer\TelaDesktop.exe.config"
+    Copy-Item $appConfig (Join-Path $AppDir "TelaDesktop.exe.config") -Force
     $sizeMb = [math]::Round(((Get-ChildItem $AppDir -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 1)
     Write-Ok "dist\TelaDesktop 已生成（$sizeMb MB）"
 } else {

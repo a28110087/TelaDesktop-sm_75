@@ -22,6 +22,29 @@ export function useEngine() {
   });
 }
 
+export function useDeps(enabled = true) {
+  return useQuery({
+    queryKey: ["deps"],
+    queryFn: () => api.deps(false, true),
+    staleTime: 15_000,
+    enabled,
+    refetchInterval: (query) => (query.state.data?.install?.busy ? 1500 : false),
+  });
+}
+
+export function useLlmStatus(enabled = true) {
+  return useQuery({
+    queryKey: ["llm"],
+    queryFn: api.llm,
+    staleTime: 5_000,
+    enabled,
+    refetchInterval: (query) => {
+      const state = query.state.data?.local.state;
+      return state === "starting" || state === "ready" ? 3000 : false;
+    },
+  });
+}
+
 export function useDoctor(enabled = false) {
   const query = useQuery({
     queryKey: ["doctor"],

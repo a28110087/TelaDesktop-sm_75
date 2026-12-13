@@ -108,6 +108,44 @@
 - **故事板存在哪**：`config\storyboards\<id>.json`（schema 1，原子写，含 title 一起算 2 MiB 上限）。
   工具页的最近列表按保存时间倒序，损坏的文件会被跳过而不是让整页报错。
 
+## 提示词助手
+
+工作台提示词卡片的「AI 优化」与工具中心 `#/tools/prompt` 共用同一套生成逻辑：
+写一句简短描述，选择 H3 目标格式（T2VA / I2VA / FL2VA / L2VA / Ref2VA），
+生成后先预览字段、警告与参考标签，再显式“应用”写入提示词。
+
+- **云端**：设置 → 提示词助手 → 云端 API，填写你自己的 OpenAI 兼容
+  `Base URL`（如 `https://.../v1`）、模型名与 API Key。**没有厂商预设**，也不会
+  自动填充。Key 保存在 `config/secrets.json`，不进入设置文件或诊断包；可用
+  `TELA_LLM_API_KEY` 覆盖。只有点“生成”时才会把描述发到该端点。
+- **本地**：先在 设置 → 依赖 安装 llama.cpp（或使用全局安装），模型放进
+  `<模型根>/llm/`（如 `Inkling-2-Mini-GGUF`）。设置 → 提示词助手 → 本地
+  llama.cpp 选择模型并启动。首次加载 17 GB 模型可能需要 30–90 秒。
+- **显存**：本地 LLM 与 tela 渲染不能同时占用显卡。渲染开始前会自动卸载
+  llama-server；渲染运行或队列有待渲染任务时，本地优化返回 `LLM_RENDER_BUSY`，
+  可切到云端或等渲染结束。空闲达到设定分钟数也会自动卸载。
+- **结果不自动覆盖**：应用前可查看原文/结果；应用只改 `prompt.text`，不改模式、
+  素材或负面提示词。工具页的“应用回工作台”同样只写提示词。
+- **格式**：基础模式用三字段（`integrated_multimodal_description` /
+  `overall_soundscape` / `non_diegetic_music`）；Ref2VA 用六段式。I2VA / FL2VA /
+  L2VA 的首行对齐指令由应用按帧数精确拼装，模型不负责计算时间。
+- **不支持的模式**：静图、局部重绘、RefMod、量化没有 H3 视频提示词；长视频分窗
+  与故事板逐镜的批量生成后置，当前可在工具页按单条提示词生成后手动拆分/粘贴。
+
+## 依赖安装（llama.cpp / FFmpeg）
+
+首次启动向导新增「依赖」步骤，设置页也有「依赖」分区：
+
+- **检测顺序**：手动指定 > 全局 `PATH` > 应用安装（`tools/`）> 常见位置。
+  全局已安装时只展示版本、路径与 CUDA 设备，不重复下载。
+- **一键安装**：llama.cpp 从 GitHub release 下载 Windows CUDA 构建（按驱动
+  选择 CUDA 版本，必要时附带 cudart）；FFmpeg 从 gyan.dev / BtbN 下载。
+  安装到 `<数据目录>/tools/`，不需要管理员权限。
+- **PATH**：托管 FFmpeg 会自动前置到应用与 tela 子进程的 `PATH`，不需要改系统
+  环境变量或重启。
+- **卸载**：只允许卸载应用安装的版本；全局安装请自行管理。卸载应用时
+  `tools/` 随应用删除，`config / jobs / library / logs` 按卸载选项保留。
+
 ## 模型下载中心
 
 「资产」页（`#/assets`，或直接 `#/assets/downloads` 展开下载中心）：
@@ -252,6 +290,11 @@
 - 未捕获异常：`%TEMP%\TelaDesktop-crash.log`。
 - 以 `TelaDesktop.exe --no-window --dev` 运行可看到控制台输出；`--browser` 可绕过 WebView2。
 - 若提示 WebView2 不可用，安装 WebView2 Runtime 或使用 `--browser` 模式。
+- 若弹出「WebView2 窗口创建失败，已改用默认浏览器打开」，且日志里有
+  `Failed to resolve Python.Runtime.Loader.Initialize`：先确认 `TelaDesktop.exe.config`
+  与 `TelaDesktop.exe` 在同一目录（当前构建已自动附带）。仍失败时把整个免安装目录
+  移到本地磁盘（如 `C:\TelaDesktop`）再试，或改用安装版——.NET Framework 会把某些
+  路径上的程序集判为远程加载并拒绝解析。
 
 ## 局域网访问（可选）
 

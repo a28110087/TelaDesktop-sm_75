@@ -929,3 +929,47 @@ def test_storyboard_rule_ignores_other_modes() -> None:
 
     spec = prepare_spec({"mode": "t2v", "prompt": {"text": "x"}})[0]
     assert not any(i["code"].startswith("V30") for i in validate_spec(spec))
+
+
+def test_keyframe_picture_labels_are_valid() -> None:
+    spec = _spec(
+        {
+            "mode": "i2v",
+            "firstFrame": "a.png",
+            "prompt": {
+                "text": "For the target video, at 0.00 seconds into the target video, "
+                "<Picture 1> (from [Shot 1]) is fully referenced."
+            },
+        }
+    )
+    issues = validate_spec(spec)
+    assert "V19_PICTURE_RANGE" not in _codes(issues)
+
+
+def test_keyframe_picture_labels_still_reject_out_of_range() -> None:
+    spec = _spec(
+        {
+            "mode": "i2v",
+            "firstFrame": "a.png",
+            "prompt": {"text": "<Picture 2>"},
+        }
+    )
+    assert "V19_PICTURE_RANGE" in _codes(validate_spec(spec))
+
+
+def test_base_prompt_format_is_an_info_hint() -> None:
+    spec = _spec({"mode": "t2v", "prompt": {"text": "a cat"}})
+    issue = _issue(validate_spec(spec), "V20_PROMPT_SECTIONS")
+    assert issue["level"] == "info"
+
+
+def test_partial_base_prompt_names_missing_fields() -> None:
+    spec = _spec(
+        {
+            "mode": "t2v",
+            "prompt": {"text": "integrated_multimodal_description: [Shot 1] a cat"},
+        }
+    )
+    issue = _issue(validate_spec(spec), "V20_PROMPT_SECTIONS")
+    assert "overall_soundscape" in issue["message"]
+    assert issue["level"] == "info"

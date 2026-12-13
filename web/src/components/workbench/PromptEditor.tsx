@@ -3,20 +3,24 @@ import { Braces, Columns3, FileText, Languages, Plus, Sparkles, TriangleAlert, W
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Spec, SpecIssue, WindowPlan } from "../../lib/types";
 import {
+  BASE_SECTION_LABELS,
+  BASE_SECTIONS,
   SECTION_LABELS,
   SIX_SECTIONS,
   countDialogueTags,
   countPictureRefs,
+  detectFormat,
   hasDialogueIntent,
   joinBeats,
-  joinPrompt,
-  mergeSkeleton,
-  presentSections,
+  joinH3Prompt,
+  mergeH3Skeleton,
   splitBeats,
-  splitPrompt,
-  type SixSection,
+  splitH3Prompt,
+  type H3Format,
+  type H3Section,
 } from "../../lib/spec";
 import { Badge, Button, Tooltip } from "../ui";
+import { PromptOptimizeDialog } from "../prompt/PromptOptimizeDialog";
 import { useWorkbench } from "../../stores/workbench";
 
 type Mode = "text" | "sections" | "beats";
@@ -36,10 +40,22 @@ export function PromptEditor({
 }) {
   const [mode, setMode] = useState<Mode>("text");
   const [showNegative, setShowNegative] = useState(false);
+  const [optimizeOpen, setOptimizeOpen] = useState(false);
 
   const text = spec.prompt.text;
-  const parsed = useMemo(() => splitPrompt(text), [text]);
-  const present = useMemo(() => presentSections(text), [text]);
+  const detected = useMemo(() => detectFormat(text), [text]);
+  const format: H3Format =
+    detected !== "unknown"
+      ? detected
+      : spec.mode.startsWith("ref2va") || spec.mode === "viggle-remake"
+        ? "ref2va"
+        : "base";
+  const fields: readonly H3Section[] = format === "ref2va" ? SIX_SECTIONS : BASE_SECTIONS;
+  const parsed = useMemo(() => splitH3Prompt(text), [text]);
+  const present = useMemo(
+    () => fields.filter((field) => Boolean(parsed.sections[field]?.trim())),
+    [fields, parsed],
+  );
   const pictures = countPictureRefs(text);
   const dialogueTags = countDialogueTags(text);
   const wantsDialogue = hasDialogueIntent(text);
@@ -59,13 +75,13 @@ export function PromptEditor({
     onChange({ ...base, prompt: { ...base.prompt, text: value } });
   };
 
-  const setSection = (section: SixSection, value: string) => {
+  const setSection = (section: H3Section, value: string) => {
     const next = { ...parsed.sections, [section]: value };
-    setText(joinPrompt(parsed.preamble, next));
+    setText(joinH3Prompt(parsed.preamble, next, format));
   };
 
   const insertSkeleton = () => {
-    setText(mergeSkeleton(text));
+    setText(mergeH3Skeleton(text, format));
     setMode("sections");
   };
 
@@ -99,7 +115,8 @@ export function PromptEditor({
   };
 
   return (
-    <section className="wb-card" aria-label="提示词">
+    <>
+      <section className="wb-card" aria-label="提示词">
       <header className="wb-card-head">
         <FileText size={15} />
         <h3>提示词</h3>
@@ -120,7 +137,7 @@ export function PromptEditor({
             className={clsx(activeMode === "sections" && "is-active")}
             onClick={() => setMode("sections")}
           >
-            六段式
+            {format === "ref2va" ? "六段式" : "H3 三字段"}
           </button>
           {canEditBeats && (
             <button
@@ -136,8 +153,11 @@ export function PromptEditor({
           )}
         </div>
         <span className="spacer" />
+        <Button variant="secondary" size="sm" icon={<Sparkles size={13} />} onClick={() => setOptimizeOpen(true)}>
+          AI 优化
+        </Button>
         <Button variant="ghost" size="sm" icon={<Wand2 size={13} />} onClick={insertSkeleton}>
-          插入六段骨架
+          插入{format === "ref2va" ? "六段" : "H3"}骨架
         </Button>
       </header>
 
@@ -233,7 +253,7 @@ export function PromptEditor({
               </div>
             )}
             <div className="section-editor">
-              {SIX_SECTIONS.map((section) => (
+              {fields.map((section) => (
                 <div
                   key={section}
                   className={clsx("section-row", !present.includes(section) && "is-missing")}
@@ -241,17 +261,17 @@ export function PromptEditor({
                 >
                   <label className="section-row-head" htmlFor={`sec-${section}`}>
                     <code>{section}</code>
-                    <span className="muted small">{SECTION_LABELS[section]}</span>
+                    <span className="muted small">{labelForSection(section)}</span>
                     {present.includes(section) ? <Badge tone="success">已写</Badge> : <Badge tone="warn">缺失</Badge>}
                   </label>
                   <textarea
                     id={`sec-${section}`}
                     className="input textarea section-textarea"
-                    value={parsed.sections[section]}
+                    value={parsed.sections[section] ?? ""}
                     onChange={(event) => setSection(section, event.target.value)}
-                    placeholder={`${SECTION_LABELS[section]}…`}
+                    placeholder={`${labelForSection(section)}…`}
                     spellCheck={false}
-                    rows={section === "detailed_description" ? 6 : 2}
+                    rows={section === "detailed_description" || section === "integrated_multimodal_description" ? 6 : 2}
                   />
                 </div>
               ))}
@@ -270,11 +290,15 @@ export function PromptEditor({
             <Languages size={12} />
             台词标签：{dialogueTags}
           </span>
-          {present.length > 0 && <span>六段：{present.length}/6</span>}
-          {hintFor(present.length, text) && (
+          {present.length > 0 && (
+            <span>
+              {format === "ref2va" ? "六段" : "H3 三字段"}：{present.length}/{fields.length}
+            </span>
+          )}
+          {hintFor(present.length, text, fields.length) && (
             <span className="muted row gap-1">
               <Sparkles size={12} />
-              {hintFor(present.length, text)}
+              {hintFor(present.length, text, fields.length)}
             </span>
           )}
         </div>
@@ -315,14 +339,33 @@ export function PromptEditor({
           )}
         </div>
       </div>
-    </section>
+      </section>
+      <PromptOptimizeDialog
+        open={optimizeOpen}
+        spec={spec}
+        onClose={() => setOptimizeOpen(false)}
+        onApply={(text) => {
+          setText(text);
+          setOptimizeOpen(false);
+        }}
+        onOpenTool={() => {
+          setOptimizeOpen(false);
+          window.location.hash = "#/tools/prompt";
+        }}
+      />
+    </>
   );
 }
 
-function hintFor(presentCount: number, text: string): string {
-  if (!text.trim()) return "先写一句 summary，再补 detailed_description。";
-  if (presentCount === 0) return "纯文本会在校验里被提醒补六段结构。";
-  if (presentCount < 6) return `还差 ${6 - presentCount} 个小节，可用“插入六段骨架”补齐。`;
+function labelForSection(section: H3Section): string {
+  if (section in SECTION_LABELS) return SECTION_LABELS[section as keyof typeof SECTION_LABELS];
+  return BASE_SECTION_LABELS[section as keyof typeof BASE_SECTION_LABELS];
+}
+
+function hintFor(presentCount: number, text: string, total: number): string {
+  if (!text.trim()) return total === 6 ? "先写一句 summary，再补 detailed_description。" : "先写一句整合描述，再补声景与画外音乐。";
+  if (presentCount === 0) return total === 6 ? "纯文本会在校验里被提醒补六段结构。" : "纯文本会在校验里被提醒补 H3 三字段。";
+  if (presentCount < total) return `还差 ${total - presentCount} 个字段，可用“插入骨架”补齐。`;
   return "";
 }
 

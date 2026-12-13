@@ -1,7 +1,7 @@
 ﻿; Tela Desktop —— NSIS 安装脚本
 ;
 ; 用法（由 build.ps1 调用）：
-;   makensis /DAPP_VERSION=0.6.2 /DAPP_VERSION4=0.6.2.0 installer.nsi
+;   makensis /DAPP_VERSION=0.7.0 /DAPP_VERSION4=0.7.0.0 installer.nsi
 ;
 ; 说明：
 ;   - 按用户安装到 %LOCALAPPDATA%\TelaStudio（APP_ID 保持不变以便原地升级），与 app/paths.py 的冻结布局一致；
@@ -23,10 +23,10 @@ RequestExecutionLevel user
 
 ; ---------- 版本回退（直接调用 makensis 时） ----------
 !ifndef APP_VERSION
-  !define APP_VERSION "0.6.2"
+  !define APP_VERSION "0.7.0"
 !endif
 !ifndef APP_VERSION4
-  !define APP_VERSION4 "0.6.2.0"
+  !define APP_VERSION4 "0.7.0.0"
 !endif
 
 ; ---------- 基本信息 ----------
@@ -300,10 +300,12 @@ Section "Uninstall"
     Goto cleanup_reg
 
   keep_data:
-    ; 先删应用本体与引擎/WebView 数据，再保留用户数据目录。
+    ; 先删应用本体与引擎/WebView/托管工具，再保留用户数据目录。
     RMDir /r "$INSTDIR\_internal"
     RMDir /r "$INSTDIR\engines"
     RMDir /r "$INSTDIR\webview"
+    ; llama.cpp / FFmpeg 是应用托管下载的二进制，可重新安装；配置/任务/作品/日志保留。
+    RMDir /r "$INSTDIR\tools"
     Delete "$INSTDIR\${APP_EXE}"
     Delete "$INSTDIR\${LEGACY_EXE}"
     Delete "$INSTDIR\Uninstall.exe"

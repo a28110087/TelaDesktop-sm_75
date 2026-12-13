@@ -7,6 +7,7 @@ import type {
   CacheOverview,
   CacheStats,
   Capabilities,
+  DepsEnvelope,
   DoctorResult,
   DownloadsState,
   Draft,
@@ -21,6 +22,7 @@ import type {
   LibraryList,
   LibraryQuery,
   LibraryScan,
+  LlmStatus,
   ModelCatalog,
   ModelDeleteResult,
   ModelImportResult,
@@ -28,6 +30,8 @@ import type {
   Preset,
   PreviewResult,
   ProbeResult,
+  PromptOptimizeRequest,
+  PromptOptimizeResult,
   QueueExport,
   QueueImportResult,
   SettingsPublic,
@@ -122,6 +126,42 @@ export const api = {
         ...(refresh ? { refresh: "1" } : {}),
       })}`,
     ),
+  deps: (refresh = false, deep = false) =>
+    request<DepsEnvelope>(
+      `/api/deps?${new URLSearchParams({
+        ...(refresh ? { refresh: "1" } : {}),
+        ...(deep ? { deep: "1" } : {}),
+      })}`,
+    ),
+  installDep: (name: "llama" | "ffmpeg", force = false) =>
+    request<{ install: DepsEnvelope["install"] }>("/api/deps/install", {
+      method: "POST",
+      body: JSON.stringify({ name, force }),
+    }),
+  cancelDepInstall: () =>
+    request<{ install: DepsEnvelope["install"] }>("/api/deps/install/cancel", { method: "POST" }),
+  removeDep: (name: "llama" | "ffmpeg") =>
+    request<DepsEnvelope>(`/api/deps/${name}`, { method: "DELETE" }),
+  llm: () => request<LlmStatus>("/api/llm"),
+  startLlm: () => request<{ local: LlmStatus["local"] }>("/api/llm/start", { method: "POST" }),
+  stopLlm: () => request<{ local: LlmStatus["local"] }>("/api/llm/stop", { method: "POST" }),
+  testLlm: () => request<{ ok: boolean; reply: string; elapsedMs: number; model: string }>("/api/llm/test", { method: "POST" }),
+  saveLlmKey: (apiKey: string) =>
+    request<{ keySet: boolean }>("/api/llm/credentials", {
+      method: "PUT",
+      body: JSON.stringify({ apiKey }),
+    }),
+  clearLlmKey: () => request<{ keySet: boolean }>("/api/llm/credentials", { method: "DELETE" }),
+  optimizePrompt: (payload: PromptOptimizeRequest) =>
+    request<PromptOptimizeResult>("/api/prompt/optimize", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  cancelOptimize: (requestId: string) =>
+    request<{ cancelled: boolean }>("/api/prompt/optimize/cancel", {
+      method: "POST",
+      body: JSON.stringify({ requestId }),
+    }),
   settings: () => request<SettingsPublic>("/api/settings"),
   saveSettings: (patch: Record<string, unknown>) =>
     request<{ settings: SettingsPublic["settings"]; resolved: SettingsPublic["resolved"]; env: Record<string, string> }>(

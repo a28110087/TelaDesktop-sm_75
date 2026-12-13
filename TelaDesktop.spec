@@ -22,6 +22,8 @@ datas = [
     (str(DIST), "web/dist"),
     # Model download manifest, read by app/paths.models_manifest_path().
     (str(ROOT / "resources" / "models" / "manifest.json"), "resources/models"),
+    # H3 prompt-writing skill, read by app/prompt_h3.load_skill().
+    (str(ROOT / "resources" / "skills"), "resources/skills"),
     *webview_datas,
 ]
 

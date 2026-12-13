@@ -1,0 +1,513 @@
+"""Local llama.cpp server lifecycle for the prompt assistant."""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import socket
+import subprocess
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+from . import paths
+from .config import SettingsStore
+from .deps import DependencyManager, DependencyError
+from .events import EventBus
+from .llm_common import ChatResult, LlmError
+from .util import CREATE_NO_WINDOW, tail_text
+from .winjob import JobObject
+
+log = logging.getLogger(__name__)
+
+_QUANT_RE = re.compile(r"(IQ\d[^.]*|Q\d[^.]*|BF16|FP16|F16|F32)", re.I)
+_SPLIT_RE = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.I)
+
+
+@dataclass
+class LlmModel:
+    path: Path
+    name: str
+    size_bytes: int
+    quant: str
+    family: str
+    mmproj: Path | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "path": str(self.path),
+            "name": self.name,
+            "sizeBytes": self.size_bytes,
+            "quant": self.quant,
+            "family": self.family,
+            "mmproj": str(self.mmproj) if self.mmproj else "",
+        }
+
+
+def scan_llm_models(roots: list[Path]) -> list[LlmModel]:
+    """List usable GGUF models under each ``<root>/llm`` directory.
+
+    ``mmproj`` and ``dspark`` files are auxiliary, not main models; split GGUF
+    files contribute only their first part. The Inkling example directory
+    contains all three, so this filter is what makes auto-selection correct.
+    """
+    found: list[LlmModel] = []
+    seen: set[str] = set()
+    for root in roots:
+        base = Path(root) / "llm"
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*.gguf")):
+            name = path.name
+            lowered = name.lower()
+            if lowered.startswith(("mmproj", "dspark")):
+                continue
+            split = _SPLIT_RE.search(name)
+            if split and split.group(1) != "00001":
+                continue
+            try:
+                key = str(path.resolve()).lower()
+            except OSError:
+                continue
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                size = path.stat().st_size
+            except OSError:
+                size = 0
+            mmproj = next(
+                (
+                    sibling
+                    for sibling in path.parent.glob("mmproj*.gguf")
+                    if sibling.is_file()
+                ),
+                None,
+            )
+            quant_match = _QUANT_RE.search(name)
+            found.append(
+                LlmModel(
+                    path=path,
+                    name=path.stem,
+                    size_bytes=size,
+                    quant=quant_match.group(1).upper() if quant_match else "",
+                    family=path.parent.name,
+                    mmproj=mmproj,
+                )
+            )
+    return sorted(found, key=lambda item: item.size_bytes, reverse=True)
+
+
+class LlamaServer:
+    """Own one ``llama-server`` child process and expose an OpenAI-ish chat API."""
+
+    def __init__(
+        self,
+        settings: SettingsStore,
+        deps: DependencyManager | None = None,
+        bus: EventBus | None = None,
+        *,
+        popen: Callable[..., Any] | None = None,
+        sleep: Callable[[float], None] | None = None,
+        clock: Callable[[], float] | None = None,
+        wait_ready: Callable[["LlamaServer", float], bool] | None = None,
+        start_watchdog: bool = True,
+        log_dir: Path | None = None,
+    ) -> None:
+        self.settings = settings
+        self.deps = deps
+        self.bus = bus
+        self._popen = popen or subprocess.Popen
+        self._sleep = sleep or time.sleep
+        self._clock = clock or time.time
+        self._wait_ready = wait_ready or _wait_health
+        self._log_dir = log_dir or paths.logs_dir()
+        self._lock = threading.RLock()
+        self._state = "stopped"
+        self._process: Any = None
+        self._job: JobObject | None = None
+        self._port = 0
+        self._token = ""
+        self._model: LlmModel | None = None
+        self._log_path: Path | None = None
+        self._log_file: Any = None
+        self._started_at: float | None = None
+        self._last_used: float | None = None
+        self._error: dict[str, str] | None = None
+        self._watchdog: threading.Thread | None = None
+        self._start_watchdog = start_watchdog
+
+    # -- public ---------------------------------------------------------
+    def list_models(self) -> list[dict[str, Any]]:
+        return [item.as_dict() for item in scan_llm_models(self.settings.model_roots())]
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            state = self._state
+            process = self._process
+            model = self._model
+            port = self._port
+            error = self._error
+        config = self.settings.section("promptAssistant").get("local") or {}
+        models = self.list_models()
+        model_path = str(config.get("modelPath") or "")
+        return {
+            "state": state,
+            "installed": bool(models) and self._binary() is not None,
+            "model": model_path or (str(model.path) if model else (models[0]["path"] if models else "")),
+            "modelLabel": model.name if model else (Path(models[0]["path"]).stem if models else ""),
+            "quant": model.quant if model else (models[0]["quant"] if models else ""),
+            "sizeBytes": model.size_bytes if model else (models[0]["sizeBytes"] if models else 0),
+            "models": models,
+            "ctxSize": int(config.get("ctxSize") or 16384),
+            "actualCtx": int(config.get("ctxSize") or 16384),
+            "gpuLayers": int(config.get("gpuLayers") or 99),
+            "port": port,
+            "pid": getattr(process, "pid", None) if process else None,
+            "logPath": str(self._log_path) if self._log_path else "",
+            "error": error,
+        }
+
+    def start(self, *, wait: bool = False) -> dict[str, Any]:
+        with self._lock:
+            if self._state in {"starting", "ready"}:
+                return self.status()
+            self._state = "starting"
+            self._error = None
+        self._publish("starting")
+        thread = threading.Thread(target=self._start_worker, name="llama-server-start", daemon=True)
+        thread.start()
+        if wait:
+            thread.join(timeout=180)
+        return self.status()
+
+    def ensure_ready(self, timeout: float = 180) -> dict[str, Any]:
+        with self._lock:
+            if self._state == "ready":
+                return self.status()
+        self.start(wait=True)
+        deadline = self._clock() + timeout
+        while self._clock() < deadline:
+            with self._lock:
+                if self._state == "ready":
+                    return self.status()
+                if self._state == "failed":
+                    raise LlmError(
+                        "LLM_START_FAILED",
+                        "本地 llama.cpp 启动失败",
+                        (self._error or {}).get("detail", ""),
+                    )
+            self._sleep(0.25)
+        raise LlmError("LLM_LOAD_TIMEOUT", "本地模型加载超时", "")
+
+    def stop(self, *, reason: str = "") -> dict[str, Any]:
+        with self._lock:
+            process = self._process
+            job = self._job
+            if self._state == "stopped" and process is None:
+                return self.status()
+            self._state = "stopping"
+        self._publish("stopping")
+        if job is not None:
+            job.terminate()
+        if process is not None:
+            try:
+                process.wait(timeout=5)
+            except Exception:  # noqa: BLE001
+                try:
+                    process.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+        if job is not None:
+            job.close()
+        with self._lock:
+            self._process = None
+            self._job = None
+            self._port = 0
+            self._token = ""
+            self._started_at = None
+            self._state = "stopped"
+            log_file = self._log_file
+            self._log_file = None
+        if log_file is not None:
+            try:
+                log_file.close()
+            except Exception:  # noqa: BLE001
+                pass
+        self._publish("stopped")
+        log.info("llama-server stopped (%s)", reason or "manual")
+        return self.status()
+
+    def stop_for_render(self) -> None:
+        try:
+            if self._state in {"ready", "starting"}:
+                self.stop(reason="render")
+        except Exception:  # noqa: BLE001 - never block a render on this
+            log.warning("could not stop llama-server before render", exc_info=True)
+
+    def chat(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float = 0.6,
+        max_tokens: int = 4096,
+        timeout: float = 300,
+        cancel: Any | None = None,
+    ) -> ChatResult:
+        self.ensure_ready(timeout)
+        with self._lock:
+            port = self._port
+            token = self._token
+            model = self._model
+        if not port or not token:
+            raise LlmError("LLM_START_FAILED", "本地 llama-server 未就绪")
+        import httpx
+        import json
+
+        start = time.perf_counter()
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                with client.stream(
+                    "POST",
+                    f"http://127.0.0.1:{port}/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={
+                        "model": "tela-prompt",
+                        "messages": messages,
+                        "temperature": temperature,
+                        "max_tokens": max_tokens,
+                        "stream": False,
+                    },
+                ) as response:
+                    if response.status_code == 401:
+                        raise LlmError("LLM_AUTH_FAILED", "本地 llama-server 拒绝了请求")
+                    if response.status_code != 200:
+                        raise LlmError(
+                            "LLM_BAD_RESPONSE",
+                            f"本地模型返回 HTTP {response.status_code}",
+                            (response.text or "")[:400],
+                        )
+                    chunks: list[bytes] = []
+                    for chunk in response.iter_bytes():
+                        if cancel is not None and cancel.is_set():
+                            raise LlmError("LLM_CANCELLED", "已取消生成")
+                        chunks.append(chunk)
+        except LlmError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise LlmError("LLM_OFFLINE", "无法连接本地 llama-server", str(exc)) from exc
+
+        try:
+            data = json.loads(b"".join(chunks).decode("utf-8", "replace"))
+            choice = (data.get("choices") or [])[0]
+            content = choice["message"]["content"]
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise LlmError("LLM_BAD_RESPONSE", "本地模型返回格式异常", str(exc)) from exc
+        if not isinstance(content, str) or not content.strip():
+            raise LlmError("LLM_BAD_RESPONSE", "本地模型返回了空内容")
+        self._last_used = self._clock()
+        usage_raw = data.get("usage") or {}
+        return ChatResult(
+            content=content.strip(),
+            model=model.name if model else "local",
+            finish_reason=str(choice.get("finish_reason") or ""),
+            elapsed_ms=int((time.perf_counter() - start) * 1000),
+            usage={
+                "promptTokens": int(usage_raw.get("prompt_tokens") or 0),
+                "completionTokens": int(usage_raw.get("completion_tokens") or 0),
+            },
+            provider="local",
+        )
+
+    def shutdown(self) -> None:
+        try:
+            self.stop(reason="shutdown")
+        except Exception:  # noqa: BLE001
+            log.warning("llama-server shutdown failed", exc_info=True)
+
+    # -- internals ------------------------------------------------------
+    def _binary(self) -> Path | None:
+        config = self.settings.section("promptAssistant").get("local") or {}
+        override = str(config.get("binaryPath") or "").strip()
+        if override and Path(override).is_file():
+            return Path(override)
+        if self.deps is not None:
+            try:
+                info = self.deps.resolve("llama")
+                if info.installed and info.path:
+                    return Path(info.path)
+            except DependencyError:
+                return None
+            except Exception:  # noqa: BLE001
+                return None
+        return None
+
+    def _start_worker(self) -> None:
+        try:
+            binary = self._binary()
+            if binary is None:
+                raise LlmError(
+                    "LLM_NOT_INSTALLED",
+                    "未找到 llama-server",
+                    "请在设置 → 依赖中安装 llama.cpp，或指定路径",
+                )
+            config = self.settings.section("promptAssistant").get("local") or {}
+            models = scan_llm_models(self.settings.model_roots())
+            if not models:
+                raise LlmError("LLM_MODEL_MISSING", "TELA-MODELS/llm 下没有 GGUF 模型")
+            wanted = str(config.get("modelPath") or "").strip()
+            model = next((item for item in models if str(item.path) == wanted), None) if wanted else None
+            if wanted and model is None:
+                raise LlmError("LLM_MODEL_MISSING", "指定的本地模型不存在", wanted)
+            model = model or models[0]
+            port = _free_port()
+            token = os.urandom(16).hex()
+            log_path = self._log_dir / f"llama-server-{port}.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            ctx = int(config.get("ctxSize") or 16384)
+            layers = int(config.get("gpuLayers") or 99)
+            argv = [
+                str(binary),
+                "-m",
+                str(model.path),
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+                "-c",
+                str(ctx),
+                "-ngl",
+                str(layers),
+                "-np",
+                "1",
+                "--no-ui",
+                "--jinja",
+                "--api-key",
+                token,
+                "--alias",
+                "tela-prompt",
+            ]
+            if config.get("useMmproj") and model.mmproj:
+                argv.extend(["--mmproj", str(model.mmproj)])
+            extra = config.get("extraArgs") or []
+            if isinstance(extra, list):
+                argv.extend(str(item) for item in extra)
+
+            env = os.environ.copy()
+            env["PATH"] = os.pathsep.join(
+                [str(binary.parent), *[str(item) for item in self.settings.tool_path_dirs()], env.get("PATH", "")]
+            )
+            log_file = log_path.open("w", encoding="utf-8", errors="replace")
+            popen_kwargs: dict[str, Any] = {
+                "cwd": str(binary.parent),
+                "env": env,
+                "stdout": log_file,
+                "stderr": subprocess.STDOUT,
+                "stdin": subprocess.DEVNULL,
+            }
+            if os.name == "nt":
+                popen_kwargs["creationflags"] = CREATE_NO_WINDOW
+            process = self._popen(argv, **popen_kwargs)
+            job = JobObject()
+            job.assign(process.pid)
+            with self._lock:
+                self._process = process
+                self._job = job
+                self._port = port
+                self._token = token
+                self._model = model
+                self._log_path = log_path
+                self._log_file = log_file
+                self._started_at = self._clock()
+                self._last_used = self._clock()
+            ready = self._wait_ready(self, 180)
+            if not ready:
+                detail = tail_text(log_path, lines=30)
+                self.stop(reason="start-failed")
+                raise LlmError("LLM_START_FAILED", "llama-server 未能就绪", detail)
+            with self._lock:
+                self._state = "ready"
+            self._publish("ready")
+            if self._start_watchdog:
+                self._ensure_watchdog()
+        except LlmError as exc:
+            with self._lock:
+                self._state = "failed"
+                self._error = {"code": exc.code, "message": exc.message, "detail": exc.detail}
+            self._publish("failed")
+        except Exception as exc:  # noqa: BLE001
+            log.exception("llama-server start failed")
+            with self._lock:
+                self._state = "failed"
+                self._error = {"code": "LLM_START_FAILED", "message": "本地模型启动失败", "detail": str(exc)}
+            self._publish("failed")
+
+    def _ensure_watchdog(self) -> None:
+        with self._lock:
+            if self._watchdog and self._watchdog.is_alive():
+                return
+            self._watchdog = threading.Thread(target=self._watch, name="llama-idle", daemon=True)
+            self._watchdog.start()
+
+    def _watch(self) -> None:
+        config = self.settings.section("promptAssistant").get("local") or {}
+        idle_s = max(1, int(config.get("idleMinutes") or 10)) * 60
+        while True:
+            self._sleep(30)
+            with self._lock:
+                process = self._process
+                last = self._last_used or self._started_at or 0
+                state = self._state
+            if process is None or state != "ready":
+                return
+            if process.poll() is not None:
+                with self._lock:
+                    self._state = "failed"
+                    self._error = {"code": "LLM_START_FAILED", "message": "llama-server 已退出", "detail": ""}
+                self._publish("failed")
+                return
+            if self._clock() - last >= idle_s:
+                self.stop(reason="idle")
+                return
+
+    def _publish(self, state: str) -> None:
+        if self.bus is None:
+            return
+        with self._lock:
+            payload = {
+                "state": state,
+                "model": str(self._model.path) if self._model else "",
+                "port": self._port,
+                "error": self._error,
+            }
+        try:
+            self.bus.publish("llm.state", payload)
+        except Exception:  # noqa: BLE001
+            log.debug("llm.state publish failed", exc_info=True)
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _wait_health(server: LlamaServer, timeout: float) -> bool:
+    """Poll ``/health`` until 200. Kept module-level so tests can inject."""
+    import httpx
+
+    deadline = time.time() + timeout
+    with server._lock:
+        port = server._port
+    while time.time() < deadline:
+        try:
+            response = httpx.get(f"http://127.0.0.1:{port}/health", timeout=2)
+            if response.status_code == 200:
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(0.5)
+    return False

@@ -211,6 +211,50 @@ export function useServerEvents(): void {
       void queryClient.invalidateQueries({ queryKey: ["engine"] });
     };
 
+    // -- dependency install events ---------------------------------------
+    const onDepState = () => {
+      void queryClient.invalidateQueries({ queryKey: ["deps"] });
+    };
+
+    const onDepFinished = (event: MessageEvent) => {
+      let version = "";
+      let name = "依赖";
+      try {
+        const payload = JSON.parse(event.data) as { name?: string; version?: string };
+        name = payload.name === "ffmpeg" ? "FFmpeg" : payload.name === "llama" ? "llama.cpp" : "依赖";
+        version = payload.version || "";
+      } catch {
+        /* ignore malformed event */
+      }
+      toast.success(`${name} 安装完成`, version || undefined);
+      void queryClient.invalidateQueries({ queryKey: ["deps"] });
+      void queryClient.invalidateQueries({ queryKey: ["bootstrap"] });
+    };
+
+    const onDepFailed = (event: MessageEvent) => {
+      let message = "请查看依赖设置后重试";
+      try {
+        const payload = JSON.parse(event.data) as {
+          error?: { message?: string };
+          name?: string;
+        };
+        message = payload.error?.message || message;
+      } catch {
+        /* ignore */
+      }
+      toast.error("依赖安装失败", message);
+      void queryClient.invalidateQueries({ queryKey: ["deps"] });
+    };
+
+    const onDepCancelled = () => {
+      toast.warn("已取消依赖安装");
+      void queryClient.invalidateQueries({ queryKey: ["deps"] });
+    };
+
+    const onLlmState = () => {
+      void queryClient.invalidateQueries({ queryKey: ["llm"] });
+    };
+
     // -- job events ------------------------------------------------------
     const jobHandler = (name: string) => (event: MessageEvent) => {
       let payload: JobEventPayload = {};
@@ -279,6 +323,11 @@ export function useServerEvents(): void {
     source.addEventListener("engine.install.finished", onFinished as EventListener);
     source.addEventListener("engine.install.failed", onFailed as EventListener);
     source.addEventListener("engine.install.cancelled", onCancelled as EventListener);
+    source.addEventListener("dep.install.state", onDepState as EventListener);
+    source.addEventListener("dep.install.finished", onDepFinished as EventListener);
+    source.addEventListener("dep.install.failed", onDepFailed as EventListener);
+    source.addEventListener("dep.install.cancelled", onDepCancelled as EventListener);
+    source.addEventListener("llm.state", onLlmState as EventListener);
     source.addEventListener("model.download.state", onDownload as EventListener);
     for (const [name, handler] of listeners) {
       source.addEventListener(name, handler as EventListener);
@@ -290,6 +339,11 @@ export function useServerEvents(): void {
       source.removeEventListener("engine.install.finished", onFinished as EventListener);
       source.removeEventListener("engine.install.failed", onFailed as EventListener);
       source.removeEventListener("engine.install.cancelled", onCancelled as EventListener);
+      source.removeEventListener("dep.install.state", onDepState as EventListener);
+      source.removeEventListener("dep.install.finished", onDepFinished as EventListener);
+      source.removeEventListener("dep.install.failed", onDepFailed as EventListener);
+      source.removeEventListener("dep.install.cancelled", onDepCancelled as EventListener);
+      source.removeEventListener("llm.state", onLlmState as EventListener);
       source.removeEventListener("model.download.state", onDownload as EventListener);
       for (const [name, handler] of listeners) {
         source.removeEventListener(name, handler as EventListener);

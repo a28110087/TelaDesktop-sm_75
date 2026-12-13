@@ -125,6 +125,40 @@ def downloads_dir() -> Path:
     return data_root() / "downloads"
 
 
+def tools_dir() -> Path:
+    """Application-managed runtime tools (llama.cpp, FFmpeg)."""
+    return data_root() / "tools"
+
+
+def llama_tools_dir() -> Path:
+    return tools_dir() / "llama"
+
+
+def ffmpeg_tools_dir() -> Path:
+    return tools_dir() / "ffmpeg"
+
+
+def ffmpeg_bin_dir() -> Path:
+    return ffmpeg_tools_dir() / "bin"
+
+
+def tools_downloads_dir() -> Path:
+    return downloads_dir() / "tools"
+
+
+def h3_skill_dir() -> Path:
+    """Bundled ``h3-prompt-writing`` skill (read-only)."""
+    bundled = resource_root() / "resources" / "skills" / "h3-prompt-writing"
+    if bundled.is_dir():
+        return bundled
+    return app_dir() / "resources" / "skills" / "h3-prompt-writing"
+
+
+def user_secrets_path() -> Path:
+    """Local-only secrets (never part of ``settings.json`` or diagnostics)."""
+    return config_dir() / "secrets.json"
+
+
 def models_manifest_path() -> Path:
     """Bundled model manifest (``resources/models/manifest.json``)."""
     bundled = resource_root() / "resources" / "models" / "manifest.json"
@@ -194,6 +228,10 @@ def ensure_runtime_dirs() -> None:
         engine_trash_dir(),
         jobs_dir(),
         downloads_dir(),
+        tools_dir(),
+        llama_tools_dir(),
+        ffmpeg_tools_dir(),
+        tools_downloads_dir(),
     ):
         p.mkdir(parents=True, exist_ok=True)
 

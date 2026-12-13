@@ -18,6 +18,7 @@ from typing import Any
 
 from . import __version__, instance, logging_setup, paths
 from .config import SettingsStore, ensure_user_dirs
+from .deps import DependencyManager
 from .engine import EngineError, EngineManager
 from .events import EventBus
 from .netutil import (
@@ -217,6 +218,10 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = SettingsStore()
     ensure_user_dirs(settings)
+    # Managed FFmpeg/llama.cpp live outside the user's PATH. Prepend them before
+    # the engine is constructed so doctor/doctor probes see the same tools the
+    # runner will use.
+    DependencyManager(settings).apply_process_path()
     token = instance.new_token()
     port = pick_port(args.port, args.host)
 
@@ -332,6 +337,11 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if service.busy:
             service.cancel()
+        try:
+            ctx.prompts.cancel_active("应用退出")
+            ctx.llm.shutdown()
+        except Exception:  # pragma: no cover - shutdown is best effort
+            log.exception("prompt assistant shutdown failed")
         try:
             ctx.runner.shutdown(timeout=10.0)
         except Exception:  # pragma: no cover - shutdown is best effort

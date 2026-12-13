@@ -21,9 +21,42 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "engine": {
         "keepZip": False,
     },
+    "tools": {
+        # Explicit overrides; empty means "detect global, then managed".
+        "llamaPath": "",
+        "ffmpegPath": "",
+        "preferManaged": False,
+    },
     "download": {
         "mirror": "huggingface",
         "proxy": "",
+    },
+    "promptAssistant": {
+        "provider": "off",
+        "cloud": {
+            "baseUrl": "",
+            "model": "",
+            "temperature": 0.6,
+            "maxTokens": 4096,
+            "timeoutS": 180,
+        },
+        "local": {
+            "binaryPath": "",
+            "modelPath": "",
+            "mmprojPath": "",
+            "ctxSize": 16384,
+            "gpuLayers": 99,
+            "idleMinutes": 10,
+            "unloadBeforeRender": True,
+            "useMmproj": False,
+            "extraArgs": [],
+        },
+        "defaults": {
+            "durationSeconds": 5,
+            "shots": 1,
+            "language": "en",
+            "fullGuide": True,
+        },
     },
     "ui": {
         "theme": "dark",
@@ -151,6 +184,16 @@ class SettingsStore:
             "TELA_OUTPUT_DIR": str(self.output_dir()),
             "NO_COLOR": "1",
         }
+        # Managed tools are not on the user's system PATH. Pass them explicitly
+        # to every child (tela, doctor, ffprobe) so a one-click install works
+        # without a restart or an environment edit.
+        tool_dirs = self.tool_path_dirs()
+        if tool_dirs:
+            current = os.environ.get("PATH", "")
+            parts = [str(directory) for directory in tool_dirs]
+            if current:
+                parts.append(current)
+            env["PATH"] = os.pathsep.join(parts)
         comfy = self.comfyui_dir()
         if comfy:
             env["COMFYUI_MODELS"] = str(comfy)
@@ -159,6 +202,60 @@ class SettingsStore:
             env["HTTP_PROXY"] = proxy
             env["HTTPS_PROXY"] = proxy
         return env
+
+    def tool_path_dirs(self) -> list[Path]:
+        """Directories that must precede ``PATH`` for managed tools.
+
+        Explicit file overrides contribute their parent directory; managed
+        installs contribute ``tools/ffmpeg/bin`` and the highest
+        ``tools/llama/<build>``. Missing directories are skipped so the value is
+        safe to use before/after an install.
+        """
+        tools = self.section("tools")
+        candidates: list[Path] = []
+
+        def add(path: Path | None) -> None:
+            if path is None:
+                return
+            try:
+                if path.is_dir():
+                    candidates.append(path)
+            except OSError:
+                return
+
+        for key, managed in (
+            ("ffmpegPath", paths.ffmpeg_bin_dir()),
+            ("llamaPath", None),
+        ):
+            raw = str(tools.get(key) or "").strip()
+            if raw:
+                override = Path(raw).expanduser()
+                add(override.parent if override.suffix else override)
+            if managed is not None:
+                add(managed)
+
+        llama_root = paths.llama_tools_dir()
+        try:
+            builds = [
+                child
+                for child in llama_root.iterdir()
+                if (child / "llama-server.exe").is_file()
+            ]
+        except OSError:
+            builds = []
+        if builds:
+            add(max(builds, key=lambda child: child.name.lower()))
+
+        # Dedupe while keeping order.
+        result: list[Path] = []
+        seen: set[str] = set()
+        for candidate in candidates:
+            token = str(candidate).rstrip("\\/").lower()
+            if token in seen:
+                continue
+            seen.add(token)
+            result.append(candidate)
+        return result
 
     def public(self) -> dict:
         gpu_comfy = self.comfyui_dir()

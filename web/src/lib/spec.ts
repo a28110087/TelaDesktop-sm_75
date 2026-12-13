@@ -32,11 +32,27 @@ export const SIX_SECTIONS = [  "subject_definitions",
 
 export type SixSection = (typeof SIX_SECTIONS)[number];
 
+export const BASE_SECTIONS = [
+  "integrated_multimodal_description",
+  "overall_soundscape",
+  "non_diegetic_music",
+] as const;
+
+export type BaseSection = (typeof BASE_SECTIONS)[number];
+export type H3Section = SixSection | BaseSection;
+export type H3Format = "ref2va" | "base" | "unknown";
+
 export const SECTION_LABELS: Record<SixSection, string> = {
   subject_definitions: "主体定义",
   summary: "一句话概述",
   retention_analysis: "保持分析",
   detailed_description: "详细描述",
+  overall_soundscape: "整体声景",
+  non_diegetic_music: "画外音乐",
+};
+
+export const BASE_SECTION_LABELS: Record<BaseSection, string> = {
+  integrated_multimodal_description: "整合描述（镜头/动作/声音）",
   overall_soundscape: "整体声景",
   non_diegetic_music: "画外音乐",
 };
@@ -309,6 +325,67 @@ export function mergeSkeleton(text: string): string {
 export function presentSections(text: string): SixSection[] {
   const source = text || "";
   return SIX_SECTIONS.filter((section) => new RegExp(`\\b${section}\\s*[:：]`, "i").test(source));
+}
+
+const H3_HEAD_RE = new RegExp(`^\\s*(?:\\*\\*)?(${[...SIX_SECTIONS, ...BASE_SECTIONS].join("|")})(?:\\*\\*)?\\s*[:：]`, "i");
+
+export function detectFormat(text: string): H3Format {
+  if (new RegExp(`\\b(${SIX_SECTIONS.join("|")})\\s*[:：]`, "i").test(text || "")) return "ref2va";
+  if (new RegExp(`\\b(${BASE_SECTIONS.join("|")})\\s*[:：]`, "i").test(text || "")) return "base";
+  return "unknown";
+}
+
+export function splitH3Prompt(text: string): {
+  format: H3Format;
+  preamble: string;
+  sections: Record<H3Section, string>;
+} {
+  const format = detectFormat(text);
+  const fields = format === "ref2va" ? SIX_SECTIONS : BASE_SECTIONS;
+  const lines = (text || "").split(/\r?\n/);
+  let firstSection = -1;
+  const body: Partial<Record<H3Section, string[]>> = {};
+  let current: H3Section | null = null;
+  lines.forEach((line, index) => {
+    const match = H3_HEAD_RE.exec(line);
+    if (match) {
+      const name = match[1].toLowerCase() as H3Section;
+      if (!(fields as readonly string[]).includes(name)) return;
+      if (firstSection < 0) firstSection = index;
+      current = name;
+      body[current] = [line.slice(match[0].length).trim()];
+      return;
+    }
+    if (current) body[current]!.push(line);
+  });
+  const sections = {} as Record<H3Section, string>;
+  for (const field of fields) {
+    const collected = body[field];
+    sections[field] = collected ? collected.join("\n").trim() : "";
+  }
+  const preamble = firstSection > 0 ? lines.slice(0, firstSection).join("\n").trim() : "";
+  return { format, preamble, sections };
+}
+
+export function joinH3Prompt(preamble: string, sections: Record<string, string>, format: H3Format): string {
+  const fields = format === "ref2va" ? SIX_SECTIONS : BASE_SECTIONS;
+  const body = fields.map((field) => `${field}: ${(sections[field] ?? "").trim()}`).join("\n\n");
+  const head = (preamble || "").trim();
+  return head ? `${head}\n\n${body}` : body;
+}
+
+export function h3Skeleton(format: H3Format): string {
+  const fields = format === "ref2va" ? SIX_SECTIONS : BASE_SECTIONS;
+  return fields.map((field) => `${field}: `).join("\n\n");
+}
+
+export function mergeH3Skeleton(text: string, format: H3Format): string {
+  const parsed = splitH3Prompt(text);
+  const next = { ...parsed.sections };
+  for (const field of format === "ref2va" ? SIX_SECTIONS : BASE_SECTIONS) {
+    if (!(field in next)) next[field] = "";
+  }
+  return joinH3Prompt(parsed.preamble, next, format);
 }
 
 export function countPictureRefs(text: string): number[] {

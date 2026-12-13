@@ -39,6 +39,8 @@ from .command import (
     storyboard_payload,
 )
 from .config import SettingsStore
+from .depservice import DependencyService
+from .deps import DependencyError, DependencyManager
 from .dialogs import pick as pick_dialog
 from .downloads import DownloadServiceError, ModelDownloadService
 from .drafts import DraftError, DraftStore
@@ -48,6 +50,9 @@ from .estimate import estimate_job
 from .hardware import collect as collect_hardware, disk_info
 from .jobs import JobError, JobStore
 from .library import LibraryStore
+from .llm_cloud import CloudProvider
+from .llm_common import LlmError
+from .llm_local import LlamaServer
 from .media import MediaGuard, content_type, probe_asset
 from .modelplan import missing_for_spec
 from .models import ModelCatalog
@@ -61,8 +66,10 @@ from .modelfiles import (
 )
 from .netutil import bind_origins
 from .presets import PresetError, PresetStore
+from .prompts import PromptService
 from .queueio import export_jobs, plan_import
 from .runner import JobRunner
+from .secrets import SecretStore
 from .services import EngineService
 from .thumbs import cached_thumb
 from .spec import (
@@ -107,6 +114,26 @@ class InstallPayload(BaseModel):
     version: str | None = None
     zipPath: str | None = None
     expectedVersion: str | None = None
+
+
+class DepInstallPayload(BaseModel):
+    name: str
+    force: bool = False
+
+
+class CredentialsPayload(BaseModel):
+    apiKey: str = ""
+
+
+class PromptOptimizePayload(BaseModel):
+    spec: dict[str, Any] = Field(default_factory=dict)
+    brief: str = ""
+    action: str = "draft"
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
+class PromptCancelPayload(BaseModel):
+    requestId: str = ""
 
 
 class VersionPayload(BaseModel):
@@ -259,11 +286,11 @@ def _error_payload(code: str, message: str, detail: str = "", actions: list[dict
 
 
 def _status_for(code: str) -> int:
-    if code in {"ENGINE_BUSY", "JOB_NOT_CANCELLABLE", "JOB_ALREADY_RUNNING", "JOB_ACTIVE", "LIBRARY_NO_SPEC"}:
+    if code in {"ENGINE_BUSY", "JOB_NOT_CANCELLABLE", "JOB_ALREADY_RUNNING", "JOB_ACTIVE", "LIBRARY_NO_SPEC", "DEP_BUSY", "DEP_CANCELLED", "LLM_BUSY", "LLM_RENDER_BUSY", "LLM_CANCELLED"}:
         return 409
     if code in {"ACCESS_DENIED"}:
         return 401
-    if code in {"ACCESS_LOCKED"}:
+    if code in {"ACCESS_LOCKED", "LLM_RATE_LIMITED"}:
         return 429
     if code in {
         "MODEL_IDS_EMPTY",
@@ -284,6 +311,22 @@ def _status_for(code: str) -> int:
         "STORYBOARD_IMPORT_INVALID",
         "STORYBOARD_IMPORT_EMPTY",
         "STORYBOARD_EXPORT_INVALID",
+        # Dependency problems that the user can act on directly.
+        "DEP_NOT_MANAGED",
+        "DEP_ALREADY_INSTALLED",
+        "DEP_LLAMA_NO_CUDA",
+        "DEP_LLAMA_RELEASE_MISSING",
+        # Prompt assistant setup / request errors.
+        "LLM_DISABLED",
+        "LLM_NOT_CONFIGURED",
+        "LLM_NOT_INSTALLED",
+        "LLM_AUTH_FAILED",
+        "LLM_CONTEXT_TOO_SMALL",
+        "LLM_ENV_KEY",
+        "PROMPT_MODE_UNSUPPORTED",
+        "PROMPT_KEYFRAME_MISSING",
+        "PROMPT_EMPTY_BRIEF",
+        "PROMPT_ACTION_INVALID",
     }:
         return 400
     if code in {"MODEL_EXISTS"}:
@@ -309,6 +352,8 @@ def _status_for(code: str) -> int:
         "STORYBOARD_NOT_FOUND",
         # An empty queue is a "nothing there" answer, not a malformed request.
         "QUEUE_EMPTY",
+        "DEP_NOT_FOUND",
+        "LLM_MODEL_MISSING",
     }:
         return 404
     if code in {
@@ -319,8 +364,19 @@ def _status_for(code: str) -> int:
         "ENGINE_ASSET_MISSING",
         "ENGINE_SMOKE_FAILED",
         "DOCTOR_PARSE_FAILED",
+        "DEP_DOWNLOAD_FAILED",
+        "DEP_VERIFY_FAILED",
+        "DEP_EXTRACT_FAILED",
+        "DEP_INSTALL_FAILED",
+        "DEP_RATE_LIMIT",
+        "LLM_OFFLINE",
+        "LLM_UPSTREAM",
+        "LLM_BAD_RESPONSE",
+        "LLM_START_FAILED",
     }:
         return 502
+    if code in {"LLM_TIMEOUT", "LLM_LOAD_TIMEOUT"}:
+        return 504
     if code.endswith("_CANCELLED"):
         return 409
     return 400
@@ -573,6 +629,15 @@ class AppContext:
         self.external_engine = external_engine
         self.doctor = DoctorCache(engine)
         self.hardware = HardwareCache()
+        self.deps = DependencyManager(
+            settings,
+            hardware_provider=self.hardware.get,
+        )
+        self.depservice = DependencyService(self.deps, bus)
+        self.secrets = SecretStore()
+        self.cloud = CloudProvider(settings, self.secrets)
+        self.llm = LlamaServer(settings, self.deps, bus)
+        self.prompts = PromptService(settings, self.secrets, bus, cloud=self.cloud, local=self.llm)
         self.models = ModelCatalog(settings.model_roots)
         self.drafts = DraftStore(paths.config_dir() / "specs")
         self.presets = PresetStore(paths.config_dir() / "presets")
@@ -598,7 +663,9 @@ class AppContext:
             notify_provider=settings.notify_enabled,
             notifier=notify.notify,
             taskbar=taskbar.TaskbarProgress(),
+            before_render_provider=self._before_render,
         )
+        self.prompts.render_busy = self._render_busy
         # M3 download centre: resumable model downloads against the configured
         # hub endpoint. Partial files live under the data root, never in the
         # model tree, so a half-downloaded file can never be picked as a model.
@@ -641,8 +708,16 @@ class AppContext:
             "previewArgs": preview_args,
         }
 
-    def _job_validation_context(self) -> ValidationContext:
-        return ValidationContext(
+    def _render_busy(self) -> bool:
+        """Whether a render is running or queued; local LLM must stay unloaded."""
+        return bool(self.runner.active_job_id()) or self.jobs.count_queued() > 0
+
+    def _before_render(self) -> None:
+        """Release the local prompt model before tela starts on the same GPU."""
+        self.prompts.cancel_active("渲染任务开始")
+        self.llm.stop_for_render()
+
+    def _job_validation_context(self) -> ValidationContext:        return ValidationContext(
             hardware=self.hardware.get(),
             models=self.models.scan(),
             capabilities=None,
@@ -1088,6 +1163,20 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def engine_error_handler(_request: Request, exc: EngineError):
         return JSONResponse(_error_payload(exc.code, exc.message, exc.detail), status_code=_status_for(exc.code))
 
+    @app.exception_handler(DependencyError)
+    async def dependency_error_handler(_request: Request, exc: DependencyError):
+        return JSONResponse(
+            _error_payload(exc.code, exc.message, exc.detail),
+            status_code=_status_for(exc.code),
+        )
+
+    @app.exception_handler(LlmError)
+    async def llm_error_handler(_request: Request, exc: LlmError):
+        return JSONResponse(
+            _error_payload(exc.code, exc.message, exc.detail),
+            status_code=_status_for(exc.code),
+        )
+
     @app.exception_handler(SpecError)
     async def spec_error_handler(_request: Request, exc: SpecError):
         return JSONResponse(_error_payload(exc.code, exc.message, ""), status_code=400)
@@ -1210,6 +1299,8 @@ def create_app(ctx: AppContext) -> FastAPI:
             "hardware": hardware,
             "engine": engine_state,
             "engineInstall": ctx.service.snapshot(),
+            "deps": await run_in_threadpool(ctx.deps.public),
+            "depInstall": ctx.depservice.snapshot(),
             "settings": settings_public,
             "doctor": {
                 "available": bool(doctor and doctor.get("available")),
@@ -1382,6 +1473,126 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def engine_capabilities(version: str = "", refresh: bool = False) -> dict[str, Any]:
         data = await run_in_threadpool(ctx.engine.capabilities, version or None, refresh)
         return {"capabilities": data}
+
+    # ------------------------------------------------------------------
+    # runtime dependencies (llama.cpp / FFmpeg)
+    # ------------------------------------------------------------------
+    @app.get("/api/deps")
+    async def deps_get(refresh: bool = False, deep: bool = False) -> dict[str, Any]:
+        snapshot = await run_in_threadpool(
+            lambda: ctx.deps.public(refresh=refresh, deep=deep)
+        )
+        return {"deps": snapshot, "install": ctx.depservice.snapshot()}
+
+    @app.post("/api/deps/install")
+    async def deps_install(payload: DepInstallPayload) -> dict[str, Any]:
+        name = (payload.name or "").strip().lower()
+        if name not in {"llama", "ffmpeg"}:
+            raise DependencyError("DEP_NOT_FOUND", f"未知依赖：{payload.name}", "")
+        ctx.depservice.guard_idle()
+        current = await run_in_threadpool(lambda: ctx.deps.resolve(name, refresh=True))
+        if current.installed and not payload.force:
+            raise DependencyError(
+                "DEP_ALREADY_INSTALLED",
+                f"{current.label} 已安装",
+                "传 force=true 可重新安装或更新",
+            )
+        state = ctx.depservice.start(name, force=payload.force)
+        return {"install": state}
+
+    @app.post("/api/deps/install/cancel")
+    async def deps_install_cancel() -> dict[str, Any]:
+        return {"install": ctx.depservice.cancel()}
+
+    @app.delete("/api/deps/{name}")
+    async def deps_remove(name: str) -> dict[str, Any]:
+        key = (name or "").strip().lower()
+        if key not in {"llama", "ffmpeg"}:
+            raise DependencyError("DEP_NOT_FOUND", f"未知依赖：{name}", "")
+        ctx.depservice.guard_idle()
+        await run_in_threadpool(ctx.deps.uninstall, key)
+        return {
+            "deps": await run_in_threadpool(ctx.deps.public),
+            "install": ctx.depservice.snapshot(),
+        }
+
+    # ------------------------------------------------------------------
+    # prompt assistant
+    # ------------------------------------------------------------------
+    @app.get("/api/llm")
+    async def llm_status() -> dict[str, Any]:
+        return ctx.prompts.status()
+
+    @app.post("/api/llm/start")
+    async def llm_start() -> dict[str, Any]:
+        await run_in_threadpool(ctx.llm.start)
+        return {"local": ctx.llm.status()}
+
+    @app.post("/api/llm/stop")
+    async def llm_stop() -> dict[str, Any]:
+        await run_in_threadpool(ctx.llm.stop)
+        return {"local": ctx.llm.status()}
+
+    @app.post("/api/llm/test")
+    async def llm_test() -> dict[str, Any]:
+        provider = str(ctx.settings.section("promptAssistant").get("provider") or "off")
+        started = time.perf_counter()
+        messages = [{"role": "user", "content": "Reply with OK."}]
+        if provider == "cloud":
+            result = await run_in_threadpool(
+                lambda: ctx.cloud.chat(messages, temperature=0, max_tokens=8, timeout=60)
+            )
+        elif provider == "local":
+            result = await run_in_threadpool(
+                lambda: ctx.llm.chat(messages, temperature=0, max_tokens=8, timeout=300)
+            )
+        else:
+            raise LlmError("LLM_DISABLED", "提示词助手未启用")
+        return {
+            "ok": True,
+            "reply": result.content[:200],
+            "model": result.model,
+            "elapsedMs": int((time.perf_counter() - started) * 1000),
+        }
+
+    @app.put("/api/llm/credentials")
+    async def llm_credentials(payload: CredentialsPayload) -> dict[str, Any]:
+        if ctx.secrets.env_key():
+            raise LlmError(
+                "LLM_ENV_KEY",
+                "API Key 已由 TELA_LLM_API_KEY 提供",
+                "请修改环境变量，而不是在设置中保存",
+            )
+        await run_in_threadpool(ctx.secrets.set_llm_api_key, payload.apiKey)
+        return {"keySet": ctx.secrets.key_set()}
+
+    @app.delete("/api/llm/credentials")
+    async def llm_credentials_clear() -> dict[str, Any]:
+        if ctx.secrets.env_key():
+            raise LlmError(
+                "LLM_ENV_KEY",
+                "API Key 已由 TELA_LLM_API_KEY 提供",
+                "请修改环境变量，而不是在设置中保存",
+            )
+        await run_in_threadpool(ctx.secrets.clear_llm_api_key)
+        return {"keySet": False}
+
+    @app.post("/api/prompt/optimize")
+    async def prompt_optimize(payload: PromptOptimizePayload) -> dict[str, Any]:
+        return await run_in_threadpool(
+            lambda: ctx.prompts.optimize(
+                payload.spec,
+                payload.brief,
+                payload.action,
+                payload.options,
+                render_busy=ctx._render_busy(),
+            )
+        )
+
+    @app.post("/api/prompt/optimize/cancel")
+    async def prompt_optimize_cancel(payload: PromptCancelPayload) -> dict[str, Any]:
+        ctx.prompts.cancel(payload.requestId)
+        return {"cancelled": True}
 
     # ------------------------------------------------------------------
     # spec / validation / command / models

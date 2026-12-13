@@ -14,7 +14,6 @@ frame or percentage token. Otherwise the job shows elapsed time only.
 
 from __future__ import annotations
 
-import ctypes
 import calendar
 import logging
 import os
@@ -51,6 +50,7 @@ from .validate import (
     summarize,
     validate_spec,
 )
+from .winjob import JobObject as _JobObject
 
 log = logging.getLogger(__name__)
 
@@ -80,60 +80,6 @@ def _clean_output_line(raw: str) -> str:
 def _is_hud_frame(line: str) -> bool:
     """Whether a cleaned line is part of the animated preview HUD."""
     return bool(_HUD_BLOCK_RE.search(line))
-
-
-class _JobObject:
-    """Thin wrapper over a Windows Job Object; a no-op elsewhere."""
-
-    def __init__(self) -> None:
-        self._handle: Any = None
-        if sys.platform != "win32":
-            return
-        try:
-            kernel32 = ctypes.windll.kernel32
-            handle = kernel32.CreateJobObjectW(None, None)
-            if handle:
-                self._handle = handle
-                self._kernel32 = kernel32
-        except Exception:  # pragma: no cover - defensive
-            self._handle = None
-
-    @property
-    def available(self) -> bool:
-        return self._handle is not None
-
-    def assign(self, pid: int) -> bool:
-        if not self._handle:
-            return False
-        try:
-            # PROCESS_SET_QUOTA | PROCESS_TERMINATE
-            process = self._kernel32.OpenProcess(0x0100 | 0x0001, False, int(pid))
-            if not process:
-                return False
-            try:
-                return bool(self._kernel32.AssignProcessToJobObject(self._handle, process))
-            finally:
-                self._kernel32.CloseHandle(process)
-        except Exception:  # pragma: no cover - defensive
-            return False
-
-    def terminate(self) -> bool:
-        if not self._handle:
-            return False
-        try:
-            return bool(self._kernel32.TerminateJobObject(self._handle, 1))
-        except Exception:  # pragma: no cover - defensive
-            return False
-
-    def close(self) -> None:
-        if not self._handle:
-            return
-        try:
-            self._kernel32.CloseHandle(self._handle)
-        except Exception:  # pragma: no cover - defensive
-            pass
-        finally:
-            self._handle = None
 
 
 def _taskkill(pid: int) -> None:
@@ -167,6 +113,7 @@ class JobRunner:
         notify_provider: Callable[[], bool] | None = None,
         notifier: Callable[..., bool] | None = None,
         taskbar: Any | None = None,
+        before_render_provider: Callable[[], None] | None = None,
     ) -> None:
         self.store = store
         self.bus = bus
@@ -179,6 +126,7 @@ class JobRunner:
         self._prevent_sleep_provider = prevent_sleep_provider or (lambda: False)
         self._notify_provider = notify_provider or (lambda: False)
         self._notifier = notifier or (lambda *_args, **_kwargs: False)
+        self._before_render_provider = before_render_provider or (lambda: None)
         # Optional ``taskbar.TaskbarProgress``-shaped object (start/update/finish);
         # every call is best-effort and must never disturb the render.
         self._taskbar = taskbar
@@ -651,6 +599,12 @@ class JobRunner:
             return
         if queued.get("status") != "queued":
             return
+
+        # Local prompt-assistant VRAM must be released before tela starts.
+        try:
+            self._before_render_provider()
+        except Exception:  # noqa: BLE001 - never block a render on cleanup
+            log.warning("before-render hook failed", exc_info=True)
 
         self._cancel_requested = threading.Event()
         self._current = job_id

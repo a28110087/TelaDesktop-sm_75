@@ -7,16 +7,21 @@ import {
   CheckCircle2,
   CircleAlert,
   Cpu,
+  Film,
   FolderCog,
   PackageCheck,
+  RefreshCw,
   Rocket,
+  ServerCog,
   ShieldCheck,
   Sparkles,
   Waypoints,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { api, ApiError } from "../lib/api";
-import type { Bootstrap } from "../lib/types";
+import { useDeps } from "../lib/queries";
+import type { Bootstrap, DepInfo } from "../lib/types";
 import { gb } from "../lib/format";
 import { toast } from "../stores/toasts";
 import { useUiStore } from "../stores/ui";
@@ -25,6 +30,7 @@ import { Badge, Button, InlineAlert, Modal, Spinner, StatusPill } from "./ui";
 
 const STEPS = [
   { key: "hardware", label: "硬件" },
+  { key: "deps", label: "依赖" },
   { key: "engine", label: "引擎" },
   { key: "paths", label: "路径" },
   { key: "done", label: "完成" },
@@ -34,10 +40,12 @@ export function Onboarding({
   open,
   bootstrap,
   onClose,
+  onNavigate,
 }: {
   open: boolean;
   bootstrap: Bootstrap;
   onClose: () => void;
+  onNavigate: (hash: string) => void;
 }) {
   const queryClient = useQueryClient();
   const dismissWizard = useUiStore((state) => state.dismissWizard);
@@ -49,6 +57,7 @@ export function Onboarding({
   const hardware = bootstrap.hardware;
   const engine = bootstrap.engine.active;
   const current = STEPS[step];
+  const depsQuery = useDeps(open);
 
   const verify = useMutation({
     mutationFn: () => api.verify(engine?.version),
@@ -91,6 +100,17 @@ export function Onboarding({
     switch (current.key) {
       case "hardware":
         return <HardwareStep bootstrap={bootstrap} />;
+      case "deps":
+        return (
+          <DependencyStep
+            depsQuery={depsQuery}
+            onOpenSettings={() => {
+              dismissWizard();
+              onClose();
+              onNavigate("#/settings/tools");
+            }}
+          />
+        );
       case "engine":
         return (
           <div className="wizard-body">
@@ -193,6 +213,16 @@ export function Onboarding({
             <div className="wizard-summary">
               <SummaryRow label="GPU" value={`${hardware.gpu.name || "未检测到"} · ${gb(hardware.gpu.memoryMb)}`} ok={hardware.readiness.supported} />
               <SummaryRow label="引擎" value={engine ? `tela ${engine.version}` : "未安装"} ok={Boolean(engine)} />
+              <SummaryRow
+                label="llama.cpp"
+                value={depsQuery.data?.deps.llama.version || "未安装"}
+                ok={depsQuery.data?.deps.llama.state === "ok"}
+              />
+              <SummaryRow
+                label="FFmpeg"
+                value={depsQuery.data?.deps.ffmpeg.version || "未安装"}
+                ok={depsQuery.data?.deps.ffmpeg.state === "ok"}
+              />
               <SummaryRow label="模型根" value={models || bootstrap.settings.resolved.models} ok />
               <SummaryRow label="输出目录" value={output || bootstrap.settings.resolved.output} ok />
             </div>
@@ -202,7 +232,7 @@ export function Onboarding({
           </div>
         );
     }
-  }, [bootstrap, current.key, engine, hardware, models, output, verify, verifyResult]);
+  }, [bootstrap, current.key, depsQuery, dismissWizard, engine, hardware, models, onClose, onNavigate, output, verify, verifyResult]);
 
   return (
     <Modal
@@ -252,6 +282,110 @@ export function Onboarding({
       </div>
       {stepBody}
     </Modal>
+  );
+}
+
+function DependencyStep({
+  depsQuery,
+  onOpenSettings,
+}: {
+  depsQuery: ReturnType<typeof useDeps>;
+  onOpenSettings: () => void;
+}) {
+  const data = depsQuery.data;
+  return (
+    <div className="wizard-body">
+      <div className="wizard-hero">
+        <span className="wizard-icon is-ok">
+          <PackageCheck size={22} />
+        </span>
+        <div>
+          <h3>检查运行时依赖</h3>
+          <p className="muted">
+            llama.cpp 用于本地提示词助手，FFmpeg 用于渲染与素材探测。已全局安装会直接复用。
+          </p>
+        </div>
+        <span className="spacer" />
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={<RefreshCw size={13} />}
+          onClick={() => void depsQuery.refetch()}
+          loading={depsQuery.isFetching}
+        >
+          重新检测
+        </Button>
+      </div>
+
+      {depsQuery.isError && (
+        <InlineAlert tone="danger" title="依赖检测失败">
+          {depsQuery.error instanceof ApiError ? depsQuery.error.message : String(depsQuery.error)}
+        </InlineAlert>
+      )}
+
+      <div className="dep-wizard-grid">
+        <DependencyRow
+          label="llama.cpp"
+          required={false}
+          icon={<ServerCog size={16} />}
+          info={data?.deps.llama}
+        />
+        <DependencyRow
+          label="FFmpeg"
+          required
+          icon={<Film size={16} />}
+          info={data?.deps.ffmpeg}
+        />
+      </div>
+
+      <InlineAlert tone="info" title="未安装也可以先继续">
+        依赖缺失不会阻断向导。之后可在「设置 → 依赖」一键安装；FFmpeg 缺失时渲染会失败。
+      </InlineAlert>
+
+      <div className="row gap-2">
+        <Button variant="secondary" size="sm" onClick={onOpenSettings}>
+          前往设置安装
+        </Button>
+        <span className="muted small">安装到应用目录，不需要改系统 PATH。</span>
+      </div>
+    </div>
+  );
+}
+
+function DependencyRow({
+  label,
+  required,
+  icon,
+  info,
+}: {
+  label: string;
+  required: boolean;
+  icon: ReactNode;
+  info?: DepInfo;
+}) {
+  const tone = !info || info.state === "missing" ? "warn" : info.state === "broken" ? "error" : "ok";
+  const text = !info
+    ? "检测中…"
+    : info.state === "ok"
+      ? `${info.version || "已安装"} · ${info.source === "managed" ? "应用安装" : "全局"}`
+      : info.state === "broken"
+        ? "不可用"
+        : "未安装";
+  return (
+    <div className="dep-wizard-row">
+      <span className="dep-wizard-icon">{icon}</span>
+      <div className="dep-wizard-text">
+        <div className="row gap-2">
+          <strong>{label}</strong>
+          <Badge tone={required ? "accent" : "neutral"}>{required ? "渲染必需" : "可选"}</Badge>
+        </div>
+        <span className="muted small mono" title={info?.path}>
+          {text}
+          {info?.path ? ` · ${info.path}` : ""}
+        </span>
+      </div>
+      <StatusPill tone={tone}>{tone === "ok" ? "就绪" : tone === "error" ? "异常" : "缺失"}</StatusPill>
+    </div>
   );
 }
 

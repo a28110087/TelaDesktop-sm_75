@@ -8,7 +8,7 @@
 4. `design.md` —— 架构、数据布局、引擎安装算法与 M0–M6 里程碑（约 112 KB，建议用 `grep` + 分段 `read`）。
 5. `features.md` —— 产品功能清单与 MVP 边界。
 
-当前仓库处于 **M0–M4 已交付、M5 的故事板编辑器已交付（`0.6.2`）**，版本 **`0.6.2`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+当前仓库处于 **M0–M4 已交付、M5 故事板已交付、M6 提示词助手已交付（`0.7.0`）**，版本 **`0.7.0`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
 
 ---
 
@@ -17,20 +17,22 @@
 > 逐条交付记录、历史验证日志与每次构建的细节已归档到 `docs/history.md`。
 > 这里只保留「现在是怎样」和必须遵守的约束。
 
-- 应用版本：`0.6.2`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。
-- 已完成（M0–M4 + M5 故事板；逐条细节见 `docs/history.md`）：
+- 应用版本：`0.7.0`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。
+- 已完成（M0–M4 + M5 故事板 + M6 提示词助手；逐条细节见 `docs/history.md`）：
   - **M0 外壳**：WebView2 桌面壳（失败降级到浏览器）、FastAPI 本地 API（会话 Cookie / Origin 白名单 / CSP / 单实例 / 日志 / SSE）、GPU 与 `tela doctor --json` 检测、设置与诊断包、PyInstaller onedir + NSIS 安装包。
   - **M1 建模与运行**：Spec 归一化与硬约束校验、`#/generate` 工作台（素材槽 / 六段式提示词 / 参数 / 校验 / 命令预览 / 草稿）、串行 JobRunner（子进程 + Job Object + 取消兜底）、`#/queue` 队列与失败诊断、`#/library` 作品库索引与一键复现。
   - **M2 资产与体验**：`#/assets` 模型扫描与缺失提示、引擎互斥（有任务运行时 409）、显存/耗时预估、批量 seed、任务通知、阻止休眠、记住上次页面、`.ps1`/`.bat` 命令导出。
   - **M3 下载中心**：清单驱动的模型下载（Range 续传 / 并发 2 / 暂停 / 镜像切换）、ComfyUI 目录只读复用、模型文件导入 / 删除（回收站）/ 移动 / 缓存清理。
   - **M4 模式与批量**：输出文件名模板（规则 29）、批量矩阵（seed × 步数 × 采样器 × 尺寸 × CFG，上限 50）、逐 job 失败策略、队列导入导出、配方库与 5 个内置示例、`#/presets` 页、按模式的空素材引导。
   - **M5 故事板（已交付，`0.6.0`，`0.6.1` 补 LoRA / 步数 / 画幅，`0.6.2` 补全局参考 / 语音模式 / 原生导出）**：`#/tools` 工具页（故事板可用；RefMod 标「下一阶段」、局部重绘·FaceFix 标「后续」，均为禁用占位）+ `#/tools/storyboard/<id>` 全页编辑器（镜头卡片 / 时间轴 / 三种时长模式 / 可选全局参考 `--ref` / 语音模式默认 `generate` / 导入导出 `storyboard.json` / 整板一次渲染）、规则 **30**（`V30`，规则总数 29 → 30）、`app/tools.py` 的 `StoryboardStore`（`config/storyboards/<id>.json`）、9 条 `/api/storyboards*` 端点。**不做镜间首尾帧串接**（引擎 0.5.18 不认 `prev`）。
-  - 仍未做：`tela serve` 控制台（`#/soon/serve`）、RefMod 向导（顺延到下一个里程碑）、局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入。
-- 验证状态（最近一次，`0.6.2`，2026-12-13）：`pytest` **790 passed**、`tsc --noEmit` 通过（0 退出码）、Vite build 通过（`index-CQzuxRo8.js` 594.86 kB / `index-Iz6V7l5a.css` 74.93 kB）、`build.ps1 -Clean` 完整打包 + 冒烟通过（44.9 MB / 21.5 MB，22,508,590 字节，产物 health.version 为 `0.6.2`）。**打包产物 headless 实测**：故事板 preflight 接受 `spec.refs` 并返回 `V30_STORYBOARD_PICTURE_RANGE`（字段 `storyboard.shots.0.prompt`）；无 audio 字段时默认 `generate`，显式 `none` 保持 `none`；`POST /api/storyboards/export` 成功写出裸镜头数组（82 字节样例，返回真实路径 / `shots` / `sizeBytes`）。真实引擎（tela 0.5.18）跑通中文素材 + 中文输出目录出片，并复现/修复了输出目录枚举导致的 Win32 1113（见 §9）；另用 0.5.19 复现并兜住了它的 `activeCodePage` 缺陷（`app/nvsmi.py`，见 §9）。**故事板真机验证发现 0.5.18 的 `--shots` 还有第三条 1113（中文镜头提示词，按文本确定性地触发），应用侧修不了，已单列 `JOB_SHOTS_PROMPT_CODEPAGE` 并写进 §9**。沙箱里怎么跑见 §8。
-- 产物（最近一次打包：2026-12-13 10:52，**`0.6.2`**；`-Clean` 干净构建、未内置引擎；含故事板全局参考、四种语音模式、原生保存框导出与右侧面板加宽）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（44.9 MB，FileVersion/ProductVersion 均为 `0.6.2`）。
-  - `dist\TelaDesktop-Setup-0.6.2.exe` —— NSIS 安装包（21.5 MB，22,508,590 字节）。
-  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.6.2.exe` —— 工作区外的发布副本。
+  - **M6 提示词助手（`0.7.0`）**：`#/tools/prompt` 全页 + 工作台「AI 优化」弹窗；云端自定义 OpenAI 兼容端点 / 本地 llama.cpp 双通道（互斥）；`h3-prompt-writing` 技能打包；T2VA / I2VA / FL2VA / L2VA / Ref2VA；首次向导与设置页的 llama.cpp / FFmpeg 依赖检测与一键安装；本地 LLM 与渲染互斥。长视频分窗、故事板逐镜后置。
+  - 仍未做：`tela serve` 控制台（`#/soon/serve`）、RefMod 向导（顺延到下一个里程碑）、局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入、提示词库。
+- 验证状态（最近一次，`0.7.0`，2026-12-13）：`pytest` **850 passed**、`tsc --noEmit` 通过、Vite build 通过（`index-Di_C9zgI.js` 632.38 kB / `index-DYwOm4VO.css` 77.91 kB）、`build.ps1 -SkipWeb` 通过（45.1 MB 应用 + 21.6 MB 安装包；冒烟 health `0.7.0`；技能资源已打入 `_internal`）。真实本地 llama.cpp/Inkling 启动、对话与本地生成已实测；**生成的 H3 提示词尚未交给真实 tela 渲染**（见 §9）。
+- 产物（最近一次打包：2026-12-13 14:28，**`0.7.0`**；复用已构建前端、未内置引擎；含提示词助手、依赖检测与工具页）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（45.1 MB，FileVersion/ProductVersion 均为 `0.7.0`）。
+  - `dist\TelaDesktop-Setup-0.7.0.exe` —— NSIS 安装包（21.6 MB，22,612,958 字节）。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.7.0.exe` —— 工作区外的发布副本。
+  - 旧 `0.6.2` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 
@@ -77,6 +79,16 @@ app/                     Python 后端
   library.py             作品库索引（SQLite）、元数据旁车、收藏标签、一键复现 spec
   thumbs.py              GDI+ 缩略图渲染 + 按 path/mtime/size 的磁盘缓存
   runner.py              串行 JobRunner：子进程 + Job Object、日志流、进度、取消
+  winjob.py              Windows Job Object 包装（runner 与 llama-server 共用）
+  deps.py                运行时依赖：llama.cpp / FFmpeg 检测、安装、卸载
+  depservice.py          依赖安装后台线程 + 进度状态机
+  fetch.py               通用断点续传下载（引擎与依赖共用）
+  llm_cloud.py           OpenAI 兼容云端客户端
+  llm_local.py           本地 llama-server 生命周期、GGUF 扫描、渲染互斥
+  llm_common.py          LLM 共享类型（ChatResult / LlmError）
+  prompt_h3.py           H3 模式矩阵、技能加载、拼装、后处理与校验
+  prompts.py             提示词助手单飞编排（云端/本地、修复、SSE）
+  secrets.py             config/secrets.json（API Key，不进入设置/诊断）
   jobprobe.py            进度行解析（step/frame/百分比），解析不到就返回 None
   diagnose.py            退出码 / 日志特征 → 中文诊断
   engine.py              引擎发现/下载/校验/解压/落位/激活/回滚/删除/doctor
@@ -96,6 +108,8 @@ web/                     React + TypeScript 前端
   src/pages/Presets.tsx  配方库页：内置示例 + 用户配方列表，加载 / 删除
   src/pages/Tools.tsx    工具页：故事板卡片 + 最近列表；RefMod（下一阶段）/ 局部重绘·FaceFix（后续）禁用占位
   src/pages/Storyboard.tsx  故事板编辑器：镜头列表 + 时间轴 + 模型卡 + 全局参考，防抖预检与自动保存
+  src/pages/PromptAssistant.tsx  工具中心提示词助手全页（#/tools/prompt）
+  src/components/prompt/  PromptAssistantPanel、PromptOptimizeDialog（工作台弹窗）
   src/components/storyboard/  ShotCard、ShotList、Timeline、StoryboardBar、ModelCard、AudioCard
   src/components/library/ 作品卡片、媒体预览（图片/视频/回退提示）
   src/components/        AppShell、Sidebar、TopBar、Toaster、设置分区
@@ -134,7 +148,8 @@ README.md                用户向说明、开发/测试/打包、目录与数�
 - `#/presets` → 配方库（内置示例 + 用户配方）
 - `#/tools` → 工具页：故事板卡片（可进入）+ 最近故事板列表；RefMod（下一阶段）/ 局部重绘·FaceFix（后续）是禁用占位
 - `#/tools/storyboard` 或 `#/tools/storyboard/<id>` → 故事板编辑器（不带 id 时打开最近编辑的故事板或新建）
-- `#/settings` 或 `#/settings/<tab>` → 设置；tab 为 `general`、`paths`、`engine`、`appearance`、`diagnostics`、`about`
+- `#/tools/prompt` → 提示词助手全页（T2VA / I2VA / FL2VA / L2VA / Ref2VA）
+- `#/settings` 或 `#/settings/<tab>` → 设置；tab 为 `general`、`paths`、`engine`、`tools`、`prompt`、`appearance`、`diagnostics`、`about`
 - `#/soon/<key>` → 尚未实现功能的占位页（只剩 `serve`）；**`#/soon/tools` 解析后重定向到 `#/tools`**，旧链接不落 404
 - 其他 → 404 页
 
@@ -281,6 +296,7 @@ engines/tela/
 - PyInstaller 通过 `build.ps1` 调用；`build/version_info.txt` 由模板生成，不要手写进 spec。
 - 安装器按用户安装到 `%LOCALAPPDATA%\TelaStudio`，与 `app/paths.py` 的 frozen 布局一致。**`APP_ID` 保持 `TelaStudio` 不变**：安装目录就是升级身份，产品改名只影响显示名与可执行文件名（`TelaDesktop.exe`），这样老用户原地升级且草稿/队列/设置不丢。
 - 应用图标：`installer\icon.ico`（多尺寸 ICO，7 档 16–256）同时供 PyInstaller（`TelaDesktop.spec` 的 `icon=`）与 NSIS（`MUI_ICON`/`MUI_UNICON`）使用；前端 favicon 是 `web\public\icon.png`。两者由同一张源图生成，换图时一起替换。
+- 打包产物的 exe 同目录必须带 `installer\TelaDesktop.exe.config`：`build.ps1` 在 PyInstaller 之后把它复制成 `dist\TelaDesktop\TelaDesktop.exe.config`，NSIS 的 `File /r` 会一并打包。缺它时 .NET Framework 会把某些路径（实测部分 `F:` 目录被判定为 Internet 区域）上的 `Python.Runtime.dll` 当远程程序集拒绝加载，pywebview 建 WebView2 窗口失败并降级到浏览器，日志报 `Failed to resolve Python.Runtime.Loader.Initialize`。配置里开 `loadFromRemoteSources`；应用只加载自身目录内的 DLL。
 - 内置引擎可选：只有 `build\payload\engines\tela` 存在时，NSIS 才编译“内置 tela 引擎”组件；安装到 `$INSTDIR\engines\tela`。
 - 卸载：
   - 交互式询问是否保留 `config / jobs / library / logs`。
@@ -438,6 +454,11 @@ pnpm build
 
 ## 9. 已知缺口 / 易踩坑
 
+- **提示词助手（M6）的验证边界**：本地 `llama-server b13171` + `Inkling-2-Mini-UD-Q4_K_XL.gguf`
+  的启动/对话/本地生成，以及云端 mock 端点生成均已实测；**生成的 H3 提示词还没交给真实
+  tela 渲染**（基础三字段/首行指令是否被引擎完整接受仍是发布前验收门）。17 GB 本地模型与
+  tela 同时占用显存的真实 OOM 边界也未验证——代码侧只做了渲染前卸载与 `LLM_RENDER_BUSY`。
+  `h3-prompt-writing` 资源在 `resources/skills/`，改技能时同步 `SOURCE.md` 的 sha256。
 - `settings.engine.keepZip` 已接通（设置页「安装成功后保留引擎包」开关）；环境变量 `TELA_KEEP_ENGINE_ZIP=1` 优先级更高，读取设置失败时按「删除」处理。
 - **`design.md` 是设计基线，不是实现快照**：里面凡与代码冲突处，以代码为准；冲突点已在文档对应位置加了「实现现状」注记（2026-12-09 统一过一轮）。仍然**没有**的：`ServeManager`（serve 未接入）、`resources/capabilities/flags.json`（能力靠解析 `--help`）、Vitest、Playwright、ESLint/Prettier、ruff、DPAPI、`nvidia-smi` 采样、ffmpeg 内置。**已经有的**：`downloader.py` / `downloads.py` / `manifest.py` / `modelplan.py`（M3）、SQLite 与 JobRunner（M1-C）、作品库索引（M1-D，只用标准库 `sqlite3`，未新增依赖）。
 - M1-D 的作品库是**分页 + 加载更多**，不是虚拟滚动；`/api/files/thumb` 对视频/音频返回 415（没有 ffmpeg 抽帧），前端显示占位而不报错。

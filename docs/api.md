@@ -186,7 +186,7 @@ Clash 之类 TUN 代理的 fake-ip 默认池）与 `169.254.0.0/16`（DHCP 失�
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/health` | 存活检查（唯一免鉴权端点）：`ok`、`version`、`pid`、`port`、`uptimeS`、`dev` |
-| GET | `/api/bootstrap` | 首屏聚合：`app`、`hardware`、`engine`、`engineInstall`、`settings`、`doctor`、`firstRun`、`features` |
+| GET | `/api/bootstrap` | 首屏聚合：`app`、`hardware`、`engine`、`engineInstall`、`deps`、`depInstall`、`settings`、`doctor`、`firstRun`、`features` |
 | GET | `/api/system/hardware` | 硬件检测；`?refresh=1` 强制刷新 |
 | GET | `/api/system/doctor` | `tela doctor --json` 映射；`?refresh=1`。模型检查行以 `ModelCatalog` 为准覆盖 |
 | GET | `/api/system/ports?port=` | 端口占用探测：`{ port, free, inUse }` |
@@ -238,6 +238,70 @@ Clash 之类 TUN 代理的 fake-ip 默认池）与 `169.254.0.0/16`（DHCP 失�
   `install` 在选源之前就返回 `400 ENGINE_GPU_UNSUPPORTED`，`detail` 里带上判定原因；
   `{ zipPath }` 的本地导入同样被拒绝。`check` 不受影响（只读的 GitHub 调用）。
 - 安装是后台线程 + SSE 推送，HTTP 请求立即返回 `{ install }`。
+
+### 3.1 运行时依赖（llama.cpp / FFmpeg）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/deps?refresh=1&deep=1` | 两个依赖的快照 + 安装状态；`deep` 会跑 `llama-server --list-devices` |
+| POST | `/api/deps/install` | 启动安装：`{ name: "llama" \| "ffmpeg", force? }`，返回 `{ install }` |
+| POST | `/api/deps/install/cancel` | 取消当前依赖安装 |
+| DELETE | `/api/deps/{name}` | 仅卸载应用托管的版本；全局/手动指定返回 `DEP_NOT_MANAGED` |
+
+`GET /api/deps` 的形状：
+
+```json
+{
+  "deps": {
+    "llama": {"state": "ok", "source": "path", "version": "b13171", "build": 13171,
+              "path": "D:\\...\\llama-server.exe", "devices": ["CUDA0: ..."], "managed": false},
+    "ffmpeg": {"state": "ok", "source": "path", "version": "8.0.1", "managed": false,
+               "ffprobePath": "...", "ffprobeVersion": "8.0.1"}
+  },
+  "install": {"state": "idle", "name": null, "phase": null, "message": "", "pct": null, "busy": false}
+}
+```
+
+来源优先级：显式覆盖 > 全局 `PATH` > 应用托管 `tools/` > 常见位置；显式覆盖失败时
+`state=broken`，不回退。安装成功后应用会把 `tools/ffmpeg/bin` 与
+`tools/llama/<build>` 前置到自身与子进程的 `PATH`。
+
+### 3.2 提示词助手（云端 / 本地）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/llm` | provider、云端配置（不含 Key）、本地模型列表/状态、`renderBusy`、`canOptimize` |
+| POST | `/api/llm/start` | 启动本地 `llama-server`（异步，立即返回 `starting`） |
+| POST | `/api/llm/stop` | 停止本地 `llama-server` |
+| POST | `/api/llm/test` | 用 1 条短消息自检；返回 `{ ok, reply, model, elapsedMs }` |
+| PUT | `/api/llm/credentials` | 保存云端 API Key：`{ apiKey }`；不回显 |
+| DELETE | `/api/llm/credentials` | 清除云端 API Key |
+| POST | `/api/prompt/optimize` | 生成 H3 提示词：`{ spec, brief, action, options }` |
+| POST | `/api/prompt/optimize/cancel` | 取消当前生成：`{ requestId? }` |
+
+`action` 为 `draft` / `rewrite` / `polish` / `translate`。`options` 可含
+`durationSeconds`、`shots`、`language`、`fullGuide`、`existingPrompt`；工具页独立使用时
+可传 `target` 强制 `T2VA` / `I2VA` / `FL2VA` / `L2VA` / `Ref2VA`。
+
+响应：
+
+```json
+{
+  "requestId": "p-8f3a2c",
+  "prompt": {"text": "...", "format": "base", "h3Mode": "FL2VA",
+             "sections": {"...": "..."}, "missing": [], "warnings": [], "charCount": 1234},
+  "meta": {"provider": "cloud", "model": "m", "elapsedMs": 8200,
+           "usage": {"promptTokens": 0, "completionTokens": 0},
+           "finishReason": "stop", "repaired": false}
+}
+```
+
+错误码：`LLM_DISABLED`、`LLM_NOT_CONFIGURED`、`LLM_NOT_INSTALLED`、`LLM_MODEL_MISSING`、
+`LLM_START_FAILED`、`LLM_LOAD_TIMEOUT`、`LLM_RENDER_BUSY`、`LLM_BUSY`、`LLM_OFFLINE`、
+`LLM_AUTH_FAILED`、`LLM_RATE_LIMITED`、`LLM_TIMEOUT`、`LLM_BAD_RESPONSE`、
+`LLM_CONTEXT_TOO_SMALL`、`LLM_ENV_KEY`、`LLM_CANCELLED`；
+提示词层的 `PROMPT_MODE_UNSUPPORTED`、`PROMPT_EMPTY_BRIEF`、`PROMPT_ACTION_INVALID`。
+`LLM_RENDER_BUSY` 只在本地 provider 且渲染运行/排队时出现；云端不受影响。
 
 ---
 
@@ -584,6 +648,14 @@ k·stepFrames/24 .. (k·stepFrames+windowFrames)/24 秒`），所以界面上的
 | `engine.install.finished` | 安装成功并已激活 |
 | `engine.install.failed` | 安装失败（含错误信封） |
 | `engine.install.cancelled` | 用户取消安装 |
+| `dep.install.started` | 依赖安装开始（`name`） |
+| `dep.install.state` | 依赖安装进度与状态（节流） |
+| `dep.install.finished` | 依赖安装成功（`name` / `version` / `source`） |
+| `dep.install.failed` | 依赖安装失败（含错误信封） |
+| `dep.install.cancelled` | 用户取消依赖安装 |
+| `dep.changed` | 依赖可用性变化 |
+| `llm.state` | 本地 llama-server 状态：`stopped` / `starting` / `ready` / `stopping` / `failed` |
+| `prompt.state` | 提示词生成阶段（`requestId` / `phase` / `message` / `elapsedMs`，不含正文） |
 | `job.created` | 任务入队 |
 | `job.started` | 子进程启动（带 `pid`、`engineVersion`） |
 | `job.log` | 日志批次（100ms 合并推送） |

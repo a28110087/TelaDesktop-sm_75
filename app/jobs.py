@@ -257,6 +257,17 @@ class JobStore:
         except JobError:
             return False
 
+    def count_queued(self) -> int:
+        """Number of queued jobs; used by the local LLM render guard."""
+        try:
+            with self._lock, self._db() as conn:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued'"
+                ).fetchone()
+                return int(row["n"] if row is not None else 0)
+        except Exception:  # noqa: BLE001 - a broken index must not block prompts
+            return 0
+
     def list(self, status: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
         limit = max(1, min(int(limit or 200), 1000))
         rows: list[dict[str, Any]] = []

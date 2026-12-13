@@ -13,6 +13,7 @@ export type Route =
   /** 工具页：RefMod（下一阶段）与故事板入口。 */
   | { name: "tools" }
   | { name: "storyboard"; id: string }
+  | { name: "prompt-assistant" }
   | { name: "soon"; key: string }
   | { name: "notfound"; hash: string };
 
@@ -27,6 +28,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "presets") return { name: "presets" };
   if (parts[0] === "tools") {
     if (parts[1] === "storyboard") return { name: "storyboard", id: parts[2] || "" };
+    if (parts[1] === "prompt") return { name: "prompt-assistant" };
     return { name: "tools" };
   }
   if (parts[0] === "settings") return { name: "settings", tab: parts[1] || "general" };

@@ -12,6 +12,49 @@
 
 ---
 
+## 0.5 0.7.0（2026-12-13）· M6 提示词助手 + 运行时依赖
+
+> 应用 `0.6.2` → `0.7.0`。新增提示词助手（云端自定义 OpenAI 兼容端点 / 本地
+> llama.cpp）、H3 技能打包、工具中心全页、首次向导依赖检查；长视频分窗与故事板
+> 逐镜后置。
+
+### 0.5.1 交付
+
+- `app/deps.py` + `app/depservice.py` + `app/fetch.py`：llama.cpp / FFmpeg 检测、
+  一键安装、取消、卸载、状态文件；全局优先，托管目录在 `tools/`；FFmpeg 注入
+  `PATH`，tela 与 `media.py` 无需用户改环境。
+- `app/prompt_h3.py`：T2VA / I2VA / FL2VA / L2VA / Ref2VA 模式矩阵；`SKILL.md` +
+  `base-en.txt` / `ref-en.txt` / `compact.md` 打包；首行对齐指令由后端按帧数拼装；
+  输出清洗、字段校验、一次修复。
+- `app/llm_cloud.py` / `app/llm_local.py` / `app/prompts.py` / `app/secrets.py`：
+  云端自定义端点、本地 llama-server 生命周期、单飞编排、Key 独立存储、渲染互斥。
+- 前端：工作台「AI 优化」弹窗、`#/tools/prompt` 全页、设置「依赖 / 提示词助手」、
+  首次向导「依赖」步骤、V19 首尾帧标签、V20 三字段提示、编辑器三字段/六段自动切换。
+  弹窗打开时若提示词框已有内容，会带入「简短描述」字段（关闭再打开重新取最新文本），
+  用户可直接删减后生成。
+- 打包：`TelaDesktop.spec` 打入 `resources/skills`；NSIS 卸载清理 `tools`；
+  许可页补 h3 技能 / llama.cpp / FFmpeg。
+
+### 0.5.2 验证
+
+- `pytest` **850 passed**（新增 60 条：依赖检测/安装、云端客户端、提示词格式、
+  本地 llama-server、API、V19/V20）。
+- `tsc --noEmit` 通过；Vite build 通过（`index-BDZ_T6ha.js` 632.33 kB /
+  `index-DYwOm4VO.css` 77.91 kB）。
+- `build.ps1 -SkipWeb -NoInstaller` 通过：`dist\TelaDesktop` 45.1 MB，冒烟 health
+  `0.7.0`，`_internal\resources\skills\h3-prompt-writing` 五个文件齐全；
+  `-SkipWeb -SkipApp` 生成 `dist\TelaDesktop-Setup-0.7.0.exe`（21.6 MB）并同步到
+  `F:\TelaStudio-发布`。
+- **真实本地链路**：本机 `llama-server b13171` + `Inkling-2-Mini-UD-Q4_K_XL.gguf`
+  启动成功（CUDA0 RTX 5090，ctx 4096/8192），`/v1/chat/completions` 返回正常，
+  `PromptService` 本地模式产出完整 T2VA 三字段；进程在结束时停止。
+- **云端链路**：本地 mock OpenAI 端点 → `PromptService` 产出 T2VA，字段完整。
+- **仍未验证**：生成的基础/Ref2VA 提示词交给真实 tela 渲染；本地 17 GB 模型与
+  tela 同时占用显存的真实 OOM 边界。方案要求的“真实引擎跑一次生成结果”仍是
+  发布前的验收门。
+
+---
+
 ## 0. 0.6.0（2026-12-12）· M5 故事板编辑器
 
 > 应用 `0.5.0` → `0.6.0`。本轮只交付**故事板**：RefMod 向导按用户决定顺延到下一个里程碑，

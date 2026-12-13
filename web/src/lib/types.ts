@@ -173,10 +173,81 @@ export interface SettingsFile {
   schema: number;
   paths: { models: string; comfyui: string; cache: string; output: string };
   engine: { keepZip: boolean };
+  tools: { llamaPath: string; ffmpegPath: string; preferManaged: boolean };
+  promptAssistant: {
+    provider: "off" | "cloud" | "local";
+    cloud: {
+      baseUrl: string;
+      model: string;
+      temperature: number;
+      maxTokens: number;
+      timeoutS: number;
+    };
+    local: {
+      binaryPath: string;
+      modelPath: string;
+      mmprojPath: string;
+      ctxSize: number;
+      gpuLayers: number;
+      idleMinutes: number;
+      unloadBeforeRender: boolean;
+      useMmproj: boolean;
+      extraArgs: string[];
+    };
+    defaults: {
+      durationSeconds: number;
+      shots: number;
+      language: string;
+      fullGuide: boolean;
+    };
+  };
   download: { mirror: string; proxy: string };
   ui: { theme: string; language: string; onboarded?: boolean; startPage?: string; reduceMotion?: boolean; logFontSize?: number; checkOnStart?: boolean; preventSleep?: boolean; notify?: boolean };
   library: { sidecar: boolean };
 }
+
+export type DepState = "ok" | "missing" | "broken";
+export type DepSource = "override" | "path" | "managed" | "none";
+
+export interface DepInfo {
+  key: "llama" | "ffmpeg";
+  label: string;
+  required: boolean;
+  installed: boolean;
+  state: DepState;
+  source: DepSource;
+  path: string;
+  version: string;
+  detail: string;
+  managed: boolean;
+  checkedAt: string;
+  build?: number;
+  compiler?: string;
+  backend?: string;
+  devices?: string[];
+  ffprobePath?: string;
+  ffprobeVersion?: string;
+  features?: string[];
+}
+
+export interface DepInstallState {
+  state: "idle" | "running" | "succeeded" | "failed" | "cancelled";
+  name: "llama" | "ffmpeg" | null;
+  phase: string | null;
+  message: string;
+  pct: number | null;
+  version: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  error: { code: string; message: string; detail: string } | null;
+  busy: boolean;
+}
+
+export interface DepsEnvelope {
+  deps: { llama: DepInfo; ffmpeg: DepInfo };
+  install: DepInstallState;
+}
+
 
 export interface SettingsPublic {
   settings: SettingsFile;
@@ -208,6 +279,8 @@ export interface Bootstrap {
   hardware: Hardware;
   engine: EngineState;
   engineInstall: InstallState;
+  deps: { llama: DepInfo; ffmpeg: DepInfo };
+  depInstall: DepInstallState;
   settings: SettingsPublic;
   doctor: {
     available: boolean;
@@ -806,4 +879,81 @@ export interface LibraryScan {
   updated: number;
   skipped: number;
   removed: number;
+}
+
+export type PromptAction = "draft" | "rewrite" | "polish" | "translate";
+export type H3Mode = "T2VA" | "I2VA" | "FL2VA" | "L2VA" | "Ref2VA";
+
+export interface PromptRequestOptions {
+  durationSeconds?: number;
+  shots?: number;
+  language?: string;
+  fullGuide?: boolean;
+  existingPrompt?: string;
+  /** Standalone tool override; when set the backend uses it directly. */
+  target?: H3Mode;
+}
+
+export interface PromptOptimizeRequest {
+  spec: Spec;
+  brief: string;
+  action: PromptAction;
+  options?: PromptRequestOptions;
+}
+
+export interface PromptSectionResult {
+  text: string;
+  format: "base" | "ref2va";
+  h3Mode: H3Mode;
+  sections: Record<string, string>;
+  missing: string[];
+  warnings: string[];
+  charCount: number;
+}
+
+export interface PromptOptimizeResult {
+  requestId: string;
+  prompt: PromptSectionResult;
+  meta: {
+    provider: "cloud" | "local";
+    model: string;
+    elapsedMs: number;
+    usage?: { promptTokens?: number; completionTokens?: number };
+    finishReason: string;
+    repaired: boolean;
+  };
+}
+
+export interface LocalModelInfo {
+  path: string;
+  name: string;
+  sizeBytes: number;
+  quant: string;
+  mmproj: string;
+}
+
+export interface LlmLocalStatus {
+  state: "stopped" | "starting" | "ready" | "stopping" | "failed";
+  installed: boolean;
+  model: string;
+  modelLabel?: string;
+  quant?: string;
+  sizeBytes?: number;
+  models: LocalModelInfo[];
+  ctxSize?: number;
+  actualCtx?: number;
+  gpuLayers?: number;
+  port?: number;
+  pid?: number;
+  logPath?: string;
+  error?: { code: string; message: string; detail: string } | null;
+}
+
+export interface LlmStatus {
+  provider: "off" | "cloud" | "local";
+  cloud: { baseUrl: string; model: string; keySet: boolean; endpoint: string; envKey: boolean };
+  local: LlmLocalStatus;
+  renderBusy: boolean;
+  canOptimize: boolean;
+  reason: string;
 }

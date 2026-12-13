@@ -769,61 +769,29 @@ class EngineManager:
         emit: Emit | None = None,
         cancel: threading.Event | None = None,
     ) -> None:
-        import httpx
+        """Download one release asset through the shared resumable client."""
+        from .fetch import FetchError, download_file
 
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        part = dest.with_name(dest.name + ".part")
-        existing = part.stat().st_size if part.is_file() else 0
-        headers = {"Range": f"bytes={existing}-"} if existing else {}
-        started = time.time()
-        last_emit = 0.0
+        def progress(phase: str, message: str, pct: float | None, extra: dict[str, Any]) -> None:
+            self._phase(emit, phase, message, pct, **extra)
 
         try:
-            with self._client() as client:
-                with client.stream("GET", asset["url"], headers=headers) as resp:
-                    if resp.status_code == 416 and existing:
-                        part.unlink(missing_ok=True)
-                        return self._download_asset(asset, dest, emit=emit, cancel=cancel)
-                    if resp.status_code not in (200, 206):
-                        raise EngineError(
-                            "ENGINE_DOWNLOAD_FAILED",
-                            f"下载引擎失败（HTTP {resp.status_code}）",
-                            (resp.text or "")[:500],
-                        )
-                    mode = "ab" if existing and resp.status_code == 206 else "wb"
-                    if mode == "wb":
-                        existing = 0
-                    length = int(resp.headers.get("Content-Length") or 0)
-                    total = (existing + length) if length else int(asset.get("size") or 0)
-                    received = existing
-                    with part.open(mode) as fh:
-                        for chunk in resp.iter_bytes(chunk_size=1 << 20):
-                            if cancel and cancel.is_set():
-                                raise EngineError("ENGINE_CANCELLED", "已取消引擎更新")
-                            fh.write(chunk)
-                            received += len(chunk)
-                            now = time.time()
-                            if now - last_emit >= 0.35:
-                                last_emit = now
-                                elapsed = max(now - started, 0.001)
-                                speed = int((received - existing) / elapsed)
-                                pct = round(received * 100.0 / total, 1) if total else None
-                                self._phase(
-                                    emit,
-                                    "download",
-                                    f"下载中 {human_bytes(received)} / {human_bytes(total) if total else '?'}",
-                                    pct,
-                                    receivedBytes=received,
-                                    totalBytes=total,
-                                    speedBps=speed,
-                                )
-        except EngineError:
-            raise
-        except httpx.HTTPError as exc:
-            raise EngineError("ENGINE_DOWNLOAD_FAILED", "下载引擎时网络中断", str(exc)) from exc
-
-        os.replace(part, dest)
-        self._phase(emit, "download", "下载完成", 100.0, receivedBytes=dest.stat().st_size)
+            download_file(
+                asset["url"],
+                dest,
+                proxy=str(self._env_provider().get("HTTPS_PROXY") or "") or None,
+                expected_size=int(asset.get("size") or 0),
+                cancel=cancel,
+                progress=progress,
+            )
+        except FetchError as exc:
+            if exc.code == "FETCH_CANCELLED":
+                raise EngineError("ENGINE_CANCELLED", "已取消引擎更新") from exc
+            raise EngineError(
+                "ENGINE_DOWNLOAD_FAILED",
+                "下载引擎失败",
+                exc.detail or exc.message,
+            ) from exc
 
     def _move_payload(self, payload_root: Path, staging: Path, target: Path, *, attempts: int = 5) -> None:
         """Move the extracted payload into its version directory.

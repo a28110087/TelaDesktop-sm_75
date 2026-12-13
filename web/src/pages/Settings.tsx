@@ -2,9 +2,11 @@ import clsx from "clsx";
 import {
   FolderCog,
   Info,
+  PackageCheck,
   Palette,
   SlidersHorizontal,
   Stethoscope,
+  Wand2,
   Waypoints,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -14,6 +16,8 @@ import { usePageMeta } from "../components/ui";
 import { GeneralSettings, AppearanceSettings, AboutSettings } from "../components/settings/BasicSettings";
 import { PathsSettings } from "../components/settings/PathsSettings";
 import { EngineSettings } from "../components/settings/EngineSettings";
+import { DependencySettings } from "../components/settings/DependencySettings";
+import { PromptAssistantSettings } from "../components/settings/PromptAssistantSettings";
 import { DiagnosticsSettings } from "../components/settings/DiagnosticsSettings";
 
 interface TabDef {
@@ -45,6 +49,20 @@ const TABS: TabDef[] = [
     icon: <Waypoints size={16} />,
     title: "引擎管理",
     description: "检查更新、安装、切换、回滚与能力探测。",
+  },
+  {
+    key: "tools",
+    label: "依赖",
+    icon: <PackageCheck size={16} />,
+    title: "运行时依赖",
+    description: "llama.cpp 与 FFmpeg 的检测、一键安装与路径覆盖。",
+  },
+  {
+    key: "prompt",
+    label: "提示词助手",
+    icon: <Wand2 size={16} />,
+    title: "提示词助手",
+    description: "云端自定义端点或本地 llama.cpp；生成 MiniMax H3 提示词。",
   },
   {
     key: "appearance",
@@ -87,6 +105,10 @@ export function SettingsPage({
         return <PathsSettings bootstrap={bootstrap} />;
       case "engine":
         return <EngineSettings bootstrap={bootstrap} />;
+      case "tools":
+        return <DependencySettings bootstrap={bootstrap} />;
+      case "prompt":
+        return <PromptAssistantSettings bootstrap={bootstrap} />;
       case "appearance":
         return <AppearanceSettings />;
       case "diagnostics":
