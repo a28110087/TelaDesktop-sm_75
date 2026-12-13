@@ -8,29 +8,29 @@
 4. `design.md` —— 架构、数据布局、引擎安装算法与 M0–M6 里程碑（约 112 KB，建议用 `grep` + 分段 `read`）。
 5. `features.md` —— 产品功能清单与 MVP 边界。
 
-当前仓库处于 **M0–M4 已交付、M5 的故事板编辑器已交付（`0.6.1`）**，版本 **`0.6.1`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+当前仓库处于 **M0–M4 已交付、M5 的故事板编辑器已交付（`0.6.2`）**，版本 **`0.6.2`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
 
 ---
 
-## 1. 当前状态（2026-12-12）
+## 1. 当前状态（2026-12-13）
 
 > 逐条交付记录、历史验证日志与每次构建的细节已归档到 `docs/history.md`。
 > 这里只保留「现在是怎样」和必须遵守的约束。
 
-- 应用版本：`0.6.1`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。
+- 应用版本：`0.6.2`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。
 - 已完成（M0–M4 + M5 故事板；逐条细节见 `docs/history.md`）：
   - **M0 外壳**：WebView2 桌面壳（失败降级到浏览器）、FastAPI 本地 API（会话 Cookie / Origin 白名单 / CSP / 单实例 / 日志 / SSE）、GPU 与 `tela doctor --json` 检测、设置与诊断包、PyInstaller onedir + NSIS 安装包。
   - **M1 建模与运行**：Spec 归一化与硬约束校验、`#/generate` 工作台（素材槽 / 六段式提示词 / 参数 / 校验 / 命令预览 / 草稿）、串行 JobRunner（子进程 + Job Object + 取消兜底）、`#/queue` 队列与失败诊断、`#/library` 作品库索引与一键复现。
   - **M2 资产与体验**：`#/assets` 模型扫描与缺失提示、引擎互斥（有任务运行时 409）、显存/耗时预估、批量 seed、任务通知、阻止休眠、记住上次页面、`.ps1`/`.bat` 命令导出。
   - **M3 下载中心**：清单驱动的模型下载（Range 续传 / 并发 2 / 暂停 / 镜像切换）、ComfyUI 目录只读复用、模型文件导入 / 删除（回收站）/ 移动 / 缓存清理。
   - **M4 模式与批量**：输出文件名模板（规则 29）、批量矩阵（seed × 步数 × 采样器 × 尺寸 × CFG，上限 50）、逐 job 失败策略、队列导入导出、配方库与 5 个内置示例、`#/presets` 页、按模式的空素材引导。
-  - **M5 故事板（已交付，`0.6.0`，`0.6.1` 补 LoRA / 步数 / 画幅，后续补全局参考 / 语音模式）**：`#/tools` 工具页（故事板可用；RefMod 标「下一阶段」、局部重绘·FaceFix 标「后续」，均为禁用占位）+ `#/tools/storyboard/<id>` 全页编辑器（镜头卡片 / 时间轴 / 三种时长模式 / 可选全局参考 `--ref` / 语音模式默认 `generate` / 导入导出 `storyboard.json` / 整板一次渲染）、规则 **30**（`V30`，规则总数 29 → 30）、`app/tools.py` 的 `StoryboardStore`（`config/storyboards/<id>.json`）、9 条 `/api/storyboards*` 端点。**不做镜间首尾帧串接**（引擎 0.5.18 不认 `prev`）。
+  - **M5 故事板（已交付，`0.6.0`，`0.6.1` 补 LoRA / 步数 / 画幅，`0.6.2` 补全局参考 / 语音模式 / 原生导出）**：`#/tools` 工具页（故事板可用；RefMod 标「下一阶段」、局部重绘·FaceFix 标「后续」，均为禁用占位）+ `#/tools/storyboard/<id>` 全页编辑器（镜头卡片 / 时间轴 / 三种时长模式 / 可选全局参考 `--ref` / 语音模式默认 `generate` / 导入导出 `storyboard.json` / 整板一次渲染）、规则 **30**（`V30`，规则总数 29 → 30）、`app/tools.py` 的 `StoryboardStore`（`config/storyboards/<id>.json`）、9 条 `/api/storyboards*` 端点。**不做镜间首尾帧串接**（引擎 0.5.18 不认 `prev`）。
   - 仍未做：`tela serve` 控制台（`#/soon/serve`）、RefMod 向导（顺延到下一个里程碑）、局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入。
-- 验证状态（最近一次，`0.6.1`，2026-12-13）：`pytest` **790 passed**、`tsc --noEmit` 通过（0 退出码）、Vite build 通过（`index-CQzuxRo8.js` 594.86 kB / `index-Iz6V7l5a.css` 74.93 kB）、`build.ps1` 完整打包 + 冒烟通过（44.9 MB / 21.5 MB，22,506,320 字节）。**打包产物 headless 实测**：故事板 preflight 接受 `spec.refs` 并返回 `V30_STORYBOARD_PICTURE_RANGE`（字段 `storyboard.shots.0.prompt`）；无 audio 字段时默认 `generate`，显式 `none` 保持 `none`；`POST /api/storyboards/export` 成功写出裸镜头数组（82 字节样例，返回真实路径 / `shots` / `sizeBytes`）。真实引擎（tela 0.5.18）跑通中文素材 + 中文输出目录出片，并复现/修复了输出目录枚举导致的 Win32 1113（见 §9）；另用 0.5.19 复现并兜住了它的 `activeCodePage` 缺陷（`app/nvsmi.py`，见 §9）。**故事板真机验证发现 0.5.18 的 `--shots` 还有第三条 1113（中文镜头提示词，按文本确定性地触发），应用侧修不了，已单列 `JOB_SHOTS_PROMPT_CODEPAGE` 并写进 §9**。沙箱里怎么跑见 §8。
-- 产物（最近一次打包：2026-12-13 10:28，**`0.6.1`**；完整构建、未内置引擎；含故事板全局参考、四种语音模式、原生保存框导出与右侧面板加宽）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（44.9 MB，FileVersion/ProductVersion 均为 `0.6.1`）。
-  - `dist\TelaDesktop-Setup-0.6.1.exe` —— NSIS 安装包（21.5 MB，22,506,320 字节）。
-  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.6.1.exe` —— 工作区外的发布副本。
+- 验证状态（最近一次，`0.6.2`，2026-12-13）：`pytest` **790 passed**、`tsc --noEmit` 通过（0 退出码）、Vite build 通过（`index-CQzuxRo8.js` 594.86 kB / `index-Iz6V7l5a.css` 74.93 kB）、`build.ps1 -Clean` 完整打包 + 冒烟通过（44.9 MB / 21.5 MB，22,508,590 字节，产物 health.version 为 `0.6.2`）。**打包产物 headless 实测**：故事板 preflight 接受 `spec.refs` 并返回 `V30_STORYBOARD_PICTURE_RANGE`（字段 `storyboard.shots.0.prompt`）；无 audio 字段时默认 `generate`，显式 `none` 保持 `none`；`POST /api/storyboards/export` 成功写出裸镜头数组（82 字节样例，返回真实路径 / `shots` / `sizeBytes`）。真实引擎（tela 0.5.18）跑通中文素材 + 中文输出目录出片，并复现/修复了输出目录枚举导致的 Win32 1113（见 §9）；另用 0.5.19 复现并兜住了它的 `activeCodePage` 缺陷（`app/nvsmi.py`，见 §9）。**故事板真机验证发现 0.5.18 的 `--shots` 还有第三条 1113（中文镜头提示词，按文本确定性地触发），应用侧修不了，已单列 `JOB_SHOTS_PROMPT_CODEPAGE` 并写进 §9**。沙箱里怎么跑见 §8。
+- 产物（最近一次打包：2026-12-13 10:52，**`0.6.2`**；`-Clean` 干净构建、未内置引擎；含故事板全局参考、四种语音模式、原生保存框导出与右侧面板加宽）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（44.9 MB，FileVersion/ProductVersion 均为 `0.6.2`）。
+  - `dist\TelaDesktop-Setup-0.6.2.exe` —— NSIS 安装包（21.5 MB，22,508,590 字节）。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.6.2.exe` —— 工作区外的发布副本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 

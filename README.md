@@ -9,7 +9,7 @@ Tela Desktop 是 [tela](https://github.com/sfumato-ai/tela) 推理引擎的 Wind
 `refmod` / `serve` / `quantize` 还没有 GUI（Spec 层能生成合法 argv）。工具页 `#/tools` 已有
 故事板编辑器，服务页 `#/soon/serve` 仍是占位页。
 
-- 当前版本：`0.6.0`
+- 当前版本：`0.6.2`
 - 平台：Windows 10/11 x64（仅 NVIDIA RTX 30/40/50 系，`sm_86` / `sm_89` / `sm_120` / `sm_121`）
 - 形态：单实例桌面进程，WebView2 窗口 + 本地 FastAPI，SPA 与 API 同源
 
