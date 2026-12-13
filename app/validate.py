@@ -1196,6 +1196,36 @@ def _rule_storyboard(
     # overlap with the notices (see ``dedupe_issues``).
     _clean, shot_issues = storyboard_payload(shots)
     issues.extend(shot_issues)
+    # Optional global refs are argv-level (``--ref`` next to ``--shots``), so a
+    # shot that names <Picture N> must stay inside that shared list. Only images
+    # get a <Picture N> label (videos are <Video K>, audio is <Audio N>); the
+    # regular picture-range rule only reads ``spec.prompt.text``, which is empty
+    # for a storyboard, so the per-shot scan has to live here.
+    picture_count = sum(
+        1 for ref in spec.get("refs") or [] if ref.get("kind") == "image"
+    )
+    for shot_index, shot in enumerate(shots):
+        text = str(shot.get("prompt") or "")
+        out_of_range: set[int] = set()
+        for match in PICTURE_RE.finditer(text):
+            # CPython refuses to parse integers beyond its digit limit; a huge
+            # placeholder in a shot prompt must not turn validation into a 500.
+            try:
+                picture = int(match.group(1))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if picture < 1 or picture > picture_count:
+                out_of_range.add(picture)
+        for picture in sorted(out_of_range):
+            _add(
+                issues,
+                "V30_STORYBOARD_PICTURE_RANGE",
+                30,
+                "block",
+                f"第 {shot_index + 1} 镜引用了 <Picture {picture}>，但只有 {picture_count} 个全局图片参考",
+                field=f"storyboard.shots.{shot_index}.prompt",
+                hint="在右侧「全局参考」里补充图片素材；视频参考用 <Video 1..K>，音频参考用 <Audio 1..N>。",
+            )
 
 
 def _rule_output_name(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:

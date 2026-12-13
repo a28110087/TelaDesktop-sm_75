@@ -188,6 +188,11 @@ class StoryboardImportPayload(BaseModel):
     path: str = ""
 
 
+class StoryboardExportPayload(BaseModel):
+    path: str = ""
+    shots: list[Any] = Field(default_factory=list)
+
+
 class MediaProbePayload(BaseModel):
     paths: list[str] = Field(default_factory=list)
 
@@ -278,6 +283,7 @@ def _status_for(code: str) -> int:
         # server fault: 400 with a message they can act on.
         "STORYBOARD_IMPORT_INVALID",
         "STORYBOARD_IMPORT_EMPTY",
+        "STORYBOARD_EXPORT_INVALID",
     }:
         return 400
     if code in {"MODEL_EXISTS"}:
@@ -1774,6 +1780,36 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def storyboards_import(payload: StoryboardImportPayload) -> dict[str, Any]:
         shots = await run_in_threadpool(_read_storyboard_import, payload.path)
         return {"shots": shots}
+
+    @app.post("/api/storyboards/export")
+    async def storyboards_export(payload: StoryboardExportPayload) -> dict[str, Any]:
+        """Write the board's bare shots array to a user-chosen ``.json`` path.
+
+        The browser's ``Blob`` + ``a.download`` route is unreliable inside
+        WebView2 (no visible download UI, and revoking the object URL on the
+        next tick can cancel it), so the editor uses the native save dialog and
+        lets the backend write the file, exactly like command-script export.
+        """
+        raw_path = str(payload.path or "").strip()
+        if not raw_path:
+            raise StoryboardError("缺少导出路径", "STORYBOARD_EXPORT_INVALID")
+        target = Path(os.path.expandvars(os.path.expanduser(raw_path)))
+        if target.suffix.lower() != ".json":
+            raise StoryboardError("导出文件扩展名必须是 .json", "STORYBOARD_EXPORT_INVALID")
+        if not target.parent.is_dir():
+            raise StoryboardError(f"目标目录不存在：{target.parent}", "STORYBOARD_EXPORT_INVALID")
+        shots, _issues = storyboard_payload(payload.shots)
+        if not shots:
+            raise StoryboardError("故事板没有镜头，无法导出", "STORYBOARD_EXPORT_INVALID")
+        try:
+            await run_in_threadpool(lambda: atomic_write_json(target, shots))
+        except OSError as exc:
+            raise StoryboardError(f"无法写入故事板文件：{exc}", "STORYBOARD_EXPORT_INVALID") from exc
+        try:
+            size_bytes = target.stat().st_size
+        except OSError:
+            size_bytes = 0
+        return {"ok": True, "path": str(target), "sizeBytes": size_bytes, "shots": len(shots)}
 
     @app.delete("/api/storyboards/{storyboard_id}")
     async def storyboards_delete(storyboard_id: str) -> dict[str, Any]:

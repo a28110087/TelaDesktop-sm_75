@@ -116,6 +116,7 @@ _RENDER_FLAGS = [
     "--name",
     "--pix-fmt",
     "--prompt",
+    "--ref",
     "--sampler",
     "--seed",
     "--shift",
@@ -1021,12 +1022,14 @@ def test_storyboard_job_runs_with_shots_and_writes_the_json(tmp_path: Path, fake
     spec = {
         "mode": "storyboard",
         "model": {"checkpoint": "h3.safetensors"},
+        "refs": [{"kind": "image", "path": "D:/refs/dama.png", "sizeExpr": "0.92mp"}],
         "output": {"dir": str(out_dir), "name": "board.mp4", "frames": 73},
         "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "a"}, {"prompt": "b", "frames": 22}]},
     }
     job = runner.submit(spec, title="板")
     argv = job["argv"]
     assert "--prompt" not in argv
+    assert argv[argv.index("--ref") + 1] == "D:/refs/dama.png:0.92mp"
     assert argv[argv.index("--shots") + 1].endswith("assets\\storyboard.json")
     payload = json.loads(
         (store.job_dir(job["id"]) / "assets" / "storyboard.json").read_text(encoding="utf-8")

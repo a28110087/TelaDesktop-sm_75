@@ -137,6 +137,7 @@ Clash 之类 TUN 代理的 fake-ip 默认池）与 `169.254.0.0/16`（DHCP 失�
 | `STORYBOARD_EMPTY` | 400 | 提交时没有镜头（`POST /api/storyboards/{id}/submit` 只判这一种；消息「故事板还没有镜头」，无 `detail`），或在入队阶段发现有镜头缺 `prompt` / 有其它 block 级镜头问题（`JobRunner.submit` 抛，`detail` 里带前三条阻断的 `code: message`） |
 | `STORYBOARD_IMPORT_INVALID` | 400 | 导入文件不存在、不是 `.json`、超过 2 MiB、非 UTF-8、不是合法 JSON，或既不是镜头数组也不是含 `shots` 数组的文档 |
 | `STORYBOARD_IMPORT_EMPTY` | 400 | 文件解析成功但没有一个可用镜头 |
+| `STORYBOARD_EXPORT_INVALID` | 400 | 导出路径为空、扩展名不是 `.json`、目标目录不存在、镜头为空，或写盘失败 |
 | `JOB_STORYBOARD_UNSUPPORTED` | 400 | 引擎不支持 `--shots`（`subcommands` 不含 `render`，或 `flags` 不含 `--shots`）。**注意今天没有代码直接抛它**：入队实际是被校验拦下的 `400 JOB_SPEC_BLOCKED`，其 `detail` 里带 `V30_STORYBOARD_UNSUPPORTED`；这个码保留在 `_status_for()` 的 400 映射里，供将来直接调用 |
 | `JOB_STORYBOARD_SHOT_INVALID` | — | **引擎侧诊断码**（不是 HTTP 错误码）：`run.log` 出现 `--shots: shot N is missing a string 'prompt'`。出现在任务详情 `error.code`，规则排在 `JOB_PATH_UNENCODABLE` / `JOB_MODEL_MISSING` 之后，避免被无关的路径或文件错误遮蔽 |
 | `JOB_SUBMIT_FAILED` | 400 | 任务记录已创建、但落盘镜头文件等提交后步骤失败；`submit()` 回滚该记录、失败策略与 ASCII 工作区后抛出 |
@@ -329,6 +330,13 @@ k·stepFrames/24 .. (k·stepFrames+windowFrames)/24 秒`），所以界面上的
 `schema` 为 `1`，文档里 `spec.mode` 恒为 `storyboard`、`spec.storyboard.source` 恒为 `inline`、
 `filePath` 恒为空——`save()` 先把镜头内联进 spec 再归一化，所以磁盘上的每一份都一定可渲染。
 
+`spec.refs` 是**可选的全板参考**（图片 / 视频 / 音频），保存时与普通 spec 一起归一化，渲染时作为
+全局 `--ref` 追加到唯一的 `--shots` 命令上：每个镜头共用同一组参考，不写进
+`<job_dir>/assets/storyboard.json`。镜头提示词里的 `<Picture N>` 按**图片**参考的先后编号
+（视频用 `<Video K>`、音频用 `<Audio N>`）；`V30_STORYBOARD_PICTURE_RANGE` 会对越界图片编号报 block
+（字段定位到 `storyboard.shots.<i>.prompt`）。`spec.audio.mode` 是整板播放模式，新建故事板的
+`default_spec("storyboard")` 默认 `generate`（生成语音）；已保存的 `none` / `forced` 不会被默认值改写。
+
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/storyboards` | 列表 `{ storyboards }`：`id` / `title` / `shotCount` / `createdAt` / `updatedAt`，按 `savedAtEpoch`（缺失时用 mtime）倒序；损坏或不合法 id 的文件直接跳过 |
@@ -336,15 +344,17 @@ k·stepFrames/24 .. (k·stepFrames+windowFrames)/24 秒`），所以界面上的
 | GET | `/api/storyboards/{id}` | 单个故事板 `{ storyboard }`：`id` / `title` / `shots` / `spec` / `shotCount` / `createdAt` / `updatedAt`；不存在或损坏 → `404 STORYBOARD_NOT_FOUND` |
 | POST | `/api/storyboards` | 新建 / 保存 `{ id?, title, shots, spec }` → `{ storyboard }`。`id` 为空就生成 `sb-YYYYMMDD-HHMMSS-mmm-NNN`；镜头超过 100 条直接截断；写盘前跑 `prepare_spec` |
 | POST | `/api/storyboards/import` | 导入 `{ path }` → `{ shots }`（已按引擎白名单清洗）。见下方「导入」 |
+| POST | `/api/storyboards/export` | 导出 `{ path, shots }` → `{ ok, path, sizeBytes, shots }`；用原生保存框选路径，后端写**裸镜头数组**。扩展名必须是 `.json`，空镜头 / 目录不存在 → `400 STORYBOARD_EXPORT_INVALID` |
 | DELETE | `/api/storyboards/{id}` | 删除 `{ ok, id }`；不存在 → `404 STORYBOARD_NOT_FOUND` |
 | POST | `/api/storyboards/preflight` | 只校验不入队 `{ spec }`，形状见下 |
 | POST | `/api/storyboards/{id}/submit` | 从磁盘读故事板并入队，返回 `{ job }`；没有镜头 → `400 STORYBOARD_EMPTY` |
 
-**真实路径数是 8 条**（`GET /api/storyboards`、`GET /api/storyboards/limits`、`GET /api/storyboards/{id}`、
-`POST /api/storyboards`、`POST /api/storyboards/import`、`DELETE /api/storyboards/{id}`、
-`POST /api/storyboards/preflight`、`POST /api/storyboards/{id}/submit`）。
-它们不是一个「7 个端点」的整齐集合：`limits` 与 `import` 是后补的两条
-（`limits` 让前端不必私藏一份镜头上限，`import` 让 `.json` 导入不必借用媒体白名单）。
+**真实路径数是 9 条**（`GET /api/storyboards`、`GET /api/storyboards/limits`、`GET /api/storyboards/{id}`、
+`POST /api/storyboards`、`POST /api/storyboards/import`、`POST /api/storyboards/export`、
+`DELETE /api/storyboards/{id}`、`POST /api/storyboards/preflight`、`POST /api/storyboards/{id}/submit`）。
+它们不是一个「7 个端点」的整齐集合：`limits` / `import` / `export` 是后补的三条
+（`limits` 让前端不必私藏一份镜头上限，`import` / `export` 让 `.json` 读写不必借用媒体白名单，
+也避开 WebView2 里不可靠的 `a.download`）。
 
 `preflight` 的响应：
 
@@ -379,7 +389,8 @@ k·stepFrames/24 .. (k·stepFrames+windowFrames)/24 秒`），所以界面上的
 **`--shots` 与 `--prompt` 互斥**（引擎原文：`--shots cannot be combined with --prompt`），所以：
 
 - 故事板的 argv 一律走 `build_storyboard_args()`（或按 mode 分派的 `build_spec_args()`），
-  只发一条 `--shots @<file>`，**绝不发 `--prompt` / `--prompt-neg`**。
+  只发一条 `--shots @<file>`，**绝不发 `--prompt` / `--prompt-neg`**。可选的全局参考走普通
+  `--ref`（在 `--shots` 之前），与提示词渲染共用同一个 `format_ref()`。
 - `build_args(prompt_path=None)` 也支持不发提示词文件，但故事板路径应当用专用构造器，避免两处漂移。
 - `POST /api/command/export` 与 `command.preview_command()` 都按 mode 分支：故事板导出会在脚本旁
   写出 `<stem>.storyboard.json`，脚本里是同一条 `--shots @…`；有阻断镜头时拒绝导出而不是产出

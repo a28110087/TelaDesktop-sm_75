@@ -312,4 +312,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ path }),
     }),
+  exportStoryboard: (path: string, shots: StoryboardShot[]) =>
+    request<{ ok: boolean; path: string; sizeBytes: number; shots: number }>("/api/storyboards/export", {
+      method: "POST",
+      body: JSON.stringify({ path, shots }),
+    }),
 };

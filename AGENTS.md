@@ -24,12 +24,12 @@
   - **M2 资产与体验**：`#/assets` 模型扫描与缺失提示、引擎互斥（有任务运行时 409）、显存/耗时预估、批量 seed、任务通知、阻止休眠、记住上次页面、`.ps1`/`.bat` 命令导出。
   - **M3 下载中心**：清单驱动的模型下载（Range 续传 / 并发 2 / 暂停 / 镜像切换）、ComfyUI 目录只读复用、模型文件导入 / 删除（回收站）/ 移动 / 缓存清理。
   - **M4 模式与批量**：输出文件名模板（规则 29）、批量矩阵（seed × 步数 × 采样器 × 尺寸 × CFG，上限 50）、逐 job 失败策略、队列导入导出、配方库与 5 个内置示例、`#/presets` 页、按模式的空素材引导。
-  - **M5 故事板（已交付，`0.6.0`，`0.6.1` 补 LoRA / 步数 / 画幅）**：`#/tools` 工具页（故事板可用；RefMod 标「下一阶段」、局部重绘·FaceFix 标「后续」，均为禁用占位）+ `#/tools/storyboard/<id>` 全页编辑器（镜头卡片 / 时间轴 / 三种时长模式 / 导入导出 `storyboard.json` / 整板一次渲染）、规则 **30**（`V30`，规则总数 29 → 30）、`app/tools.py` 的 `StoryboardStore`（`config/storyboards/<id>.json`）、8 条 `/api/storyboards*` 端点。**不做镜间首尾帧串接**（引擎 0.5.18 不认 `prev`）。
+  - **M5 故事板（已交付，`0.6.0`，`0.6.1` 补 LoRA / 步数 / 画幅，后续补全局参考 / 语音模式）**：`#/tools` 工具页（故事板可用；RefMod 标「下一阶段」、局部重绘·FaceFix 标「后续」，均为禁用占位）+ `#/tools/storyboard/<id>` 全页编辑器（镜头卡片 / 时间轴 / 三种时长模式 / 可选全局参考 `--ref` / 语音模式默认 `generate` / 导入导出 `storyboard.json` / 整板一次渲染）、规则 **30**（`V30`，规则总数 29 → 30）、`app/tools.py` 的 `StoryboardStore`（`config/storyboards/<id>.json`）、9 条 `/api/storyboards*` 端点。**不做镜间首尾帧串接**（引擎 0.5.18 不认 `prev`）。
   - 仍未做：`tela serve` 控制台（`#/soon/serve`）、RefMod 向导（顺延到下一个里程碑）、局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入。
-- 验证状态（最近一次，`0.6.1`，2026-12-12）：`pytest` **781 passed**、`tsc --noEmit` 通过（0 退出码）、`pnpm build` 通过（`index-DdpPoMNx.js` 591.23 kB / `index-DXUoHwL4.css` 74.76 kB）、`build.ps1 -SkipWeb` 打包 + 冒烟通过（44.9 MB / 21.5 MB，22,502,329 字节）。**打包产物 headless 实测**：八条 `/api/storyboards*` 端点全部正常（`limits` = `maxShots 100` / `defaultFrames 73`，`preflight` 的 `totalFrames 146` + `frameMode "sum"`，建板 / 列表 / 导入 / 删除均 200）。真实引擎（tela 0.5.18）跑通中文素材 + 中文输出目录出片，并复现/修复了输出目录枚举导致的 Win32 1113（见 §9）；另用 0.5.19 复现并兜住了它的 `activeCodePage` 缺陷（`app/nvsmi.py`，见 §9）。**故事板真机验证发现 0.5.18 的 `--shots` 还有第三条 1113（中文镜头提示词，按文本确定性地触发），应用侧修不了，已单列 `JOB_SHOTS_PROMPT_CODEPAGE` 并写进 §9**。沙箱里怎么跑见 §8。
-- 产物（最近一次打包：2026-12-12 22:56，**`0.6.1`**；`-SkipWeb`，未内置引擎；含 `0.6.0` 的全部修复，外加作品库首次进入自动扫描、故事板 LoRA / 采样步数 / 画幅比例 / 分辨率、引擎版本改为读运行时）：
+- 验证状态（最近一次，`0.6.1`，2026-12-13）：`pytest` **790 passed**、`tsc --noEmit` 通过（0 退出码）、Vite build 通过（`index-CQzuxRo8.js` 594.86 kB / `index-Iz6V7l5a.css` 74.93 kB）、`build.ps1` 完整打包 + 冒烟通过（44.9 MB / 21.5 MB，22,506,320 字节）。**打包产物 headless 实测**：故事板 preflight 接受 `spec.refs` 并返回 `V30_STORYBOARD_PICTURE_RANGE`（字段 `storyboard.shots.0.prompt`）；无 audio 字段时默认 `generate`，显式 `none` 保持 `none`；`POST /api/storyboards/export` 成功写出裸镜头数组（82 字节样例，返回真实路径 / `shots` / `sizeBytes`）。真实引擎（tela 0.5.18）跑通中文素材 + 中文输出目录出片，并复现/修复了输出目录枚举导致的 Win32 1113（见 §9）；另用 0.5.19 复现并兜住了它的 `activeCodePage` 缺陷（`app/nvsmi.py`，见 §9）。**故事板真机验证发现 0.5.18 的 `--shots` 还有第三条 1113（中文镜头提示词，按文本确定性地触发），应用侧修不了，已单列 `JOB_SHOTS_PROMPT_CODEPAGE` 并写进 §9**。沙箱里怎么跑见 §8。
+- 产物（最近一次打包：2026-12-13 10:28，**`0.6.1`**；完整构建、未内置引擎；含故事板全局参考、四种语音模式、原生保存框导出与右侧面板加宽）：
   - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（44.9 MB，FileVersion/ProductVersion 均为 `0.6.1`）。
-  - `dist\TelaDesktop-Setup-0.6.1.exe` —— NSIS 安装包（21.5 MB，22,502,329 字节）。
+  - `dist\TelaDesktop-Setup-0.6.1.exe` —— NSIS 安装包（21.5 MB，22,506,320 字节）。
   - `F:\TelaStudio-发布\TelaDesktop-Setup-0.6.1.exe` —— 工作区外的发布副本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
@@ -95,8 +95,8 @@ web/                     React + TypeScript 前端
   src/pages/             Overview / Generate（工作台）/ Queue（队列）/ Library（作品库）/ Assets（模型资产）/ Presets（配方库）/ Tools（工具页）/ Storyboard（故事板编辑器）/ Settings / Soon 占位
   src/pages/Presets.tsx  配方库页：内置示例 + 用户配方列表，加载 / 删除
   src/pages/Tools.tsx    工具页：故事板卡片 + 最近列表；RefMod（下一阶段）/ 局部重绘·FaceFix（后续）禁用占位
-  src/pages/Storyboard.tsx  故事板编辑器：镜头列表 + 时间轴 + 模型卡，防抖预检与自动保存
-  src/components/storyboard/  ShotCard、ShotList、Timeline、StoryboardBar、ModelCard
+  src/pages/Storyboard.tsx  故事板编辑器：镜头列表 + 时间轴 + 模型卡 + 全局参考，防抖预检与自动保存
+  src/components/storyboard/  ShotCard、ShotList、Timeline、StoryboardBar、ModelCard、AudioCard
   src/components/library/ 作品卡片、媒体预览（图片/视频/回退提示）
   src/components/        AppShell、Sidebar、TopBar、Toaster、设置分区
   src/components/workbench/  模式选择器、素材槽、提示词编辑器、参数面板、IssueList、命令预览、草稿条
@@ -403,7 +403,7 @@ $env:PYTHONPATH=".tmp"; python -m pytest -q -p aclfix --basetemp .tmp\pt
 - **`pnpm build` 在沙箱里跑不了**：Vite/esbuild 要 spawn 子进程并捕获管道，直接 `spawn EPERM`（`--configLoader runner` 也走 `exec`）。这是沙箱边界不是代码问题，需要完整权限环境。
 - 不需要 GPU、真实 600 MB 引擎或网络。
 - `tests/conftest.py` 用 `make_engine_zip()` 生成带假 `tela.exe` 的 release 结构；monkeypatch `run_capture`，让 `--version` 读取假 exe 里的版本标记。
-- 当前覆盖：安装/升级/单备份回滚/删除保护/外部只读、zip 路径穿越与符号链接、设置深合并、API 鉴权、bootstrap 形状、诊断 zip、SPA 托管、SSE 重放、缓存复用、失败保留缓存、移动锁重试；M1-A 另含 Spec 归一化/恶意输入防护、模型扫描、命令构建与预览、校验规则、Spec/模型/校验/命令 API；M1-B 另含草稿存储（id 校验、体积上限、损坏容忍、往返）、媒体探测（PNG/JPEG/GIF/BMP 头解析、缺失/未知类型）、预览白名单（允许根、原生选择记忆、跨根拒绝、草稿引用回灌）、草稿与媒体 API；M1-C 另含进度解析（step/frame/百分比、不伪造、不越界）、失败诊断（9 类映射 + 未知回退 + 取消退出码）、任务存储（快照/日志序号/分页/恢复/索引重建/同秒排序/并发读写不 404/UTC 耗时）、JobRunner（成功/OOM/参数错/取消/排队取消/串行/缺引擎/重试/阻断/事件/关闭清理）、jobs API（形状/鉴权/校验 400/取消 409/重试新 id）；M1-D 另含作品库存储（增量扫描/幂等/隐藏文件跳过/缺失清理/收藏标签/搜索/删除语义/旁车/spec 往返/路径白名单）、files API（Range 206、缩略图缓存命中、非图片 415、越权 403）、library API（列表/详情/收藏/删除/spec 归一化与 409）；M2 另含显存/耗时预估（帧数/步数/分辨率/精度的单调性与上限分级、畸形输入回退）、批量 seed（序列/上限夹取/阻断整批拒绝/缺少 spec）、引擎互斥（运行中 409、结束后放行）；M4 另含模板替换与文件名安全校验、批量矩阵展开（seed-major 顺序 / 轴夹取 / 独立深拷贝 / 上限与非法轴两种错误码）、队列导入导出（schema 校验 / 往返 / 跳过坏 spec）、配方库（内置只读 / 损坏容忍 / 归一化落盘）、逐 job 失败策略（stop 取消同批 / 不误伤手动任务 / 已取消的任务不启动引擎）；M5 另含 `--shots` 时 argv 不含 `--prompt` / `--prompt-neg`、`build_storyboard_args` 黄金 argv、`storyboard_payload` 白名单与 `prev` 丢弃、`StoryboardStore` 往返/损坏容忍/id 校验/超体积/排序、`V30` 各分支、8 条故事板端点与 `import` 格式校验、`preflight` 求和估算、整板入队写出 `assets/storyboard.json`；不支持硬件（issue #1：`V01`/`V02`/`V26` 不带 `field`、`estimate` 降级为 `block`、`/api/engine/install` 的 release 与 zip 两条路径都 400 `ENGINE_GPU_UNSUPPORTED` 且 install 状态仍为 `idle`、`/api/validate` 在 block 机器上不报 `ok`）。
+- 当前覆盖：安装/升级/单备份回滚/删除保护/外部只读、zip 路径穿越与符号链接、设置深合并、API 鉴权、bootstrap 形状、诊断 zip、SPA 托管、SSE 重放、缓存复用、失败保留缓存、移动锁重试；M1-A 另含 Spec 归一化/恶意输入防护、模型扫描、命令构建与预览、校验规则、Spec/模型/校验/命令 API；M1-B 另含草稿存储（id 校验、体积上限、损坏容忍、往返）、媒体探测（PNG/JPEG/GIF/BMP 头解析、缺失/未知类型）、预览白名单（允许根、原生选择记忆、跨根拒绝、草稿引用回灌）、草稿与媒体 API；M1-C 另含进度解析（step/frame/百分比、不伪造、不越界）、失败诊断（9 类映射 + 未知回退 + 取消退出码）、任务存储（快照/日志序号/分页/恢复/索引重建/同秒排序/并发读写不 404/UTC 耗时）、JobRunner（成功/OOM/参数错/取消/排队取消/串行/缺引擎/重试/阻断/事件/关闭清理）、jobs API（形状/鉴权/校验 400/取消 409/重试新 id）；M1-D 另含作品库存储（增量扫描/幂等/隐藏文件跳过/缺失清理/收藏标签/搜索/删除语义/旁车/spec 往返/路径白名单）、files API（Range 206、缩略图缓存命中、非图片 415、越权 403）、library API（列表/详情/收藏/删除/spec 归一化与 409）；M2 另含显存/耗时预估（帧数/步数/分辨率/精度的单调性与上限分级、畸形输入回退）、批量 seed（序列/上限夹取/阻断整批拒绝/缺少 spec）、引擎互斥（运行中 409、结束后放行）；M4 另含模板替换与文件名安全校验、批量矩阵展开（seed-major 顺序 / 轴夹取 / 独立深拷贝 / 上限与非法轴两种错误码）、队列导入导出（schema 校验 / 往返 / 跳过坏 spec）、配方库（内置只读 / 损坏容忍 / 归一化落盘）、逐 job 失败策略（stop 取消同批 / 不误伤手动任务 / 已取消的任务不启动引擎）；M5 另含 `--shots` 时 argv 不含 `--prompt` / `--prompt-neg`、`build_storyboard_args` 黄金 argv、`storyboard_payload` 白名单与 `prev` 丢弃、`StoryboardStore` 往返/损坏容忍/id 校验/超体积/排序、`V30` 各分支、9 条故事板端点（含 `export` 原生保存框写盘）与 `import` 格式校验、`preflight` 求和估算、整板入队写出 `assets/storyboard.json`、全局参考 `--ref` 与 `<Picture N>` 越界校验；不支持硬件（issue #1：`V01`/`V02`/`V26` 不带 `field`、`estimate` 降级为 `block`、`/api/engine/install` 的 release 与 zip 两条路径都 400 `ENGINE_GPU_UNSUPPORTED` 且 install 状态仍为 `idle`、`/api/validate` 在 block 机器上不报 `ok`）。
 
 改引擎安装逻辑时，至少补：
 
@@ -510,6 +510,18 @@ pnpm build
 - **`/api/queue/export` 必须逐 job 回填 spec**：`JobStore.list()` 用 `include_spec=False`，列表里没有 `spec` 键；直接拼导出会得到空队列并抛 `QUEUE_EMPTY`（404）。导入时**单条坏 spec 跳过而非整批失败**，坏的进 `skipped`；只有文件格式本身不对（非 `schema: 1`、`jobs` 空、超过 50）才抛 `QUEUE_IMPORT_INVALID`。
 - **配方落盘前走 `prepare_spec`**（与草稿一致），所以存下的配方一定可渲染。内置示例按 id 前缀 `example:` 判只读，写/删报 `PRESET_BUILTIN_READONLY`（409）；示例 spec 返回前深拷贝，调用方改不到模块级常量。前端保存入口还要自己挡 `example:` 前缀——`DRAFT_ID_RE` 允许冒号，不挡会白点一下再吃 409。
 - **长视频分窗必须每窗一段提示词**：`||` 段数 ≠ 窗口数时引擎把整段脚本喂给每个窗口，成片就是重复画面；而**单段提示词时引擎不打印任何警告**（最危险的是静默路径）。规则 `V28_WINDOW_PROMPT_BEATS`（warn）用 `1 + ceil((frames-W)/(W-O))` 算窗口数，工作台把这条显示在提示词卡片里。
+- **故事板可选的全局参考**：`spec.refs` 在 storyboard 模式下原样保留，`build_storyboard_args()`
+  会按普通 `--ref` 发在 `--shots` 之前——引擎 0.5.18 接受这个组合，参考对每个镜头共用。
+  它们**不写进** `<job_dir>/assets/storyboard.json`（那是裸镜头数组），导出的 `storyboard.json`
+  也不含参考，命令行需要自己补 `--ref`。前端复用 `AssetSlots` 的 `variant="block"`，新增素材时
+  通过 `getLatestSpec` 读故事板自己的最新 spec（不能读工作台的 Zustand）；自动保存的签名必须包含
+  `refs`，否则加参考不会变脏。镜头提示词的 `<Picture N>` 越界由
+  `V30_STORYBOARD_PICTURE_RANGE` 阻断（只有图片占 Picture 编号，视频 / 音频分别是
+  `<Video K>` / `<Audio N>`），实现见 `validate._rule_storyboard`。
+  语音走整板 `spec.audio.mode`，`default_spec("storyboard")` 默认 `generate`；前端「语音」卡与视频生成
+  一致提供 `generate` / `forced` / `file` / `none`，`file` 用 `PathPicker` 写 `spec.audio.path`；
+  自动保存签名必须同时包含 `mode` 与 `path`。**已保存的 audio 字段必须原样保留**，不要让默认值
+  覆盖老板的 `none`。
 - **故事板：`build_args` 与 `--shots` 互斥**：tela 明确拒绝 `--shots` 与 `--prompt` 同时出现
   （`--shots cannot be combined with --prompt`）。所以故事板渲染必须走 `build_storyboard_args()`
   （或按 mode 分派的 `build_spec_args()`），**绝不能在 `--shots` 旁边再发 `--prompt` / `--prompt-neg`**；

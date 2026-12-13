@@ -601,6 +601,32 @@ def test_storyboard_preflight_sums_frames_and_reports_issues(app_env) -> None:
     assert "issues" in payload and "estimate" in payload
 
 
+def test_storyboard_preflight_carries_global_refs_and_checks_shot_refs(app_env) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    spec = {
+        **SHOTS_SPEC,
+        "refs": [{"kind": "image", "path": "D:/refs/dama.png", "sizeExpr": "0.92mp"}],
+        "storyboard": {
+            "source": "inline",
+            "filePath": "",
+            "shots": [{"prompt": "The woman from <Picture 1> waves."}],
+        },
+    }
+    payload = client.post("/api/storyboards/preflight", json={"spec": spec}).json()
+    assert payload["spec"]["refs"] == [
+        {"id": "r1", "kind": "image", "path": "D:/refs/dama.png", "sizeExpr": "0.92mp"}
+    ]
+    assert not any(item["code"] == "V30_STORYBOARD_PICTURE_RANGE" for item in payload["issues"])
+
+    out_of_range = {
+        **spec,
+        "storyboard": {"source": "inline", "filePath": "", "shots": [{"prompt": "Use <Picture 2>."}]},
+    }
+    payload = client.post("/api/storyboards/preflight", json={"spec": out_of_range}).json()
+    assert any(item["code"] == "V30_STORYBOARD_PICTURE_RANGE" for item in payload["issues"])
+
+
 def test_storyboard_preflight_flags_an_empty_board(app_env) -> None:
     client, _ctx, _tmp = app_env
     client.get("/")
@@ -664,4 +690,52 @@ def test_storyboard_import_rejects_a_non_array_payload(app_env, tmp_path) -> Non
     source.write_text('{"nope": 1}', encoding="utf-8")
     response = client.post("/api/storyboards/import", json={"path": str(source)})
     assert response.status_code == 400
+
+
+def test_storyboard_export_writes_the_bare_shots_array(app_env, tmp_path) -> None:
+    import json
+
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    target = tmp_path / "exported.json"
+    response = client.post(
+        "/api/storyboards/export",
+        json={
+            "path": str(target),
+            "shots": [{"prompt": "a", "prev": True}, {"prompt": "b", "frames": 22}],
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert body["path"] == str(target)
+    assert body["shots"] == 2
+    assert body["sizeBytes"] == target.stat().st_size
+    # Like the CLI export, unsupported per-shot keys are dropped.
+    assert json.loads(target.read_text(encoding="utf-8")) == [
+        {"prompt": "a"},
+        {"prompt": "b", "frames": 22},
+    ]
+
+
+def test_storyboard_export_rejects_bad_paths_and_empty_boards(app_env, tmp_path) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    wrong_ext = client.post(
+        "/api/storyboards/export",
+        json={"path": str(tmp_path / "board.txt"), "shots": [{"prompt": "a"}]},
+    )
+    assert wrong_ext.status_code == 400
+    assert wrong_ext.json()["error"]["code"] == "STORYBOARD_EXPORT_INVALID"
+
+    missing_dir = client.post(
+        "/api/storyboards/export",
+        json={"path": str(tmp_path / "nope" / "board.json"), "shots": [{"prompt": "a"}]},
+    )
+    assert missing_dir.status_code == 400
+    assert missing_dir.json()["error"]["code"] == "STORYBOARD_EXPORT_INVALID"
+
+    empty = client.post("/api/storyboards/export", json={"path": str(tmp_path / "empty.json"), "shots": []})
+    assert empty.status_code == 400
+    assert empty.json()["error"]["code"] == "STORYBOARD_EXPORT_INVALID"
 

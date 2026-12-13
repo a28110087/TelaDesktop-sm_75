@@ -575,6 +575,11 @@ def default_spec(mode: str = DEFAULT_MODE) -> dict[str, Any]:
         spec["memory"] = {"windowFrames": 141, "windowOverlap": 39, "windowBlend": "warmup:4:5"}
         spec["audio"] = {"mode": "generate", "path": ""}
         spec["quant"] = {"dit": "w4a8"}
+    elif mode == "storyboard":
+        # A storyboard is a dialogue-heavy format too; generated speech is the
+        # useful default, matching the other video modes. Existing boards keep
+        # their saved ``audio.mode`` (``none`` / ``forced`` included).
+        spec["audio"] = {"mode": "generate", "path": ""}
     _apply_output_geometry(spec["output"])
     return spec
 

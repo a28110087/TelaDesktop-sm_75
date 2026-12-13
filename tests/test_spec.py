@@ -74,6 +74,20 @@ def test_default_mode_is_multi_reference_and_normalizes_from_empty() -> None:
     assert prepared["mode"] == DEFAULT_MODE
 
 
+def test_storyboard_defaults_to_generated_speech() -> None:
+    """New boards should generate speech; an explicit saved mode still wins."""
+    from app.spec import default_spec, prepare_spec
+
+    assert default_spec("storyboard")["audio"]["mode"] == "generate"
+
+    prepared, _issues = prepare_spec({"mode": "storyboard"})
+    assert prepared["audio"]["mode"] == "generate"
+
+    # An existing board / user choice must not be overwritten by the new default.
+    kept, _issues = prepare_spec({"mode": "storyboard", "audio": {"mode": "none"}})
+    assert kept["audio"]["mode"] == "none"
+
+
 def test_every_mode_declares_which_material_slots_it_uses() -> None:
     """The workbench hides slots a mode does not consume, so ``inputs`` must be
     present for all modes and only name slots the UI knows how to render.

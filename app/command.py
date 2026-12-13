@@ -217,6 +217,9 @@ def _render_argv(
     _add(argv, "--dwd-adapter", model.get("dwdAdapter"))
     _add(argv, "--image-vae", model.get("imageVae"))
 
+    # Global refs also apply to ``--shots``: tela falls back to the CLI refs for
+    # every shot without its own per-shot ``ref``, which is how the storyboard's
+    # optional board-wide references reach each shot.
     for ref in spec.get("refs") or []:
         token = format_ref(ref)
         if token:

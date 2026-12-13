@@ -819,6 +819,65 @@ def test_storyboard_unknown_capabilities_do_not_block() -> None:
     assert not any(i["code"] == "V30_STORYBOARD_UNSUPPORTED" for i in issues)
 
 
+def test_storyboard_shot_picture_refs_must_fit_the_global_refs() -> None:
+    from app.validate import validate_spec
+
+    spec = _storyboard(
+        refs=[{"kind": "image", "path": "D:/refs/dama.png"}],
+        storyboard={
+            "shots": [
+                {"prompt": "The woman from <Picture 1> walks in."},
+                {"prompt": "The prop from <Picture 2> is on the table."},
+            ]
+        },
+    )
+    hits = [i for i in validate_spec(spec) if i["code"] == "V30_STORYBOARD_PICTURE_RANGE"]
+    assert len(hits) == 1
+    assert hits[0]["level"] == "block"
+    assert hits[0]["field"] == "storyboard.shots.1.prompt"
+    assert "<Picture 2>" in hits[0]["message"]
+
+
+def test_storyboard_picture_refs_count_images_not_videos_or_audio() -> None:
+    from app.validate import validate_spec
+
+    spec = _storyboard(
+        refs=[
+            {"kind": "image", "path": "D:/refs/dama.png"},
+            {"kind": "video", "path": "D:/refs/room.mp4"},
+            {"kind": "audio", "path": "D:/refs/voice.wav"},
+        ],
+        storyboard={"shots": [{"prompt": "Use <Picture 1>, <Video 1>, and <Audio 1>."}]},
+    )
+    codes = {i["code"] for i in validate_spec(spec)}
+    assert "V30_STORYBOARD_PICTURE_RANGE" not in codes
+
+    # Videos get <Video K>, not <Picture N>, so only the one image is a valid
+    # <Picture> slot even though the board carries three references.
+    spec = _storyboard(
+        refs=[
+            {"kind": "image", "path": "D:/refs/dama.png"},
+            {"kind": "video", "path": "D:/refs/room.mp4"},
+            {"kind": "audio", "path": "D:/refs/voice.wav"},
+        ],
+        storyboard={"shots": [{"prompt": "Use <Picture 2>."}]},
+    )
+    assert any(
+        i["code"] == "V30_STORYBOARD_PICTURE_RANGE" for i in validate_spec(spec)
+    )
+
+
+def test_storyboard_picture_range_does_not_crash_on_absurd_numbers() -> None:
+    from app.validate import validate_spec
+
+    spec = _storyboard(
+        refs=[{"kind": "image", "path": "D:/refs/dama.png"}],
+        storyboard={"shots": [{"prompt": "Use <Picture " + "9" * 5000 + ">."}]},
+    )
+    # Parsing an int that large raises; validation must skip it instead of 500.
+    assert isinstance(validate_spec(spec), list)
+
+
 def test_storyboard_totals_sum_shot_lengths() -> None:
     from app.spec import prepare_spec
     from app.validate import storyboard_totals

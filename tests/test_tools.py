@@ -162,6 +162,32 @@ def test_oversized_title_is_rejected(tmp_path: Path) -> None:
     assert store.list() == []
 
 
+def test_save_keeps_optional_global_refs(tmp_path: Path) -> None:
+    """Global refs are part of the board's spec, not the shots array.
+
+    They have to survive the normalize-before-write step so a board reopened
+    from disk still renders with its ``--ref`` arguments.
+    """
+    store = _store(tmp_path)
+    saved = store.save(
+        None,
+        "refs",
+        _shots("The woman from <Picture 1>."),
+        {
+            "refs": [
+                {"kind": "image", "path": "D:/refs/dama.png", "sizeExpr": "0.92mp"},
+                {"kind": "video", "path": "D:/refs/room.mp4"},
+            ]
+        },
+    )
+    loaded = store.load(saved["id"])["spec"]
+    assert loaded["refs"] == [
+        {"id": "r1", "kind": "image", "path": "D:/refs/dama.png", "sizeExpr": "0.92mp"},
+        {"id": "r2", "kind": "video", "path": "D:/refs/room.mp4"},
+    ]
+    assert loaded["storyboard"]["shots"] == _shots("The woman from <Picture 1>.")
+
+
 def test_save_forces_storyboard_mode(tmp_path: Path) -> None:
     store = _store(tmp_path)
     saved = store.save(None, "t", _shots("a"), {"mode": "t2v"})

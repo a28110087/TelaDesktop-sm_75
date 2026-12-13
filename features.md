@@ -269,6 +269,8 @@ app/
 > **实现现状（2026-12-12，`0.6.0`）**：G 部分已交付主体——`#/tools/storyboard/<id>` 有真实的镜头编辑器
 > （卡片列表、时间轴、每镜 `prompt` / `frames` / `seconds` / `seed` / `prompt_neg`、导入导出
 > `storyboard.json`、整板一次渲染、规则 `V30`），存储为 `config/storyboards/<id>.json`。
+> `0.6.1` 补了 LoRA / 步数 / 画幅；**可选全局参考**（`spec.refs` → 全局 `--ref`，每镜共用）
+> 已支持，镜头提示词的 `<Picture N>` 越界由 `V30_STORYBOARD_PICTURE_RANGE` 阻断。
 > **仍未做**：拖拽排序（只有上移/下移）、镜间首尾帧串接（`prev` 是引擎 0.5.18 的未知选项，G04 不可实现）、
 > 内置示例、按镜头聚合进度与失败定位（引擎只按窗口计数）。
 
@@ -278,8 +280,10 @@ app/
 | G02 | 每镜字段 | P1 | **已交付**：`prompt` / `frames` 或 `seconds` / `seed` / `prompt_neg`（引擎白名单，其余键丢弃）；帧数 17k+5 网格校验；亚秒时长按 24 fps 精确往返 |
 | G03 | 视觉时间轴 | P1 | **已交付**：横向卡片，宽度按帧数，悬停显示时间区间 |
 | G04 | 首尾帧串接 | P1 | **不做**：引擎 0.5.18 把 `prev` 当作未知选项直接拒绝，各镜独立生成；编辑器明确标注「不做串接」 |
-| G05 | 导入导出 | P1 | **已交付**：`storyboard.json` 双向；兼容裸数组或 `{"shots":[…]}`；导入走原生选择框，仅 `.json`、≤2 MiB。**未做**内置示例 |
+| G05 | 导入导出 | P1 | **已交付**：`storyboard.json` 双向；兼容裸数组或 `{"shots":[…]}`；导入走原生选择框，仅 `.json`、≤2 MiB；导出走原生保存框 + 后端写盘（避开 WebView2 的 `a.download` 无响应），写出裸镜头数组。**未做**内置示例 |
 | G06 | 整体渲染 | P1 | **已交付**：生成一条 `--shots @storyboard.json`，整板占**一个** job；模型卡支持 checkpoint / preset / **LoRA 列表**，「采样与画幅」卡支持**步数 / 画幅比例 / 分辨率预算**（宽高按比例×MP 推导）。**未做**按镜头聚合进度（引擎只按窗口计数），失败只能靠 `JOB_STORYBOARD_SHOT_INVALID` 指出第几镜 |
+| G07 | 全局参考 | P1 | **已交付**：右侧「全局参考（可选）」卡片，按顺序添加图片/视频/音频并可写尺寸修饰；作为全局 `--ref` 追加到整板命令，每镜共用，不写进 `storyboard.json`。镜头 `<Picture N>` 越界（按图片参考数）由 `V30_STORYBOARD_PICTURE_RANGE` 阻断。参考为空不阻断 |
+| G08 | 语音模式 | P1 | **已交付**：右侧「语音」卡选择整板 `--audio`，与视频生成保持一致：`generate` / `forced` / `file`（带文件选择框）/ `none`；新建故事板默认 `generate`。模式与 `file` 路径都参与自动保存脏判定 |
 
 ### H. 局部重绘 / FaceFix
 
@@ -387,7 +391,7 @@ app/
 | 27 | 引擎版本不支持所选 flag | 阻断 | 能力探测结果 + 升级/替换建议 |
 | 28 | 分窗渲染时提示词段数（`\|\|`）与窗口数不一致 | 警告 | 每窗一段；单段会被每个窗口整段重绘，成片出现重复画面 |
 | 29 | 输出文件名（`output.name` / `output.nameTemplate`）渲染结果不可用：为空、含 `..` / 路径分隔符 / 控制字符，或撞上 Windows 保留设备名（`con`、`nul` 等） | 阻断 | 定位到 `output.nameTemplate`；可用占位符 `{mode}` `{seed}` `{steps}` `{frames}` `{size}` `{sampler}` |
-| 30 | 故事板：没有镜头（`V30_STORYBOARD_SHOTS`）、当前引擎不支持 `--shots`（`V30_STORYBOARD_UNSUPPORTED`），以及逐镜检查——某镜提示词为空、`frames` 不在 `17k+5` 网格、同时给了 `frames` 与 `seconds`、字段不被引擎支持（`prev` 等被丢弃） | 阻断 / 警告 / 提示 | 定位到 `storyboard` 或 `storyboard.shots.<i>.*`；帧数一键吸附到 `1 + 17k`；镜头只接受 `prompt` / `frames` / `seconds` / `seed` / `prompt_neg` |
+| 30 | 故事板：没有镜头（`V30_STORYBOARD_SHOTS`）、当前引擎不支持 `--shots`（`V30_STORYBOARD_UNSUPPORTED`）、某镜 `<Picture N>` 超出全局图片参考数（`V30_STORYBOARD_PICTURE_RANGE`），以及逐镜检查——某镜提示词为空、`frames` 不在 `17k+5` 网格、同时给了 `frames` 与 `seconds`、字段不被引擎支持（`prev` 等被丢弃） | 阻断 / 警告 / 提示 | 定位到 `storyboard` 或 `storyboard.shots.<i>.*`；帧数一键吸附到 `1 + 17k`；镜头只接受 `prompt` / `frames` / `seconds` / `seed` / `prompt_neg` |
 
 ---
 

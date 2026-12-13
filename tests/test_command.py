@@ -254,8 +254,37 @@ def test_storyboard_argv_drops_prompt_and_adds_shots() -> None:
     assert args[0] == "render"
     assert "--prompt" not in args
     assert "--prompt-neg" not in args
+    assert args[args.index("--audio") + 1] == "generate"
     assert args[args.index("--shots") + 1] == "@D:/jobs/1/assets/storyboard.json"
     assert args[-2:] == ["-o", "D:/out/story.mp4"]
+
+
+def test_storyboard_argv_carries_optional_global_refs() -> None:
+    """Global refs are argv-level: ``--ref`` next to ``--shots``, never a prompt."""
+    from app.command import build_storyboard_args
+
+    spec, _ = prepare_spec(
+        {
+            "mode": "storyboard",
+            "model": {"checkpoint": "minimax_h3_ref2va_int4.safetensors"},
+            "refs": [
+                {"kind": "image", "path": "D:/refs/dama.png", "sizeExpr": "0.92mp"},
+                {"kind": "video", "path": "D:/refs/room.mp4"},
+            ],
+            "output": {"dir": "D:/out", "frames": 73, "seed": 7},
+            "storyboard": {"shots": [{"prompt": "The woman from <Picture 1> walks in."}]},
+        }
+    )
+    args = build_storyboard_args(
+        spec,
+        storyboard_path="D:/jobs/1/assets/storyboard.json",
+        output_path="D:/out/story.mp4",
+    )
+    refs = [args[index + 1] for index, item in enumerate(args) if item == "--ref"]
+    assert refs == ["D:/refs/dama.png:0.92mp", "D:/refs/room.mp4"]
+    assert args.index("--ref") < args.index("--shots")
+    assert "--prompt" not in args
+    assert "--prompt-neg" not in args
 
 
 def test_build_spec_args_ignores_a_stale_file_path_for_inline_storyboards() -> None:

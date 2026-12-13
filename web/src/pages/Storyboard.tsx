@@ -12,6 +12,7 @@ import {
 } from "../lib/queries";
 import { storyboardHash } from "../lib/router";
 import { applyFix, formatFrames, isFrameGridValid, mergeServerFixes } from "../lib/spec";
+import { bytes } from "../lib/format";
 import type { Spec, SpecIssue, Storyboard, StoryboardShot } from "../lib/types";
 import { toast } from "../stores/toasts";
 import {
@@ -26,7 +27,9 @@ import {
   usePageMeta,
 } from "../components/ui";
 import { IssueList } from "../components/workbench/IssueList";
+import { AssetSlots } from "../components/workbench/AssetSlots";
 import { ModelCard, diffusionOptions } from "../components/storyboard/ModelCard";
+import { AudioCard } from "../components/storyboard/AudioCard";
 import { RenderCard } from "../components/storyboard/RenderCard";
 import { MAX_SHOTS, ShotList } from "../components/storyboard/ShotList";
 import { StoryboardBar } from "../components/storyboard/StoryboardBar";
@@ -134,6 +137,7 @@ export function StoryboardPage({
   const [spec, setSpec] = useState<Spec>(emptySpec());
   const [saving, setSaving] = useState(false);
   const [rendering, setRendering] = useState(false);
+  const [exporting, setExporting] = useState(false);
   /** Last save error, surfaced in the bar's live region (not just a toast). */
   const [saveError, setSaveError] = useState("");
   // A new board has nothing to fetch, so it counts as loaded immediately;
@@ -164,6 +168,12 @@ export function StoryboardPage({
       // The other editable spec fields. Without these, changing a LoRA or the
       // step count left the board looking saved and the next save could drop it.
       loras: nextSpec.model?.loras ?? [],
+      // Global references are part of the board's render spec: without them,
+      // adding or removing one would not mark the page dirty and the autosave
+      // would not write the change.
+      refs: nextSpec.refs ?? [],
+      audio: nextSpec.audio?.mode ?? null,
+      audioPath: nextSpec.audio?.path ?? null,
       steps: nextSpec.sampling?.steps ?? null,
       aspect: nextSpec.output?.aspect ?? null,
       megapixels: nextSpec.output?.megapixels ?? null,
@@ -592,16 +602,30 @@ export function StoryboardPage({
     }
   };
 
-  const exportJson = () => {
-    const blob = new Blob([JSON.stringify(shots, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `${boardId || "storyboard"}.json`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  const exportJson = async () => {
+    if (exporting || shots.length === 0) return;
+    // WebView2 does not surface an ``a.download`` click reliably, and revoking
+    // the object URL on the next tick can cancel it outright. Use the native
+    // save dialog and let the backend write the bare shots array instead.
+    setExporting(true);
+    try {
+      const fallback =
+        (title.trim() || boardId || "storyboard").replace(/[\\/:*?"<>|]+/g, "-") || "storyboard";
+      const picked = await api.pick({
+        kind: "save",
+        title: "导出 storyboard.json",
+        defaultName: `${fallback}.json`,
+        filters: [{ label: "故事板 JSON", pattern: "*.json" }],
+      });
+      const path = picked.paths[0] ?? "";
+      if (!path) return;
+      const result = await api.exportStoryboard(path, shots);
+      toast.success("已导出 storyboard.json", `${result.path} · ${bytes(result.sizeBytes)}`);
+    } catch (error) {
+      toast.error("导出失败", error instanceof ApiError ? error.message : String(error));
+    } finally {
+      setExporting(false);
+    }
   };
 
   const importJson = async () => {
@@ -703,8 +727,9 @@ export function StoryboardPage({
                 variant="ghost"
                 size="sm"
                 icon={<Download size={13} />}
-                onClick={exportJson}
-                disabled={shots.length === 0}
+                onClick={() => void exportJson()}
+                disabled={shots.length === 0 || exporting}
+                loading={exporting}
               >
                 导出 storyboard.json
               </Button>
@@ -720,7 +745,8 @@ export function StoryboardPage({
 
           <p className="muted small">
             当前引擎（{engineLabel}）对每个镜头<strong>独立生成，不做首尾帧串接</strong>；没有写自己时长的镜头使用全局{" "}
-            <code className="mono">{globalFrames}</code> 帧，底部总帧是按镜头求和后的估算，不是引擎自报的总量。导出的{" "}
+            <code className="mono">{globalFrames}</code> 帧，底部总帧是按镜头求和后的估算，不是引擎自报的总量。右侧的
+            <strong>全局参考</strong>是可选的，添加后会作为 <code className="mono">--ref</code> 附加到整板命令，每个镜头共用同一组参考。导出的{" "}
             <code className="mono">storyboard.json</code> 是裸镜头数组，可直接用于{" "}
             <code className="mono">tela render --shots @storyboard.json</code>；导入既接受这种数组，也接受带{" "}
             <code className="mono">shots</code> 数组的导出文档。
@@ -780,7 +806,25 @@ export function StoryboardPage({
           <CardBody>
             <ModelCard spec={spec} onChange={setSpec} onNavigate={onNavigate} />
 
+            {/* Optional, board-wide references. The engine takes --ref next to
+                --shots, so one set of pictures/videos applies to every shot;
+                they are not copied into the shots JSON. */}
+            <AssetSlots
+              variant="block"
+              title="全局参考（可选）"
+              modeLabel="全板共用"
+              inputs={["refs"]}
+              spec={spec}
+              onChange={setSpec}
+              getLatestSpec={() => latestRef.current.spec}
+              pickTitle="添加全局参考"
+              emptyHint="可选：全板共用的人物 / 道具 / 场景参考。添加后每个镜头都会带上同一组 --ref。"
+              note="图片顺序即 <Picture 1..N>（视频用 <Video 1..K>、音频用 <Audio 1..N>）；这些参考会作为全局 --ref 追加到整板渲染。"
+            />
+
             <RenderCard spec={spec} onChange={setSpec} />
+
+            <AudioCard spec={spec} onChange={setSpec} />
 
             <div className="form-block">
               <div className="form-block-head">

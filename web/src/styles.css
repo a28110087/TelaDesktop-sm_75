@@ -5552,9 +5552,28 @@ html[data-reduce-motion="true"] *::after {
 
 .storyboard-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-columns: minmax(0, 1fr) 480px;
   gap: 12px;
   align-items: start;
+}
+
+/* The side column is wide enough for the model card and the global-reference
+   rows, but the shared asset layout still spends too much on the size input.
+   Tighten it here so file names and image metadata keep a readable width. */
+.storyboard-side .asset-row {
+  gap: 7px;
+}
+
+.storyboard-side .asset-main {
+  min-width: 140px;
+}
+
+.storyboard-side .asset-size-input {
+  width: 92px;
+}
+
+.storyboard-side .asset-meta {
+  gap: 5px;
 }
 
 /* The model card carries a LoRA editor now, and the workbench's
