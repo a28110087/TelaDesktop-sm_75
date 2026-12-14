@@ -5491,6 +5491,22 @@ html[data-reduce-motion="true"] *::after {
   color: var(--text-dim);
 }
 
+/* Badge over a video's extracted frame; the frame itself is the thumbnail. */
+.library-card-play {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  pointer-events: none;
+}
+
 .library-card-fav {
   position: absolute;
   top: 6px;

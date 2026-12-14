@@ -77,7 +77,7 @@ app/                     Python 后端
   media.py               素材探测（图片头解析 / ffprobe 时长）与媒体预览白名单
   jobs.py                任务索引（SQLite）+ job.json 快照 + run.log + 启动恢复
   library.py             作品库索引（SQLite）、元数据旁车、收藏标签、一键复现 spec
-  thumbs.py              GDI+ 缩略图渲染 + 按 path/mtime/size 的磁盘缓存
+  thumbs.py              GDI+ / ffmpeg 缩略图渲染 + 按 path/mtime/size 的磁盘缓存
   runner.py              串行 JobRunner：子进程 + Job Object、日志流、进度、取消
   winjob.py              Windows Job Object 包装（runner 与 llama-server 共用）
   deps.py                运行时依赖：llama.cpp / FFmpeg 检测、安装、卸载
@@ -461,7 +461,7 @@ pnpm build
   `h3-prompt-writing` 资源在 `resources/skills/`，改技能时同步 `SOURCE.md` 的 sha256。
 - `settings.engine.keepZip` 已接通（设置页「安装成功后保留引擎包」开关）；环境变量 `TELA_KEEP_ENGINE_ZIP=1` 优先级更高，读取设置失败时按「删除」处理。
 - **`design.md` 是设计基线，不是实现快照**：里面凡与代码冲突处，以代码为准；冲突点已在文档对应位置加了「实现现状」注记（2026-12-09 统一过一轮）。仍然**没有**的：`ServeManager`（serve 未接入）、`resources/capabilities/flags.json`（能力靠解析 `--help`）、Vitest、Playwright、ESLint/Prettier、ruff、DPAPI、`nvidia-smi` 采样、ffmpeg 内置。**已经有的**：`downloader.py` / `downloads.py` / `manifest.py` / `modelplan.py`（M3）、SQLite 与 JobRunner（M1-C）、作品库索引（M1-D，只用标准库 `sqlite3`，未新增依赖）。
-- M1-D 的作品库是**分页 + 加载更多**，不是虚拟滚动；`/api/files/thumb` 对视频/音频返回 415（没有 ffmpeg 抽帧），前端显示占位而不报错。
+- M1-D 的作品库是**分页 + 加载更多**，不是虚拟滚动；`/api/files/thumb` 对图片走 GDI+，对视频用依赖探测到的 ffmpeg 抽帧（`app/thumbs.py`，1 s 处、短视频回退 0 s），检测不到 ffmpeg 时视频 / 音频返回 415，前端显示占位而不报错。
 - 作品库索引的**文件访问白名单只认索引行**（外加任务产物）：手工放进输出目录的文件必须先 `scan` 才可流式访问，否则 403。
 - `.ps1` / `.bat` 导出走 `POST /api/command/export`：工作台用当前 Spec 写脚本 + 同名 `.prompt.txt`，任务详情用 `job.json` 里保存的 argv（只把首项换成当前引擎可执行文件）。
 - 素材拖放导入未实现：WebView2 的 HTML5 drop 拿不到真实本地路径，统一走原生选择对话框。

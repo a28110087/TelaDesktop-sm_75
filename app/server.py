@@ -40,7 +40,7 @@ from .command import (
 )
 from .config import SettingsStore
 from .depservice import DependencyService
-from .deps import DependencyError, DependencyManager
+from .deps import FFMPEG, DependencyError, DependencyManager
 from .dialogs import pick as pick_dialog
 from .downloads import DownloadServiceError, ModelDownloadService
 from .drafts import DraftError, DraftStore
@@ -2126,7 +2126,11 @@ def create_app(ctx: AppContext) -> FastAPI:
         target = Path(os.path.expandvars(os.path.expanduser(path)))
         if not target.is_file():
             raise HTTPException(status_code=404, detail="素材不存在")
-        cached = await run_in_threadpool(cached_thumb, target, size, ctx.library.thumbs_dir)
+        cached = await run_in_threadpool(
+            lambda: cached_thumb(
+                target, size, ctx.library.thumbs_dir, ffmpeg=_ffmpeg_for_thumbs(ctx)
+            )
+        )
         if cached is None:
             return Response(content=target.read_bytes(), media_type=content_type(target))
         return FileResponse(cached, media_type="image/png")
@@ -2146,9 +2150,13 @@ def create_app(ctx: AppContext) -> FastAPI:
         target = Path(os.path.expandvars(os.path.expanduser(path)))
         if not target.is_file():
             raise HTTPException(status_code=404, detail="文件不存在")
-        cached = await run_in_threadpool(cached_thumb, target, size, ctx.library.thumbs_dir)
+        cached = await run_in_threadpool(
+            lambda: cached_thumb(
+                target, size, ctx.library.thumbs_dir, ffmpeg=_ffmpeg_for_thumbs(ctx)
+            )
+        )
         if cached is None:
-            # Videos/audio have no still frame we can decode without ffmpeg.
+            # Audio has no still frame, and videos need ffmpeg for frame extraction.
             raise HTTPException(status_code=415, detail="该文件没有可用的缩略图")
         return FileResponse(cached, media_type="image/png")
 
@@ -2657,6 +2665,25 @@ def _recent_jobs(ctx: AppContext, limit: int = 200) -> list[dict[str, Any]]:
 def _scan_library(ctx: AppContext) -> dict[str, int]:
     """Index job artefacts plus the configured output directory."""
     return ctx.library.scan([ctx.settings.output_dir()], _recent_jobs(ctx))
+
+
+def _ffmpeg_for_thumbs(ctx: AppContext) -> str | None:
+    """Path to a usable ffmpeg for video thumbnails, or ``None``.
+
+    Uses the same resolution as the dependency panel (pinned override → global
+    ``PATH`` → app-managed install), so installing FFmpeg from settings starts
+    producing video thumbnails without a restart. Thumbnailing is best effort:
+    a broken probe must never turn a list request into an error.
+    """
+    try:
+        info = ctx.deps.resolve(FFMPEG)
+    except Exception:  # noqa: BLE001 - decorative asset, never fail the request
+        log.debug("ffmpeg discovery for thumbnails failed", exc_info=True)
+        return None
+    path = str(info.path or "")
+    if path and Path(path).is_file():
+        return path
+    return None
 
 
 def _require_library_path(ctx: AppContext, raw: str) -> None:

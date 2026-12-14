@@ -594,10 +594,10 @@ UI 行为：首次检测后自动选中一档，所有参数面板显示"推荐�
 |---|---|---|
 | 1 | 安装包是否内置 tela 二进制？ | **已定**：内置最新稳定版；另提供轻量包（首次启动下载引擎） |
 | 2 | UI 技术栈：继续 tkinter，还是 WebView2/Electron？ | **已定**：WebView2 + pywebview + React，见 design.md ADR-001/003 |
-| 3 | 视频预览方案 | **已定并实现**：内嵌 WebView2 原生 `<video controls>`；没有 ffmpeg 抽帧，视频/音频缩略图返回 415 由前端显示占位 |
+| 3 | 视频预览方案 | **已定并实现**：内嵌 WebView2 原生 `<video controls>`；检测到 ffmpeg 时视频缩略图抽帧（1 s），没有 ffmpeg 时视频/音频缩略图返回 415 由前端显示占位 |
 | 4 | tela 是否有结构化进度输出？ | **已定并实测**：没有；管道下需 `--preview on` 才有 `step n/m`。采用「日志启发式 + 不伪造百分比」，后续可向上游提 `--json` 事件 |
 | 5 | 模型下载默认源 | **已定**：`huggingface.co` 为主，`hf-mirror.com` 可切换（`download.mirror`）。**没有**首次下载前测速 |
-| 6 | 是否内置 ffmpeg？ | **仍未决**。当前不内置，只从 PATH 找；内置约 80 MB，可避免 PATH 问题 |
+| 6 | 是否内置 ffmpeg？ | **仍未决**。当前不内置，按「设置指定 → 全局 PATH → 应用安装的 `tools/ffmpeg/bin`」查找；内置约 80 MB，可避免 PATH 问题 |
 | 7 | 是否需要英文 UI？ | 先中文（已实现）；`en-US` 在设置里置灰标 P2，i18n 资源文件未建立 |
 | 8 | 品牌名与图标 | **已定**：`Tela Desktop` / 安装标识 `TelaStudio`；图标已换为深色圆角方块 |
 | 9 | 最低 Windows 版本与驱动版本 | 建议 Win10 1903+（WebView2/DPI 兼容） |

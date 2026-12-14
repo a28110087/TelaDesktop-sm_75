@@ -492,7 +492,7 @@ k·stepFrames/24 .. (k·stepFrames+windowFrames)/24 秒`），所以界面上的
 | DELETE | `/api/presets/{id}` | 删除用户配方，返回 `{ ok, id }`；内置示例 → `409 PRESET_BUILTIN_READONLY`；不存在 → `404 PRESET_NOT_FOUND` |
 | POST | `/api/media/probe` | 素材探测 `{ paths }`（最多 64 个）：类型、尺寸、时长、大小 |
 | GET | `/api/media/preview?path=` | 白名单内的媒体流（图片 / 视频 / 音频） |
-| GET | `/api/media/thumb?path=&size=` | 队列页用的缩略图；无法解码时回退原文件 |
+| GET | `/api/media/thumb?path=&size=` | 队列页用的缩略图；图片走 GDI+，视频在检测到 ffmpeg 时抽帧；都无法解码时回退原文件 |
 
 素材预览的白名单只放行三类路径：设置里的输出根 / 模型根 / 数据根、用户刚通过原生选择框
 选过的路径、已保存草稿引用的路径。其余返回 `403`。
@@ -603,13 +603,15 @@ k·stepFrames/24 .. (k·stepFrames+windowFrames)/24 秒`），所以界面上的
 | POST | `/api/library/scan` | 重新扫描输出目录，返回统计 |
 | GET | `/api/library/{id}/spec` | 取该作品的归一化 Spec（一键复现） |
 | GET | `/api/files/stream?path=` | 支持 `Range` 的文件流（206） |
-| GET | `/api/files/thumb?path=&size=` | 磁盘缓存的缩略图；视频 / 音频返回 415 |
+| GET | `/api/files/thumb?path=&size=` | 磁盘缓存的缩略图；图片走 GDI+，视频用 ffmpeg 抽帧；检测不到 ffmpeg 时视频 / 音频返回 415 |
 | GET | `/api/files/meta?path=` | 单文件探测 |
 
 **文件访问白名单只认索引行**（外加任务产物）：手工放进输出目录的文件必须先
 `POST /api/library/scan` 才能流式访问，否则 403。缩略图缓存按
-`path + mtime + size` 命中，未命中时用 GDI+ 现渲染；视频没有 ffmpeg 抽帧，直接返回 415，
-前端显示占位而不是报错。
+`path + mtime + size` 命中，未命中时图片用 GDI+ 现渲染；视频用依赖探测找到的 ffmpeg
+（设置里指定的路径 / 全局 `PATH` / 应用安装的 `tools/ffmpeg/bin`）在 1 s 处抽一帧并缩放，
+检测不到 ffmpeg 时返回 415，前端显示占位而不是报错。抽帧最多尝试两次（1 s 与 0 s），
+防止短视频 seek 越界拿到空文件。
 
 ---
 

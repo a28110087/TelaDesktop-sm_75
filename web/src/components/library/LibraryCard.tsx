@@ -45,6 +45,9 @@ export function MediaPreview({ item, compact = false }: { item: LibraryItem; com
       <video
         className={compact ? "media-thumb" : "media-full"}
         src={api.fileStreamUrl(item.path)}
+        // Same cached frame as the grid; ignored by the browser when ffmpeg is
+        // unavailable (the endpoint then answers 415) so playback still works.
+        poster={api.fileThumbUrl(item.path, 512)}
         controls={!compact}
         muted={compact}
         preload={compact ? "metadata" : "metadata"}
@@ -82,6 +85,12 @@ export function LibraryCard({
   ]
     .filter(Boolean)
     .join(" · ");
+  const isVideo = item.kind === "video";
+  // Images always have a GDI+ thumbnail; videos only do when ffmpeg is
+  // available. A 415 (or any decode failure) falls back to the placeholder
+  // instead of leaving a blank tile.
+  const wantsThumb = item.kind === "image" || isVideo;
+  const [thumbFailed, setThumbFailed] = useState(false);
 
   return (
     <button
@@ -91,18 +100,21 @@ export function LibraryCard({
       aria-pressed={active}
     >
       <span className="library-card-media">
-        {item.kind === "image" ? (
+        {wantsThumb && !thumbFailed ? (
           <img
             src={api.fileThumbUrl(item.path, 512)}
             alt={item.name}
             loading="lazy"
-            onError={(event) => {
-              (event.currentTarget as HTMLImageElement).style.visibility = "hidden";
-            }}
+            onError={() => setThumbFailed(true)}
           />
         ) : (
           <span className="library-card-video">
-            <Play size={22} />
+            {item.kind === "image" ? <ImageOff size={20} /> : <Play size={22} />}
+          </span>
+        )}
+        {isVideo && wantsThumb && !thumbFailed && (
+          <span className="library-card-play" aria-hidden="true">
+            <Play size={12} />
           </span>
         )}
         {item.favorite && <span className="library-card-fav">★</span>}

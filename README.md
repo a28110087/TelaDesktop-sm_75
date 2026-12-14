@@ -185,7 +185,7 @@ app/                 FastAPI 后端、引擎管理、任务运行器、窗口/�
   runner.py          串行 JobRunner：子进程 + Job Object、日志流、进度、取消
   jobs.py            任务索引（SQLite）+ job.json 快照 + run.log + 启动恢复
   library.py         作品库索引、元数据旁车、收藏标签、一键复现 spec
-  thumbs.py          GDI+ 缩略图渲染 + 按 path/mtime/size 的磁盘缓存
+  thumbs.py          GDI+ / ffmpeg 缩略图渲染 + 按 path/mtime/size 的磁盘缓存
   estimate.py        显存 / 耗时预估
   services.py        后台安装线程、进度状态机、SSE 事件
 tests/               pytest（不依赖真实引擎或 GPU）
@@ -342,7 +342,7 @@ downloads\           模型下载的 .part / .part.json / .state.json（不进�
 | ✅ | 崩溃恢复：`running` 但进程已消失的任务标记为 `interrupted` |
 | ✅ | 任务完成 / 失败 / 取消的应用内通知；渲染期间可阻止系统睡眠 |
 | ✅ | 作品库自动索引（SQLite + 元数据旁车）、网格、过滤、详情、收藏与标签编辑 |
-| ✅ | 缩略图磁盘缓存、Range 流式播放、一键复现、删除（可选连文件一起删，不进回收站） |
+| ✅ | 缩略图磁盘缓存（图片 GDI+；视频在检测到 ffmpeg 时抽帧，否则保持播放图标占位）、Range 流式播放、一键复现、删除（可选连文件一起删，不进回收站） |
 | ✅ | 记住上次页面（页面级 hash，默认关闭） |
 | ✅ | 批量矩阵（多维笛卡尔积）与队列导入导出 |
 | 🚧 | 对比视图、评分、批量操作与分享 |
@@ -403,9 +403,10 @@ Tela Desktop 本身不打包 tela 引擎（除非构建时显式传入 `-EngineD
 运行引擎还需要的环境条件：
 
 - NVIDIA 驱动（tela 自带 CUDA 内核，不依赖系统 CUDA 工具包）
-- ffmpeg / ffprobe（用于视频封装与探测）。**安装包不内置**：应用与引擎都从 `PATH` 找
-  `ffmpeg.exe` / `ffprobe.exe`，请自行安装并加入 PATH，否则 `doctor` 与失败诊断会报
-  `JOB_FFMPEG_MISSING`。
+- ffmpeg / ffprobe（用于视频封装、探测与作品库视频缩略图）。**安装包不预装**：应用与引擎按
+  「设置里指定的路径 → 全局 `PATH` → 应用安装的 `tools/ffmpeg/bin`」查找
+  `ffmpeg.exe` / `ffprobe.exe`，也可以在「设置 → 工具依赖」一键安装；都没有时 `doctor` 与
+  失败诊断会报 `JOB_FFMPEG_MISSING`，作品库视频缩略图保持播放图标占位。
 - 模型权重：**不随安装包分发**，默认从 Hugging Face 取得并放在 `~/.tela/models`；
   权重继承 MiniMax-H3 Community License，与引擎协议相互独立。
 

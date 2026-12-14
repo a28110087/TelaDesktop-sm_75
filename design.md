@@ -22,7 +22,7 @@
 | 引擎回滚 | 未定义 | 始终保留**最近一个**旧版本作为备份；回滚即与当前版本互换 | ✅ |
 | UI 技术栈 | tkinter 还是 WebView2 | **WebView2**（EdgeChromium 内核），Python 侧用 pywebview 承载 | ✅ |
 | 前后端通信 | 未定义 | 本地 HTTP + SSE 事件流（不用 `js_api` 传大消息） | ✅ |
-| 视频预览 | ffmpeg 抓帧或内嵌 WebView2 | **WebView2 内嵌 `<video>` 原生播放**。**没有抓帧**：视频/音频缩略图返回 415，前端显示占位 | ✅（抓帧未做） |
+| 视频预览 | ffmpeg 抓帧或内嵌 WebView2 | **WebView2 内嵌 `<video>` 原生播放**。缩略图：检测到 ffmpeg 时抽帧，否则视频/音频返回 415，前端显示占位 | ✅ |
 | 前端框架 | 未定义 | React 18 + TypeScript + Vite + Tailwind + Radix 原语 | ✅ |
 | 应用状态存储 | JSON 或 SQLite | **SQLite（stdlib）+ 每任务 `job.json` 快照** | ✅ |
 | 视觉风格 | 未定义 | Modern Dark / 电影感深色 + 琥珀色强调，密度档 8/10 | ✅ |
@@ -240,7 +240,7 @@
 | JobRunner 线程 | 每任务 1 个 | 启动子进程、读管道、解析进度、写日志 | 全局串行（GPU 独占） |
 | Downloads 线程池 | 并发 **2** | 下载、校验、落盘 | 与渲染互不阻塞 |
 | ~~Sampler 线程~~ | —— | ~~每 1s 调 `nvidia-smi`~~ | **未实现** |
-| 缩略图 | 请求内同步生成（带磁盘缓存） | GDI+ 画 PNG 缩略图 | 只对图片；视频/音频 415 |
+| 缩略图 | 请求内同步生成（带磁盘缓存） | 图片 GDI+、视频 ffmpeg 抽帧，输出 PNG | 检测不到 ffmpeg 时视频/音频 415 |
 | tela 子进程 | 每任务 1 个 | 推理 | 通过 Job Object 管理进程树 |
 | ~~tela serve 子进程~~ | —— | ~~常驻服务~~ | **未实现** |
 
@@ -1109,7 +1109,9 @@ assign_to_job_object(proc)        # 失败仅告警，降级为 taskkill
 - 支持 `Range`（206），用于视频拖动；响应头包含 `Accept-Ranges`、`Content-Range`、`Cache-Control: private, max-age=3600`。
 - 缩略图：
   - 图片：`app/thumbs.py` 用 **GDI+（ctypes）** 生成，**不是 Pillow**（没有新增依赖）；输出 PNG 缓存，不是 webp。
-  - 视频 / 音频：**不做抽帧**，`/api/files/thumb` 返回 415，前端显示类型占位。
+  - 视频：检测到 ffmpeg（设置指定 / 全局 `PATH` / 应用安装的 `tools/ffmpeg/bin`）时在 1 s 处抽一帧
+    （短视频 seek 越界则回退 0 s），缩放为 PNG；没有 ffmpeg 时 `/api/files/thumb` 返回 415，前端显示占位。
+  - 音频：没有画面可抽，始终 415 / 占位。
   - 缓存键：`path + mtime + size`；**没有 LRU 500 MB 清理**。
 - ffprobe 结果：按需调用（`shutil.which("ffprobe")`），**没有 24h 缓存**；缺 ffprobe 时返回 `{}`。
 
@@ -1538,7 +1540,7 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 
 - 从作品拖到素材槽 = 作为输入。**未实现**（拖放整体未做，见 L02）。
 - 一键复现：加载 spec 到工作台。**已实现**；**「引擎 0.4.33 → 当前 0.4.34」的版本横幅未实现**。
-- 缩略图缺失时显示类型占位。**已实现**（视频/音频没有 ffmpeg 抽帧，显示占位而非报错）。
+- 缩略图缺失时显示类型占位。**已实现**（视频在检测到 ffmpeg 时抽帧；没有 ffmpeg 或音频显示占位而非报错）。
 
 #### 7.4.4 资产（P0）
 

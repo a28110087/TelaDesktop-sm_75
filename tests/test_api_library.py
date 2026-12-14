@@ -246,11 +246,76 @@ def test_files_stream_range(env) -> None:
     assert tail.headers["content-range"] == f"bytes {total - 10}-{total - 1}/{total}"
 
 
-def test_files_thumb_rejects_non_image(env) -> None:
+def test_files_thumb_rejects_non_image(env, monkeypatch) -> None:
+    """Without ffmpeg the video endpoint keeps its old 415 (frontend placeholder)."""
+    import app.server as server_module
+
     client, ctx, out = env
     video = out / "clip.mp4"
     video.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 64)
     _seed_artifact(ctx, video, )
     client.get("/api/library", params={"refresh": True})
+    monkeypatch.setattr(server_module, "_ffmpeg_for_thumbs", lambda _ctx: None)
     response = client.get("/api/files/thumb", params={"path": str(video)})
     assert response.status_code == 415
+
+
+def test_files_thumb_video_uses_ffmpeg(env, monkeypatch) -> None:
+    """With ffmpeg available the list gets a real frame instead of a placeholder."""
+    import app.server as server_module
+    import app.thumbs as thumbs_module
+
+    client, ctx, out = env
+    video = out / "clip.mp4"
+    video.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 64)
+    _seed_artifact(ctx, video)
+    client.get("/api/library", params={"refresh": True})
+
+    frame = make_png(out / "frame.png", 32, 24).read_bytes()
+    monkeypatch.setattr(server_module, "_ffmpeg_for_thumbs", lambda _ctx: "ffmpeg.exe")
+    monkeypatch.setattr(thumbs_module, "_run_ffmpeg_bytes", lambda *args, **kwargs: frame)
+
+    response = client.get("/api/files/thumb", params={"path": str(video), "size": 128})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/png")
+    assert response.content == frame
+
+    # Cached: a second request must not shell out again.
+    monkeypatch.setattr(
+        thumbs_module, "_run_ffmpeg_bytes", lambda *args, **kwargs: pytest.fail("cache miss")
+    )
+    again = client.get("/api/files/thumb", params={"path": str(video), "size": 128})
+    assert again.content == frame
+
+
+def test_ffmpeg_for_thumbs_follows_dependency_probe(tmp_path: Path) -> None:
+    """The server hands thumbnails the same ffmpeg the dependency panel resolved."""
+    import app.server as server_module
+    from app.deps import DepInfo
+
+    exe = tmp_path / "ffmpeg.exe"
+    exe.write_bytes(b"fake")
+
+    class FakeDeps:
+        def __init__(self, info: DepInfo | None, *, explode: bool = False) -> None:
+            self._info = info
+            self._explode = explode
+
+        def resolve(self, _key: str) -> DepInfo:
+            if self._explode:
+                raise RuntimeError("probe exploded")
+            assert self._info is not None
+            return self._info
+
+    class Ctx:
+        def __init__(self, deps: FakeDeps) -> None:
+            self.deps = deps
+
+    installed = DepInfo(key="ffmpeg", label="FFmpeg", required=True, path=str(exe))
+    assert server_module._ffmpeg_for_thumbs(Ctx(FakeDeps(installed))) == str(exe)
+    assert server_module._ffmpeg_for_thumbs(Ctx(FakeDeps(None, explode=True))) is None
+
+    missing = DepInfo(
+        key="ffmpeg", label="FFmpeg", required=True, path=str(tmp_path / "gone.exe")
+    )
+    assert server_module._ffmpeg_for_thumbs(Ctx(FakeDeps(missing))) is None

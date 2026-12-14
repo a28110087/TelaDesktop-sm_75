@@ -1,8 +1,14 @@
 """Thumbnail rendering and disk cache.
 
 Windows shell has no portable image scaler without extra dependencies, so the
-GDI+ path is used directly. Cache files are keyed by path + mtime + size: editing
-or replacing an output file invalidates its thumbnail automatically.
+GDI+ path is used directly. Videos have no still image GDI+ can decode, so the
+first usable frame is extracted with ``ffmpeg`` — but only when one is actually
+available (global ``PATH`` or the copy the application installed under
+``tools/ffmpeg``). Without ffmpeg the video thumbnail is simply unavailable and
+callers keep showing their existing placeholder.
+
+Cache files are keyed by path + mtime + size: editing or replacing an output
+file invalidates its thumbnail automatically.
 """
 
 from __future__ import annotations
@@ -11,12 +17,31 @@ import ctypes
 import hashlib
 import logging
 import os
+import shutil
+import subprocess
+import sys
 import tempfile
+import threading
 from pathlib import Path
+from typing import Any
+
+from .media import media_kind
+from .util import CREATE_NO_WINDOW
 
 log = logging.getLogger(__name__)
 
 THUMB_SIZES = (256, 512)
+
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+# Pull the frame a bit into the clip: the very first frame of generated videos is
+# often a fade-in / blank canvas. Short clips fall back to 0 s when the seek
+# lands past the end (ffmpeg then exits 0 but writes nothing).
+_VIDEO_SEEK_S = 1.0
+_FFMPEG_TIMEOUT_S = 20.0
+# A grid opens dozens of video tiles at once; four decoders is plenty to keep
+# the first paint responsive without letting ffmpeg saturate the CPU.
+_FFMPEG_SLOTS = threading.BoundedSemaphore(4)
+_THUMB_UNSET = object()
 
 
 def render_thumb(path: Path, size: int) -> bytes | None:
@@ -151,17 +176,113 @@ def render_thumb(path: Path, size: int) -> bytes | None:
         return None
 
 
+def find_ffmpeg() -> str | None:
+    """Locate an ffmpeg usable for frame extraction.
+
+    Mirrors the dependency probe's precedence for the two cases that need no
+    settings: the global ``PATH`` entry first, then the copy the application
+    installed under the data root. The server normally passes the path resolved
+    by :class:`app.deps.DependencyManager` instead (it also honours the pinned
+    override), so this is the fallback for direct callers and tests.
+    """
+    try:
+        found = shutil.which("ffmpeg")
+        if found:
+            return found
+        from . import paths
+
+        managed = paths.ffmpeg_bin_dir() / "ffmpeg.exe"
+        return str(managed) if managed.is_file() else None
+    except Exception:  # noqa: BLE001 - discovery must never break thumbnails
+        return None
+
+
+def _run_ffmpeg_bytes(argv: list[str], *, timeout: float = _FFMPEG_TIMEOUT_S) -> bytes | None:
+    """Run ffmpeg and capture binary stdout (``run_capture`` decodes text)."""
+    kwargs: dict[str, Any] = {
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "timeout": timeout,
+    }
+    if sys.platform == "win32":
+        kwargs["creationflags"] = CREATE_NO_WINDOW
+    try:
+        with _FFMPEG_SLOTS:
+            proc = subprocess.run(argv, **kwargs)
+    except (subprocess.TimeoutExpired, OSError):
+        log.debug("ffmpeg thumbnail command failed: %s", argv, exc_info=True)
+        return None
+    if proc.returncode != 0:
+        log.debug("ffmpeg thumbnail exited %s: %s", proc.returncode, (proc.stderr or b"")[-400:])
+        return None
+    return proc.stdout or b""
+
+
+def render_video_thumb(path: Path, size: int, ffmpeg: str | Path) -> bytes | None:
+    """Extract one frame as a PNG scaled to fit ``size``.
+
+    Returns ``None`` when ffmpeg is missing, cannot decode the file, or the
+    write is cut short — the caller then keeps its placeholder.
+    """
+    if not ffmpeg:
+        return None
+    exe = str(ffmpeg)
+    scale = (
+        f"scale='min({size},iw)':'min({size},ih)':"
+        "force_original_aspect_ratio=decrease"
+    )
+    for seek in (_VIDEO_SEEK_S, 0.0):
+        argv = [
+            exe,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-y",
+            "-ss",
+            f"{seek:.3f}",
+            "-i",
+            str(path),
+            "-frames:v",
+            "1",
+            "-map",
+            "0:v:0",
+            "-vf",
+            scale,
+            "-an",
+            "-sn",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "png",
+            "pipe:1",
+        ]
+        data = _run_ffmpeg_bytes(argv)
+        if data and data.startswith(_PNG_MAGIC):
+            return data
+        # Seeking past the end of a very short clip yields an empty file with
+        # exit code 0, so fall through and retry from the first frame.
+    return None
+
+
 def _cache_key(path: Path, size: int) -> str:
     stat = path.stat()
     raw = f"{path.resolve()}|{stat.st_mtime_ns}|{stat.st_size}|{size}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
-def cached_thumb(path: Path, size: int, cache_dir: Path) -> Path | None:
+def cached_thumb(
+    path: Path,
+    size: int,
+    cache_dir: Path,
+    *,
+    ffmpeg: str | Path | None | object = _THUMB_UNSET,
+) -> Path | None:
     """Render (or reuse) a thumbnail PNG and return its cache path.
 
-    Returns ``None`` when the file is not a decodable image, so the caller can
-    fall back to streaming the original bytes.
+    Images go through GDI+; videos are extracted with ffmpeg when ``ffmpeg`` is
+    provided (or discoverable). Returning ``None`` means "no thumbnail": the
+    file is not decodable, is audio, or no ffmpeg is available.
     """
     size = max(64, min(int(size or 256), 1024))
     try:
@@ -175,7 +296,11 @@ def cached_thumb(path: Path, size: int, cache_dir: Path) -> Path | None:
     if target.is_file() and target.stat().st_size > 0:
         return target
 
-    data = render_thumb(path, size)
+    if media_kind(path) == "video":
+        exe = find_ffmpeg() if ffmpeg is _THUMB_UNSET else ffmpeg
+        data = render_video_thumb(path, size, exe) if exe else None
+    else:
+        data = render_thumb(path, size)
     if data is None:
         return None
 
