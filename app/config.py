@@ -63,6 +63,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "language": "zh-CN",
         # Check GitHub for a newer engine once when the app starts.
         "checkOnStart": True,
+        # Check GitHub for a newer Tela Desktop build once when the app starts.
+        # Independent from the engine check: the client and tela ship separately.
+        "checkAppUpdate": True,
         # Restore the last visited page on launch. Off keeps `overview`.
         "startPage": "overview",
         # Keep Windows awake only while a render is running. Off by default.

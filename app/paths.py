@@ -125,6 +125,11 @@ def downloads_dir() -> Path:
     return data_root() / "downloads"
 
 
+def updates_dir() -> Path:
+    """Desktop-client update downloads and the generated apply helper."""
+    return data_root() / "updates"
+
+
 def tools_dir() -> Path:
     """Application-managed runtime tools (llama.cpp, FFmpeg)."""
     return data_root() / "tools"
@@ -228,6 +233,7 @@ def ensure_runtime_dirs() -> None:
         engine_trash_dir(),
         jobs_dir(),
         downloads_dir(),
+        updates_dir(),
         tools_dir(),
         llama_tools_dir(),
         ffmpeg_tools_dir(),

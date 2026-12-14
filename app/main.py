@@ -252,6 +252,10 @@ def main(argv: list[str] | None = None) -> int:
         bind_host=args.host,
     )
     app = create_app(ctx)
+    if args.no_window or args.browser:
+        # Headless/browser entry points have no window to destroy; flipping the
+        # flag ends the serve loop and runs the same shutdown path.
+        ctx.exit_callback = lambda: setattr(ctx, "shutting_down", True)
     server, thread = _start_server(app, port, args.host)
     try:
         health = _wait_ready(port, token, args.host)
@@ -333,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
             except KeyboardInterrupt:
                 pass
         else:
-            exit_code = _run_window(url, args)
+            exit_code = _run_window(url, args, ctx)
     finally:
         if service.busy:
             service.cancel()
@@ -354,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
     return exit_code
 
 
-def _run_window(url: str, args: argparse.Namespace) -> int:
+def _run_window(url: str, args: argparse.Namespace, ctx: AppContext | None = None) -> int:
     import webview
 
     from .window_util import apply_theme
@@ -370,6 +374,11 @@ def _run_window(url: str, args: argparse.Namespace) -> int:
         confirm_close=False,
         minimized=bool(args.minimized),
     )
+    if ctx is not None:
+        # The client updater stages an installer that waits for this PID to
+        # exit. Closing the window is the graceful path: it lets the normal
+        # shutdown (runner, LLM, API server) finish before the install starts.
+        ctx.exit_callback = window.destroy
 
     def after_start() -> None:
         threading.Thread(target=apply_theme, args=(paths.APP_TITLE,), daemon=True).start()

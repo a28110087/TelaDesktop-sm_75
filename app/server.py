@@ -17,7 +17,7 @@ import time
 import webbrowser
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -83,6 +83,8 @@ from .runner import JobRunner
 from .secrets import SecretStore
 from .services import EngineService
 from .thumbs import cached_thumb
+from .updater import AppUpdater, UpdateError
+from .updateservice import AppUpdateService
 from .spec import (
     DEFAULT_MODE,
     MAX_STORYBOARD_SHOTS,
@@ -306,7 +308,7 @@ def _error_payload(code: str, message: str, detail: str = "", actions: list[dict
 
 
 def _status_for(code: str) -> int:
-    if code in {"ENGINE_BUSY", "JOB_NOT_CANCELLABLE", "JOB_ALREADY_RUNNING", "JOB_ACTIVE", "LIBRARY_NO_SPEC", "DEP_BUSY", "DEP_CANCELLED", "LLM_BUSY", "LLM_RENDER_BUSY", "LLM_CANCELLED", "REFMOD_EXISTS"}:
+    if code in {"ENGINE_BUSY", "JOB_NOT_CANCELLABLE", "JOB_ALREADY_RUNNING", "JOB_ACTIVE", "LIBRARY_NO_SPEC", "DEP_BUSY", "DEP_CANCELLED", "LLM_BUSY", "LLM_RENDER_BUSY", "LLM_CANCELLED", "REFMOD_EXISTS", "UPDATE_BUSY"}:
         return 409
     if code in {"ACCESS_DENIED"}:
         return 401
@@ -354,6 +356,10 @@ def _status_for(code: str) -> int:
         "REFMOD_ID_INVALID",
         "REFMOD_ROOT_MISSING",
         "REFMOD_OP_FAILED",
+        # Client self-update request problems the user can act on.
+        "UPDATE_NOT_AVAILABLE",
+        "UPDATE_NOT_READY",
+        "UPDATE_UNSUPPORTED",
     }:
         return 400
     if code in {"MODEL_EXISTS"}:
@@ -381,6 +387,7 @@ def _status_for(code: str) -> int:
         "QUEUE_EMPTY",
         "DEP_NOT_FOUND",
         "LLM_MODEL_MISSING",
+        "UPDATE_NOT_FOUND",
     }:
         return 404
     if code in {
@@ -400,6 +407,15 @@ def _status_for(code: str) -> int:
         "LLM_UPSTREAM",
         "LLM_BAD_RESPONSE",
         "LLM_START_FAILED",
+        # Client self-update network / integrity failures.
+        "UPDATE_OFFLINE",
+        "UPDATE_RATE_LIMIT",
+        "UPDATE_CHECK_FAILED",
+        "UPDATE_ASSET_MISSING",
+        "UPDATE_DOWNLOAD_FAILED",
+        "UPDATE_HASH_MISMATCH",
+        "UPDATE_SIZE_MISMATCH",
+        "UPDATE_LAUNCH_FAILED",
     }:
         return 502
     if code in {"LLM_TIMEOUT", "LLM_LOAD_TIMEOUT"}:
@@ -642,11 +658,19 @@ class AppContext:
         jobs_root: Path | None = None,
         library_root: Path | None = None,
         bind_host: str = "127.0.0.1",
+        updater: AppUpdater | None = None,
     ) -> None:
         self.settings = settings
         self.engine = engine
         self.bus = bus
         self.service = service
+        # Desktop-client self-update (distinct from the tela engine updater).
+        self.updater = updater or AppUpdater(env_provider=settings.env_for_engine)
+        self.app_update = AppUpdateService(self.updater, bus)
+        # Set by the entry point once the shell/window exists; the update
+        # install path uses it to close the app gracefully before the NSIS
+        # installer replaces files.
+        self.exit_callback: Callable[[], None] | None = None
         self.token = token
         self.port = port
         # 绑定地址参与两件事：来源白名单要放行「绑定地址自身的 origin」，
@@ -1063,6 +1087,7 @@ def create_app(ctx: AppContext) -> FastAPI:
         # Model downloads keep their .part files on disk, so stopping the
         # workers is enough: the next launch offers to resume them.
         ctx.downloads.close()
+        ctx.app_update.close()
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -1189,6 +1214,10 @@ def create_app(ctx: AppContext) -> FastAPI:
 
     @app.exception_handler(EngineError)
     async def engine_error_handler(_request: Request, exc: EngineError):
+        return JSONResponse(_error_payload(exc.code, exc.message, exc.detail), status_code=_status_for(exc.code))
+
+    @app.exception_handler(UpdateError)
+    async def update_error_handler(_request: Request, exc: UpdateError):
         return JSONResponse(_error_payload(exc.code, exc.message, exc.detail), status_code=_status_for(exc.code))
 
     @app.exception_handler(DependencyError)
@@ -1507,6 +1536,46 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def engine_capabilities(version: str = "", refresh: bool = False) -> dict[str, Any]:
         data = await run_in_threadpool(ctx.engine.capabilities, version or None, refresh)
         return {"capabilities": data}
+
+    # -- desktop client self-update --------------------------------------
+    @app.get("/api/app/update")
+    async def app_update_state() -> dict[str, Any]:
+        """Cached release info + the current download/install state (no network)."""
+        return {
+            "update": ctx.app_update.snapshot(),
+            "check": await run_in_threadpool(ctx.updater.cached_check),
+        }
+
+    @app.post("/api/app/update/check")
+    async def app_update_check(payload: CheckPayload | None = None) -> dict[str, Any]:
+        force = bool(payload.force) if payload else False
+        check = await run_in_threadpool(ctx.app_update.check, force)
+        return {"check": check}
+
+    @app.post("/api/app/update/download")
+    async def app_update_download() -> dict[str, Any]:
+        state = await run_in_threadpool(ctx.app_update.start_download)
+        return {"update": state}
+
+    @app.post("/api/app/update/cancel")
+    async def app_update_cancel() -> dict[str, Any]:
+        state = await run_in_threadpool(ctx.app_update.cancel)
+        return {"update": state}
+
+    @app.post("/api/app/update/install")
+    async def app_update_install() -> dict[str, Any]:
+        # Never replace the app under a running render or queued work: the
+        # installer shuts this process down and the queued jobs would be lost.
+        if ctx.runner.active_job_id() or ctx.jobs.count_queued() > 0:
+            raise UpdateError("UPDATE_BUSY", "有任务正在渲染或排队，完成或取消后再更新应用")
+        ctx.service.guard_idle("更新客户端")
+        ctx.prompts.cancel_active("应用更新")
+        try:
+            ctx.llm.shutdown()
+        except Exception:  # pragma: no cover - stopping the helper is best effort
+            log.exception("could not stop local LLM before app update")
+        result = await run_in_threadpool(ctx.app_update.install, ctx.exit_callback)
+        return {"result": result}
 
     # ------------------------------------------------------------------
     # runtime dependencies (llama.cpp / FFmpeg)

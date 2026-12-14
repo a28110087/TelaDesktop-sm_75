@@ -2689,6 +2689,56 @@ button.checklist-item:focus-visible {
   padding: 3px 8px;
 }
 
+/* ---- desktop client self-update dialog ----------------------------- */
+.app-update {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.app-update-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+}
+
+.app-update-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-deep);
+}
+
+.app-update-notes-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.app-update-notes {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-deep);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.update-sha {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .install-panel {
   display: flex;
   flex-direction: column;

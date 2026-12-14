@@ -33,6 +33,7 @@ import {
   Switch,
 } from "../ui";
 import { Logo } from "../Logo";
+import { AppUpdateCard } from "../AppUpdateDialog";
 import { useState } from "react";
 
 const APP_LINKS = [
@@ -123,6 +124,18 @@ export function GeneralSettings({ bootstrap }: { bootstrap: Bootstrap }) {
               <Switch
                 checked={settings.ui.checkOnStart !== false}
                 onCheckedChange={(value) => save.mutate({ ui: { checkOnStart: value } })}
+              />
+            </div>
+            <div className="setting-row is-static">
+              <div className="setting-row-text">
+                <span className="setting-label">启动时检查客户端更新</span>
+                <span className="setting-desc">
+                  发现新的 Tela Desktop 版本时在顶栏提示；点击更新后才下载安装，不会自动更新。
+                </span>
+              </div>
+              <Switch
+                checked={settings.ui.checkAppUpdate !== false}
+                onCheckedChange={(value) => save.mutate({ ui: { checkAppUpdate: value } })}
               />
             </div>
             <div className="setting-row is-static">
@@ -399,6 +412,8 @@ export function AboutSettings({ bootstrap }: { bootstrap: Bootstrap }) {
           <span className="muted small mono">pid {bootstrap.app.pid}</span>
         </CardFooter>
       </Card>
+
+      <AppUpdateCard currentVersion={bootstrap.app.version} />
 
       <div className="settings-grid">
         <Card>

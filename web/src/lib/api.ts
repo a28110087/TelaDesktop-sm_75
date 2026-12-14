@@ -1,5 +1,6 @@
 import type {
   ApiErrorBody,
+  AppUpdateEnvelope,
   AssetProbe,
   BatchRequest,
   BatchResult,
@@ -95,6 +96,21 @@ export const api = {
   hardware: (refresh = false) => request<Hardware>(`/api/system/hardware${refresh ? "?refresh=1" : ""}`),
   doctor: (refresh = false) => request<DoctorResult>(`/api/system/doctor${refresh ? "?refresh=1" : ""}`),
   engine: () => request<EngineEnvelope>("/api/engine"),
+  appUpdate: () => request<AppUpdateEnvelope>("/api/app/update"),
+  checkAppUpdate: (force = true) =>
+    request<{ check: AppUpdateEnvelope["check"] }>("/api/app/update/check", {
+      method: "POST",
+      body: JSON.stringify({ force }),
+    }),
+  downloadAppUpdate: () =>
+    request<{ update: AppUpdateEnvelope["update"] }>("/api/app/update/download", { method: "POST" }),
+  cancelAppUpdate: () =>
+    request<{ update: AppUpdateEnvelope["update"] }>("/api/app/update/cancel", { method: "POST" }),
+  installAppUpdate: () =>
+    request<{ result: { ok: boolean; restarting: boolean; version?: string | null } }>(
+      "/api/app/update/install",
+      { method: "POST" },
+    ),
   checkUpdate: (force = true) =>
     request<{ check: EngineCheck }>("/api/engine/check", {
       method: "POST",

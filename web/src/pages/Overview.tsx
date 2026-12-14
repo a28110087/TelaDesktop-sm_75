@@ -8,6 +8,7 @@ import {
   CircleDashed,
   Cpu,
   Database,
+  Download,
   FolderCog,
   Gauge,
   HardDrive,
@@ -28,7 +29,9 @@ import { api, ApiError } from "../lib/api";
 import type { Bootstrap, DoctorResult } from "../lib/types";
 import { bytes, dateTime, gb, relativeTime } from "../lib/format";
 import { settingsHash } from "../lib/router";
+import { useAppUpdate } from "../lib/queries";
 import { toast } from "../stores/toasts";
+import { useUpdateStore } from "../stores/update";
 import {
   Badge,
   Button,
@@ -56,6 +59,8 @@ export function OverviewPage({
 }) {
   usePageMeta("总览", "环境、引擎与准备状态");
   const queryClient = useQueryClient();
+  const appCheck = useAppUpdate().data?.check;
+  const openUpdateDialog = useUpdateStore((state) => state.openDialog);
   const doctorQuery = useQuery({
     queryKey: ["doctor"],
     queryFn: () => api.doctor(false),
@@ -417,6 +422,11 @@ export function OverviewPage({
             <KeyValue label="应用版本">
               {bootstrap.app.version}
               {bootstrap.app.dev && <Badge tone="warn" className="ml-2">DEV</Badge>}
+              {appCheck?.updateAvailable && (
+                <Badge tone="accent" className="ml-2">
+                  {appCheck.latest} 可更新
+                </Badge>
+              )}
             </KeyValue>
             <KeyValue label="本地端口" mono>
               127.0.0.1:{bootstrap.app.port}
@@ -434,6 +444,9 @@ export function OverviewPage({
             </KeyValue>
           </CardBody>
           <CardFooter>
+            <Button variant="ghost" size="sm" icon={<Download size={14} />} onClick={openUpdateDialog}>
+              检查客户端更新
+            </Button>
             <Button variant="ghost" size="sm" icon={<HardDrive size={14} />} onClick={() => onNavigate(settingsHash("diagnostics"))}>
               诊断与日志
             </Button>

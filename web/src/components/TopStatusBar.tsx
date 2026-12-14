@@ -1,9 +1,11 @@
 import clsx from "clsx";
-import { Bell, Cpu, HardDrive, Settings2, Waypoints } from "lucide-react";
+import { Bell, Cpu, HardDrive, Settings2, Sparkles, Waypoints } from "lucide-react";
 import type { Bootstrap } from "../lib/types";
 import { gb, bytes } from "../lib/format";
+import { useAppUpdate } from "../lib/queries";
 import { settingsHash } from "../lib/router";
 import { useLiveStore } from "../stores/live";
+import { useUpdateStore } from "../stores/update";
 import { usePageMetaValue, Badge, Tooltip } from "./ui";
 
 export function TopStatusBar({
@@ -16,6 +18,8 @@ export function TopStatusBar({
   const meta = usePageMetaValue();
   const connected = useLiveStore((state) => state.connected);
   const update = bootstrap.engine.lastCheck;
+  const appUpdate = useAppUpdate().data?.check;
+  const openUpdateDialog = useUpdateStore((state) => state.openDialog);
   const gpu = bootstrap.hardware.gpu;
   const engine = bootstrap.engine.active;
   const free = bootstrap.engine.disk.freeBytes;
@@ -33,6 +37,18 @@ export function TopStatusBar({
             {connected ? "实时" : "离线"}
           </span>
         </Tooltip>
+
+        {appUpdate?.updateAvailable && (
+          <button
+            type="button"
+            className="update-pill"
+            onClick={openUpdateDialog}
+            title={`发现新的 Tela Desktop 版本 ${appUpdate.latest}`}
+          >
+            <Sparkles size={13} />
+            客户端 {appUpdate.latest} 可更新
+          </button>
+        )}
 
         {update?.updateAvailable && (
           <button

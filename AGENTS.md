@@ -8,17 +8,17 @@
 4. `design.md` —— 架构、数据布局、引擎安装算法与 M0–M6 里程碑（约 112 KB，建议用 `grep` + 分段 `read`）。
 5. `features.md` —— 产品功能清单与 MVP 边界。
 
-当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手已交付（`0.7.1`）**，版本 **`0.7.1`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手已交付、M7 客户端自更新已交付（`0.8.0`）**，版本 **`0.8.0`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
 
 ---
 
-## 1. 当前状态（2026-12-14）
+## 1. 当前状态（2026-12-15）
 
 > 逐条交付记录、历史验证日志与每次构建的细节已归档到 `docs/history.md`。
 > 这里只保留「现在是怎样」和必须遵守的约束。
 
-- 应用版本：`0.7.1`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。本轮把 RefMod 正式发版为 `0.7.1`，`dist\` 产物已重打。
-- 已完成（M0–M4 + M5 故事板 + M5 RefMod + M6 提示词助手；逐条细节见 `docs/history.md`）：
+- 应用版本：`0.8.0`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。本轮把客户端自更新发版为 `0.8.0`，前端、免安装目录版与 NSIS 安装包均已重打。
+- 已完成（M0–M4 + M5 故事板 + M5 RefMod + M6 提示词助手 + M7 客户端自更新；逐条细节见 `docs/history.md`）：
   - **M0 外壳**：WebView2 桌面壳（失败降级到浏览器）、FastAPI 本地 API（会话 Cookie / Origin 白名单 / CSP / 单实例 / 日志 / SSE）、GPU 与 `tela doctor --json` 检测、设置与诊断包、PyInstaller onedir + NSIS 安装包。
   - **M1 建模与运行**：Spec 归一化与硬约束校验、`#/generate` 工作台（素材槽 / 六段式提示词 / 参数 / 校验 / 命令预览 / 草稿）、串行 JobRunner（子进程 + Job Object + 取消兜底）、`#/queue` 队列与失败诊断、`#/library` 作品库索引与一键复现。
   - **M2 资产与体验**：`#/assets` 模型扫描与缺失提示、引擎互斥（有任务运行时 409）、显存/耗时预估、批量 seed、任务通知、阻止休眠、记住上次页面、`.ps1`/`.bat` 命令导出。
@@ -27,13 +27,14 @@
   - **M5 故事板（已交付，`0.6.0`，`0.6.1` 补 LoRA / 步数 / 画幅，`0.6.2` 补全局参考 / 语音模式 / 原生导出）**：`#/tools` 工具页 + `#/tools/storyboard/<id>` 全页编辑器（镜头卡片 / 时间轴 / 三种时长模式 / 可选全局参考 `--ref` / 语音模式默认 `generate` / 导入导出 `storyboard.json` / 整板一次渲染）、规则 **30**（`V30`）、`app/tools.py` 的 `StoryboardStore`（`config/storyboards/<id>.json`）、9 条 `/api/storyboards*` 端点。**不做镜间首尾帧串接**（引擎 0.5.18 不认 `prev`）。
   - **M5 RefMod（已交付，`0.7.1`）**：`#/tools/refmod` 全页三步向导（参考素材 → 概念/描述/保留度/尺寸 → 输出名与预检）+ 已有列表（重命名 / 回收站 / 定位）；`app/refmods.py` 扫描 `<模型根>/refmods/*.safetensors` 并直接读引擎写进文件头的 `refmod_meta`（没有 `config/` 落盘）；`build_refmod_args()` / `build_spec_args()` 按 mode 分派；规则 **31**（`V31`，规则总数 30 → 31）；7 条 `/api/refmods*` 端点；生成页「RefMod」卡片支持多选 + strength 0–1 + copies 1–10。**F05 批量创建 / 外部导入向导未做**。
   - **M6 提示词助手（`0.7.0`）**：`#/tools/prompt` 全页 + 工作台「AI 优化」弹窗；云端自定义 OpenAI 兼容端点 / 本地 llama.cpp 双通道（互斥）；`h3-prompt-writing` 技能打包；T2VA / I2VA / FL2VA / L2VA / Ref2VA；首次向导与设置页的 llama.cpp / FFmpeg 依赖检测与一键安装；本地 LLM 与渲染互斥。长视频分窗、故事板逐镜后置。
+  - **M7 客户端自更新（`0.8.0`）**：`app/updater.py` 检查 `mailzwj/TelaDesktop` 的 GitHub Release（`TelaDesktop-Setup-<ver>.exe` + `digest`，30 分钟缓存），`app/updateservice.py` 单飞下载与 SSE；顶栏提醒、更新说明弹窗、一键下载 → 校验 → 重启并静默安装；`GET/POST /api/app/update*` 5 条端点；有渲染/排队任务或引擎更新时拒绝安装；源码 / 免安装目录版只提示手动下载。
   - 仍未做：`tela serve` 控制台（`#/soon/serve`）、局部重绘 · FaceFix（工具页置灰）、RefMod 批量创建 / 外部导入（F05）、模型离线 zip 导入、提示词库。
-- 验证状态（最近一次，`0.7.1`，2026-12-14）：`pytest` **893 passed**（850 + 43 条 RefMod）；`tsc --noEmit` 通过；Vite build 通过（`index-BYx27_st.js` 651.31 kB / `index-DmPNcRdv.css` 80.53 kB）；`build.ps1 -SkipWeb` 通过（45.1 MB 应用 + 21.6 MB 安装包；冒烟 health 通过；exe FileVersion/ProductVersion 均为 `0.7.1`）。真实 `tela refmod` 已用本地 0.5.18 手动跑通（5 帧 / 0.25mp / f16 输出约 98 KB、0.9 s），但 **runner 的完整真机链路未跑**（沙箱禁止在工作区外创建 `refmods/`，模型 VAE 也无法硬链接进工作区）。
-- 产物（最近一次打包：2026-12-14 23:51，**`0.7.1`**；复用已构建前端、未内置引擎；含 RefMod、提示词助手、依赖检测与工具页）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（45.1 MB，FileVersion/ProductVersion 均为 `0.7.1`）。
-  - `dist\TelaDesktop-Setup-0.7.1.exe` —— NSIS 安装包（21.6 MB，22,644,107 字节）。
-  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.7.1.exe` —— 工作区外的发布副本。
-  - 旧 `0.6.2` / `0.7.0` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
+- 验证状态（最近一次，`0.8.0`，2026-12-15）：`pytest` **913 passed**（893 + 20 条客户端自更新）；`tsc --noEmit` 通过；Vite build 通过（`index-dEYe9xlX.js` 662.48 kB / `index-Nk4EgqLt.css` 81.26 kB）；`build.ps1 -SkipWeb` 通过（45.2 MB 应用 + 21.63 MB 安装包；冒烟 health 通过；exe FileVersion/ProductVersion 均为 `0.8.0`）。真实自更新闭环（0.8.0 → 下一版本）尚未实跑，发布前需用两个相邻 Release 验证「检查 → 下载 → 重启 → 静默安装 → 自动打开」。
+- 产物（最近一次打包：2026-12-15，**`0.8.0`**；未内置引擎；含客户端自更新）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（45.2 MB，FileVersion/ProductVersion 均为 `0.8.0`）。
+  - `dist\TelaDesktop-Setup-0.8.0.exe` —— NSIS 安装包（21.63 MB，22,682,482 字节，SHA256 `A930E358…8CEF7D`）。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.8.0.exe` —— 工作区外的发布副本。
+  - 旧 `0.6.2` / `0.7.0` / `0.7.1` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 
@@ -94,6 +95,8 @@ app/                     Python 后端
   jobprobe.py            进度行解析（step/frame/百分比），解析不到就返回 None
   diagnose.py            退出码 / 日志特征 → 中文诊断
   engine.py              引擎发现/下载/校验/解压/落位/激活/回滚/删除/doctor
+  updater.py             客户端自更新：GitHub Release 检查、安装包下载/校验、PowerShell 助手生成与启动
+  updateservice.py       客户端自更新后台下载状态机 + SSE + 安装编排
   services.py            后台安装线程、进度状态机、SSE 事件
   events.py              线程安全事件总线 + SSE 流（心跳/重放）
   config.py              JSON 设置、深合并、路径解析、引擎环境变量
@@ -115,7 +118,7 @@ web/                     React + TypeScript 前端
   src/components/prompt/  PromptAssistantPanel、PromptOptimizeDialog（工作台弹窗）
   src/components/storyboard/  ShotCard、ShotList、Timeline、StoryboardBar、ModelCard、AudioCard
   src/components/library/ 作品卡片、媒体预览（图片/视频/回退提示）
-  src/components/        AppShell、Sidebar、TopBar、Toaster、设置分区
+  src/components/        AppShell、Sidebar、TopBar、Toaster、AppUpdateDialog（客户端更新弹窗/关于卡片）、设置分区
   src/components/workbench/  模式选择器、素材槽、提示词编辑器、参数面板、IssueList、命令预览、草稿条
   src/components/workbench/BatchModal.tsx  批量弹窗：矩阵 / 命名 / 失败策略三个标签
   src/components/workbench/PresetMenu.tsx  工作台「配方」菜单：保存当前参数、加载 / 删除配方
@@ -125,7 +128,7 @@ web/                     React + TypeScript 前端
   src/lib/spec.ts        Spec 路径读写、六段式解析/序列化、帧数与尺寸吸附镜像
   src/lib/useEvents.ts   EventSource + SSE 事件到 store/query 的桥接（engine.* 与 job.*）
   src/lib/router.ts      手写 hash 路由（含 #/queue/<jobId>）
-  src/stores/            Zustand：ui / live（含 jobEvents）/ toasts / workbench
+  src/stores/            Zustand：ui / live（含 jobEvents）/ toasts / workbench / update（更新弹窗）
   src/styles.css         Tailwind v4 + 设计令牌 + 全局样式
 installer/               installer.nsi、LICENSE、version_info.txt 模板
 build.ps1                前端 → PyInstaller → 冒烟 → NSIS 流水线

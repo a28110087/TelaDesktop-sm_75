@@ -255,6 +255,40 @@ export function useServerEvents(): void {
       void queryClient.invalidateQueries({ queryKey: ["llm"] });
     };
 
+    // -- desktop client self-update --------------------------------------
+    const onAppUpdate = () => {
+      void queryClient.invalidateQueries({ queryKey: ["app-update"] });
+    };
+
+    const onAppUpdateFinished = (event: MessageEvent) => {
+      let version = "";
+      try {
+        const payload = JSON.parse(event.data) as { update?: { version?: string } };
+        version = payload.update?.version || "";
+      } catch {
+        /* ignore malformed event */
+      }
+      toast.success("客户端更新已下载", version ? `Tela Desktop ${version} 等待安装` : undefined);
+      void queryClient.invalidateQueries({ queryKey: ["app-update"] });
+    };
+
+    const onAppUpdateFailed = (event: MessageEvent) => {
+      let message = "请检查网络后重试";
+      try {
+        const payload = JSON.parse(event.data) as { error?: { message?: string } };
+        message = payload.error?.message || message;
+      } catch {
+        /* ignore malformed event */
+      }
+      toast.error("客户端更新失败", message);
+      void queryClient.invalidateQueries({ queryKey: ["app-update"] });
+    };
+
+    const onAppUpdateCancelled = () => {
+      toast.warn("已取消客户端更新");
+      void queryClient.invalidateQueries({ queryKey: ["app-update"] });
+    };
+
     // -- job events ------------------------------------------------------
     const jobHandler = (name: string) => (event: MessageEvent) => {
       let payload: JobEventPayload = {};
@@ -329,6 +363,13 @@ export function useServerEvents(): void {
     source.addEventListener("dep.install.cancelled", onDepCancelled as EventListener);
     source.addEventListener("llm.state", onLlmState as EventListener);
     source.addEventListener("model.download.state", onDownload as EventListener);
+    source.addEventListener("app.update.state", onAppUpdate as EventListener);
+    source.addEventListener("app.update.available", onAppUpdate as EventListener);
+    source.addEventListener("app.update.started", onAppUpdate as EventListener);
+    source.addEventListener("app.update.finished", onAppUpdateFinished as EventListener);
+    source.addEventListener("app.update.failed", onAppUpdateFailed as EventListener);
+    source.addEventListener("app.update.cancelled", onAppUpdateCancelled as EventListener);
+    source.addEventListener("app.update.installing", onAppUpdate as EventListener);
     for (const [name, handler] of listeners) {
       source.addEventListener(name, handler as EventListener);
     }
@@ -345,6 +386,13 @@ export function useServerEvents(): void {
       source.removeEventListener("dep.install.cancelled", onDepCancelled as EventListener);
       source.removeEventListener("llm.state", onLlmState as EventListener);
       source.removeEventListener("model.download.state", onDownload as EventListener);
+      source.removeEventListener("app.update.state", onAppUpdate as EventListener);
+      source.removeEventListener("app.update.available", onAppUpdate as EventListener);
+      source.removeEventListener("app.update.started", onAppUpdate as EventListener);
+      source.removeEventListener("app.update.finished", onAppUpdateFinished as EventListener);
+      source.removeEventListener("app.update.failed", onAppUpdateFailed as EventListener);
+      source.removeEventListener("app.update.cancelled", onAppUpdateCancelled as EventListener);
+      source.removeEventListener("app.update.installing", onAppUpdate as EventListener);
       for (const [name, handler] of listeners) {
         source.removeEventListener(name, handler as EventListener);
       }

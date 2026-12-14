@@ -12,6 +12,60 @@
 
 ---
 
+## 0.7 M7 · 客户端自更新（2026-12-15，`0.8.0`）
+
+> 应用版本 `0.7.1` → `0.8.0`：桌面客户端自身的更新提醒与一键更新。
+> 发布说明见 `docs/release-0.8.0.md`，接口见 `docs/api.md` §3.3。
+
+### 0.7.1 交付
+
+- `app/updater.py`（新）：`AppUpdater` 检查 `mailzwj/TelaDesktop` 的 GitHub Release，
+  选择 `TelaDesktop-Setup-<version>.exe` 资产、解析 `digest`、30 分钟内存缓存；
+  `download()` 复用 `app/fetch.py` 的断点续传与 SHA256 校验；`prepare_apply()` 生成
+  UTF-8 with BOM 的 PowerShell 助手（等待 PID → `/S` 静默安装 → 重启），
+  `launch_apply()` 以 `DETACHED_PROCESS | CREATE_NO_WINDOW` 启动。
+- 安装范围判定：`installable()` 要求冻结版 + `HKCU\Software\TelaStudio\InstallDir`
+  与当前目录一致，避免免安装目录版把更新装到 `%LOCALAPPDATA%` 后重启旧 exe。
+- `app/updateservice.py`（新）：单飞下载状态机与 SSE（`app.update.*`），
+  `install(exit_callback)` 在启动助手后 1.5 s 请求优雅退出。
+- `app/server.py`：`GET /api/app/update`、`POST .../check|download|cancel|install`；
+  安装前检查渲染任务、排队任务、引擎更新与依赖安装；`UpdateError` 状态码映射。
+- `app/main.py`：窗口模式把 `window.destroy` 注入 `ctx.exit_callback`；
+  `--no-window` / `--browser` 用 `ctx.shutting_down` 结束循环。
+- 前端：`AppUpdateDialog`（更新说明 / 下载进度 / 一键安装）、顶栏客户端更新 pill、
+  启动检查 toast、总览入口、设置 → 关于「应用更新」卡片、通用页开关；
+  `api.ts` / `types.ts` / `queries.ts` / `useEvents.ts` / `styles.css` 同步。
+- 版本号同步到 `0.8.0`（`app/__init__.py`、`web/package.json`、`build.ps1`、
+  `installer/installer.nsi` 的 `APP_VERSION` / `APP_VERSION4`），`build.ps1` 与
+  `installer.nsi` 的 BOM 已检查恢复。
+
+### 0.7.2 验证
+
+- `pytest` **913 passed**（新增 `tests/test_updater.py` 13 条、`tests/test_api_update.py`
+  7 条）；`tsc --noEmit` 通过。
+- 发布构建：`pnpm build` 通过（`index-dEYe9xlX.js` 662.48 kB / `index-Nk4EgqLt.css`
+  81.26 kB）；`build.ps1 -SkipWeb` 的 PyInstaller、冒烟与 NSIS 全部通过，冒烟 health
+  正常，`TelaDesktop.exe` 的 FileVersion/ProductVersion 均为 `0.8.0`。
+- 产物：`dist\TelaDesktop`（45.2 MB）、`dist\TelaDesktop-Setup-0.8.0.exe`
+  （22,682,482 字节，SHA256 `A930E358E0941FC430C486BAEBABE2A64A16001E5C03575D3FEF4204948CEF7D`），
+  并同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.8.0.exe`。
+- 真实自更新闭环（0.8.0 → 下一版本）尚未实跑；发布前需用两个相邻 Release 验证
+  「检查 → 下载 → 重启 → 静默安装 → 自动打开」。
+
+### 0.7.3 踩坑
+
+- `AppUpdater.__init__` 最初会 `mkdir` 下载目录，导致大量不设置 `TELA_DATA_DIR` 的
+  测试在 `.devdata/updates` 上撞到沙箱 ACL 拒绝（13 failed / 12 errors）。改为
+  下载与写助手时才建目录，构造只读即可。
+- 编辑 `build.ps1` / `installer.nsi` 会丢 UTF-8 BOM；本轮用 Python 字节写入恢复
+  `build.ps1`，`installer.nsi` 因沙箱拒绝命令写入，改用编辑工具在首行前插入
+  `U+FEFF` 恢复。不要用 `Set-Content` 回写这两个文件。
+- 补 BOM 时踩过一次 `open(p, "wb").write(BOM + open(p, "rb").read())`：`wb` 先截断文件，
+  读回来是空的，`build.ps1` 被写成只剩 3 字节。恢复时先用 `git show HEAD:<path>`
+  取回原字节（`cmd /c "git show HEAD:build.ps1 > build.ps1"`），再改用编辑工具插 BOM。
+
+---
+
 ## 0.6 M5 · RefMod（2026-12-14，`0.7.1`）
 
 > 应用版本 `0.7.0` → `0.7.1`：RefMod 正式发版，重打前端、免安装目录版与 NSIS 安装包。

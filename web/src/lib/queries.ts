@@ -22,6 +22,22 @@ export function useEngine() {
   });
 }
 
+/**
+ * Desktop-client update state. The download runs in the backend; poll while it
+ * is active so the dialog and top-bar pill stay live even if SSE drops.
+ */
+export function useAppUpdate() {
+  return useQuery({
+    queryKey: ["app-update"],
+    queryFn: api.appUpdate,
+    staleTime: 5_000,
+    refetchInterval: (query) => {
+      const state = query.state.data?.update.state;
+      return state === "running" || state === "installing" ? 1_000 : false;
+    },
+  });
+}
+
 export function useDeps(enabled = true) {
   return useQuery({
     queryKey: ["deps"],

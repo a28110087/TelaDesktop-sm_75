@@ -103,6 +103,62 @@ export interface InstallState {
   source?: string;
 }
 
+/* ------------------------------------------------------------------ */
+/* desktop client self-update                                          */
+/* ------------------------------------------------------------------ */
+export interface AppUpdateAsset {
+  name: string;
+  size: number;
+  sha256: string;
+  url: string;
+}
+
+export interface AppUpdateCheck {
+  current: string;
+  latest: string;
+  tag: string;
+  name: string;
+  notes: string;
+  publishedAt: string | null;
+  htmlUrl: string;
+  prerelease: boolean;
+  draft: boolean;
+  updateAvailable: boolean;
+  asset: AppUpdateAsset | null;
+  checkedAt: string;
+  checkedEpoch: number;
+  cached: boolean;
+  installable: boolean;
+  installReason: string;
+}
+
+export interface AppUpdateState {
+  state: "idle" | "running" | "succeeded" | "failed" | "cancelled" | "installing";
+  phase: string | null;
+  message: string;
+  pct: number | null;
+  version: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  error: InstallError | null;
+  downloadReady: boolean;
+  setupPath: string;
+  sizeBytes: number;
+  receivedBytes: number;
+  totalBytes: number;
+  speedBps: number;
+  verified: string;
+  busy: boolean;
+  installable: boolean;
+  installReason: string;
+  current: string;
+}
+
+export interface AppUpdateEnvelope {
+  update: AppUpdateState;
+  check: AppUpdateCheck | null;
+}
+
 export interface Capabilities {
   version: string;
   abi: number | null;
@@ -202,7 +258,7 @@ export interface SettingsFile {
     };
   };
   download: { mirror: string; proxy: string };
-  ui: { theme: string; language: string; onboarded?: boolean; startPage?: string; reduceMotion?: boolean; logFontSize?: number; checkOnStart?: boolean; preventSleep?: boolean; notify?: boolean };
+  ui: { theme: string; language: string; onboarded?: boolean; startPage?: string; reduceMotion?: boolean; logFontSize?: number; checkOnStart?: boolean; checkAppUpdate?: boolean; preventSleep?: boolean; notify?: boolean };
   library: { sidecar: boolean };
 }
 

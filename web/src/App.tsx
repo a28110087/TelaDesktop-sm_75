@@ -2,11 +2,13 @@ import { useEffect, useRef } from "react";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "./lib/api";
 import { useBootstrap } from "./lib/queries";
+import type { AppUpdateEnvelope } from "./lib/types";
 import { NUMBERED_PAGES, NUMBERED_PAGE_MAX, lastPageHash, rememberLastPage, useRoute, settingsHash } from "./lib/router";
 import { useServerEvents } from "./lib/useEvents";
 import { useUiStore } from "./stores/ui";
 import { toast } from "./stores/toasts";
 import { AppShell } from "./components/AppShell";
+import { AppUpdateDialog } from "./components/AppUpdateDialog";
 import { Onboarding } from "./components/Onboarding";
 import { Toaster } from "./components/Toaster";
 import { Logo } from "./components/Logo";
@@ -75,6 +77,39 @@ export default function App() {
       cancelled = true;
     };
   }, [bootstrapQuery.data, checkOnStart, engineReady]);
+
+  // Check for a newer desktop client once per launch. Independent from the
+  // engine check: the two release trains move separately.
+  const checkAppOnStart = bootstrapQuery.data?.settings.settings.ui.checkAppUpdate !== false;
+  const appUpdateChecked = useRef(false);
+  useEffect(() => {
+    if (!bootstrapQuery.data || !checkAppOnStart || appUpdateChecked.current) return;
+    appUpdateChecked.current = true;
+    let cancelled = false;
+    api
+      .checkAppUpdate(false)
+      .then((result) => {
+        if (cancelled) return;
+        const check = result.check;
+        if (!check) return;
+        queryClient.setQueryData<AppUpdateEnvelope>(["app-update"], (current) =>
+          current ? { ...current, check } : current,
+        );
+        // Also refetch the full envelope so an in-flight GET that started
+        // before this check cannot leave the top-bar pill without a value.
+        void queryClient.invalidateQueries({ queryKey: ["app-update"] });
+        if (check.updateAvailable) {
+          toast.info(
+            `发现新版本 ${check.latest}`,
+            "点击顶栏「客户端可更新」查看更新说明并一键安装",
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [bootstrapQuery.data, checkAppOnStart, queryClient]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -210,6 +245,7 @@ export default function App() {
           {page}
         </AppShell>
         <Onboarding open={bootstrap.firstRun && !wizardDismissed} bootstrap={bootstrap} onClose={dismissWizard} onNavigate={navigate} />
+        <AppUpdateDialog />
         <Toaster />
       </PageMetaProvider>
     </TooltipProvider>

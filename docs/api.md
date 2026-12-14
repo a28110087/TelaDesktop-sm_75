@@ -316,6 +316,42 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 提示词层的 `PROMPT_MODE_UNSUPPORTED`、`PROMPT_EMPTY_BRIEF`、`PROMPT_ACTION_INVALID`。
 `LLM_RENDER_BUSY` 只在本地 provider 且渲染运行/排队时出现；云端不受影响。
 
+### 3.3 客户端自更新（Tela Desktop 本体）
+
+应用本体的更新通道是 `mailzwj/TelaDesktop` 的 GitHub Release；安装包资产名
+`TelaDesktop-Setup-<version>.exe`，资产 `digest`（`sha256:...`）用于校验。与第 3 节的
+tela 引擎更新完全独立。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/app/update` | 当前下载/安装状态 + 最近一次检查结果（**不发起网络请求**） |
+| POST | `/api/app/update/check` | 检查 Release：`{ force }`；30 分钟内存缓存，`force` 跳过 |
+| POST | `/api/app/update/download` | 后台下载安装包并校验；立即返回 `{ update }`，进度走 SSE |
+| POST | `/api/app/update/cancel` | 取消下载 |
+| POST | `/api/app/update/install` | 启动分离的 PowerShell 助手：等待本进程退出 → `安装包 /S` → 重新启动应用 |
+
+约定：
+
+- `GET /api/app/update` 的 `check` 为 `null` 表示本次运行还没检查过；前端启动时按
+  `settings.ui.checkAppUpdate`（默认开）调用一次 `check`。
+- `check` 只接受非 draft / 非 prerelease 的版本；`updateAvailable` 由三段版本号比较得出。
+- `download` / `install` 一次只允许一个；并发返回 `409 UPDATE_BUSY`。
+- `install` 在**有任务渲染或排队**、**引擎正在更新**时返回 `409 UPDATE_BUSY`；安装前会
+  取消进行中的提示词请求并停止本地 `llama-server`。
+- 只有冻结版且 `HKCU\Software\TelaStudio\InstallDir` 与当前程序目录一致时才允许安装；
+  源码模式、免安装目录版返回 `400 UPDATE_UNSUPPORTED`（`installReason` 给出原因），
+  前端改为「打开发布页」。
+- 安装包下载到 `<数据目录>/updates/<version>/`，助手脚本为 `updates/apply-update.ps1`
+  （UTF-8 with BOM），日志写 `updates/apply.log`。
+- SSE：`app.update.started`、`app.update.state`、`app.update.finished`、
+  `app.update.failed`、`app.update.cancelled`、`app.update.installing`、
+  `app.update.available`。
+- 错误码：`UPDATE_OFFLINE`、`UPDATE_RATE_LIMIT`、`UPDATE_CHECK_FAILED`、
+  `UPDATE_NOT_FOUND`、`UPDATE_ASSET_MISSING`、`UPDATE_DOWNLOAD_FAILED`、
+  `UPDATE_HASH_MISMATCH`、`UPDATE_SIZE_MISMATCH`、`UPDATE_LAUNCH_FAILED`（502）；
+  `UPDATE_BUSY`（409）；`UPDATE_NOT_AVAILABLE`、`UPDATE_NOT_READY`、
+  `UPDATE_UNSUPPORTED`（400）。
+
 ---
 
 ## 4. Spec、校验与命令
@@ -744,6 +780,13 @@ RefMod 构建不是一次渲染：`mode: "refmod"` 的 spec 只带 `refs` 与 `r
 | `job.cancelled` | 取消完成 |
 | `job.deleted` | 任务记录被删除 |
 | `model.download.state` | 模型下载进度与状态（`modelId` / `state` / `pct` / `bytesDone` / `totalBytes` / `speedBps` / `verified` / `error`，同模型 250 ms 节流） |
+| `app.update.available` | 客户端检查发现新版本（带 `check`） |
+| `app.update.started` | 客户端安装包开始下载 |
+| `app.update.state` | 客户端下载进度与状态（`state` / `phase` / `message` / `pct` / `receivedBytes` / `totalBytes` / `speedBps`） |
+| `app.update.finished` | 安装包下载并校验完成（`update` / `result`） |
+| `app.update.failed` | 下载或校验失败（含错误信封） |
+| `app.update.cancelled` | 用户取消下载 |
+| `app.update.installing` | 已启动更新助手，应用即将退出并静默安装 |
 
 前端只在 `web/src/lib/useEvents.ts` 建一个 `EventSource`，由它把事件映射到 Zustand live
 store 与 TanStack Query 缓存；不要在多个组件里重复创建连接。
