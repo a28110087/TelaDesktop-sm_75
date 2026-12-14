@@ -7,11 +7,11 @@ Tela Desktop 是 [tela](https://github.com/sfumato-ai/tela) 推理引擎的 Wind
 llama.cpp / FFmpeg，以及**你主动使用云端提示词助手**时把简短描述发到你配置的端点；
 本地 llama.cpp 模式完全离线）。
 
-目前已接通的 CLI 能力是 `render` 与 `doctor`（含 `render --shots` 的故事板整板渲染）；
-`refmod` / `serve` / `quantize` 还没有 GUI（Spec 层能生成合法 argv）。工具页 `#/tools` 已有
-故事板编辑器，服务页 `#/soon/serve` 仍是占位页。
+目前已接通的 CLI 能力是 `render`（含 `render --shots` 的故事板整板渲染）、`refmod` 与 `doctor`；
+`serve` / `quantize` 还没有 GUI（Spec 层能生成合法 argv）。工具页 `#/tools` 有故事板编辑器、
+提示词助手与 RefMod 构建器，服务页 `#/soon/serve` 仍是占位页。
 
-- 当前版本：`0.7.0`
+- 当前版本：`0.7.1`
 - 平台：Windows 10/11 x64（仅 NVIDIA RTX 30/40/50 系，`sm_86` / `sm_89` / `sm_120` / `sm_121`）
 - 形态：单实例桌面进程，WebView2 窗口 + 本地 FastAPI，SPA 与 API 同源
 
@@ -212,8 +212,10 @@ main.py              PyInstaller 入口（窗口版异常落盘）
 | `#/library`、`#/library/<itemId>` | 作品库 |
 | `#/assets`、`#/assets/downloads` | 模型资产（后者展开下载中心） |
 | `#/presets` | 配方库 |
-| `#/tools` | 工具页（故事板可用；RefMod / 局部重绘是禁用占位） |
+| `#/tools` | 工具页（故事板、提示词助手、RefMod 可用；局部重绘是禁用占位） |
 | `#/tools/storyboard`、`#/tools/storyboard/<id>` | 故事板编辑器（新建 / 打开指定故事板） |
+| `#/tools/refmod` | RefMod 构建向导（三步 + 已有列表 + 预检） |
+| `#/tools/prompt` | 提示词助手全页 |
 | `#/settings`、`#/settings/<tab>` | 设置（`general` / `paths` / `engine` / `appearance` / `diagnostics` / `about`） |
 | `#/soon/<key>` | 尚未实现功能的占位页（`serve`；`#/soon/tools` 会重定向到 `#/tools`） |
 
@@ -308,7 +310,7 @@ downloads\           模型下载的 .part / .part.json / .state.json（不进�
 
 | 状态 | 功能 |
 | --- | --- |
-| ✅ | 14 种模式分「核心模式 / 扩展视频 / 专业工具」三组，新建时默认选中**多参考生视频**，切换套用推荐默认值 |
+| ✅ | 14 种模式分「核心模式 / 扩展视频 / 专业工具」三组，新建时默认选中**多参考生视频**，切换套用推荐默认值（故事板与 RefMod 有各自的整页编辑器，不在工作台卡片里） |
 | ✅ | 素材槽：图片 / 视频 / 音频（原生选择对话框），顺序即 `<Picture N>`，尺寸修饰，上下排序 |
 | ✅ | 六段式提示词分区编辑与纯文本双向同步、台词标签计数、引用一致性检查 |
 | ✅ | 参数面板：checkpoint / LoRA / 采样 / 输出 / 分部件精度 / 加速与显存 / 专家模式 |
@@ -326,8 +328,9 @@ downloads\           模型下载的 .part / .part.json / .state.json（不进�
 | ✅ | 故事板编辑器（`#/tools`）：多镜卡片 + 时间轴、每镜时长三选一、可选全局参考（`--ref`）、语音生成模式（默认 generate）、`V30` 校验、导入导出 `storyboard.json`、整板一次渲染 |
 | ✅ | 提示词助手：工作台「AI 优化」弹窗与工具中心 `#/tools/prompt`；云端自定义 OpenAI 兼容端点或本地 llama.cpp，生成 T2VA / I2VA / FL2VA / L2VA / Ref2VA 的 H3 提示词 |
 | ✅ | 运行时依赖：首次向导与设置页检测 llama.cpp / FFmpeg，全局已装直接复用，未装可一键安装到应用目录 |
+| ✅ | RefMod：`#/tools/refmod` 三步构建向导（参考 → 概念/保留度 → 预检），已有列表支持重命名 / 回收站 / 定位；生成页可挂载多个 RefMod（strength / copies） |
 | 🚧 | 局部重绘 / FaceFix 的遮罩可视化（Spec 与 argv 已支持） |
-| 🚧 | RefMod 创建向导 |
+| 🚧 | RefMod 批量创建与外部导入向导 |
 | 🚧 | 提示词库、独立示例工程 |
 | 🚧 | 长视频分窗与故事板逐镜的批量提示词生成（后置） |
 
@@ -439,8 +442,8 @@ Tela Desktop 是一个仍在快速成型的个人项目，欢迎任何人参与�
   欢迎用真实的大文件验证极端网络下的续传。
 - **本地 LLM 提示词助手**（计划中）：集成 llama.cpp，做提示词优化 / 扩写。
   这里要重点处理与渲染任务的显存竞争。
-- **专业工具页**：故事板编辑器已交付（`#/tools`）；RefMod 向导与局部重绘 / FaceFix 遮罩还没做，
-  工具页里是标着「下一阶段」「后续」的灰色卡片。
+- **专业工具页**：故事板编辑器、提示词助手与 RefMod 构建器都已交付（`#/tools`）；
+  局部重绘 / FaceFix 遮罩还没做，工具页里是标着「后续」的灰色卡片。
   量化向导最终也落在工具页，但按平台化（`design.md` M6）排期，不随创作增强一起做。
 - **真实引擎下的边界情况**：不同驱动版本、长视频、超大分辨率、显存不足的失败路径。
 

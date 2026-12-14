@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from .spec import MAX_SEED, is_valid_frames, make_issue
+from .refmods import clean_name as refmod_name
+from .refmods import target_path as refmod_target_path
 from .substitute import DEFAULT_NAME_TEMPLATE, safe_output_name, substitute
 
 QUANT_ORDER = (
@@ -357,6 +359,45 @@ def build_storyboard_args(
     )
 
 
+def build_refmod_args(spec: dict[str, Any], *, output_path: str) -> list[str]:
+    """``tela refmod`` argv; ``-o`` is always the resolved target file.
+
+    tela treats ``-o`` as ``name|path`` and resolves a bare name against the
+    model root, so the app passes the absolute ``<root>/refmods/<name>.safetensors``
+    instead. That is what lets the preview, the job snapshot and the file the
+    engine writes agree without re-deriving the layout in two places.
+    """
+    refmod = spec.get("refmod") or {}
+    argv: list[str] = ["refmod"]
+    for ref in spec.get("refs") or []:
+        token = format_ref(ref)
+        if token:
+            argv.extend(["--ref", token])
+    if not output_path:
+        raise ValueError("RefMod 输出路径为空")
+    argv.extend(["-o", output_path])
+    # ``--name`` is the label stored inside the safetensors metadata; the file
+    # name is already in ``-o``. They are intentionally allowed to differ.
+    _add(argv, "--name", refmod.get("outName"))
+    _add(argv, "--mask", refmod.get("mask"))
+    _add(argv, "--concept", refmod.get("concept"))
+    _add(argv, "--description", refmod.get("description"))
+    _add(argv, "--retention", refmod.get("retention"))
+    # ``0`` is the spec sentinel for "let the engine decide". tela rejects a
+    # *present* ``--max-seconds=0`` ("must be positive") and an explicit
+    # ``--frames=0`` is just as meaningless, so the flags are omitted rather
+    # than forwarded with the sentinel.
+    max_seconds = _safe_float(refmod.get("maxSeconds"))
+    if max_seconds is not None and max_seconds > 0:
+        _add(argv, "--max-seconds", max_seconds)
+    frames = _safe_int(refmod.get("frames"))
+    if frames is not None and frames > 0:
+        _add(argv, "--frames", frames)
+    _add(argv, "--size", refmod.get("size"))
+    _add(argv, "--dtype", refmod.get("dtype"))
+    return argv
+
+
 def build_spec_args(
     spec: dict[str, Any],
     *,
@@ -376,6 +417,10 @@ def build_spec_args(
     if str(spec.get("mode") or "") == "storyboard":
         path = storyboard_path or stored_storyboard_path(spec)
         return build_storyboard_args(spec, storyboard_path=path, output_path=output_path)
+    if str(spec.get("mode") or "") == "refmod":
+        # A build has no prompt/shots file; ``-o`` is mandatory and is resolved
+        # by the caller (which knows the model root).
+        return build_refmod_args(spec, output_path=output_path or "")
     return build_args(
         spec,
         prompt_path=prompt_path,
@@ -534,7 +579,25 @@ def preview_command(
     *,
     engine_exe: str = "tela.exe",
     job_dir: str = "<jobDir>",
+    models_root: str | Path | None = None,
 ) -> dict[str, Any]:
+    # A RefMod build is not a render: no prompt file, and ``-o`` must be the
+    # absolute ``refmods/<name>.safetensors`` target. Without a model root (some
+    # tests) show the same layout with a placeholder instead of an empty path.
+    if str(spec.get("mode") or "") == "refmod":
+        target = refmod_target_path(models_root, (spec.get("refmod") or {}).get("outName"))
+        shown = str(target) if target else str(
+            Path("<modelRoot>") / "refmods" / f"{refmod_name((spec.get('refmod') or {}).get('outName')) or '<name>'}.safetensors"
+        )
+        argv = [engine_exe, *build_refmod_args(spec, output_path=shown)]
+        return {
+            "argv": argv,
+            "display": format_command_line(argv),
+            "ps1": format_ps1(argv),
+            "bat": format_bat(argv),
+            "promptPath": "",
+            "outputPath": shown,
+        }
     prompt_path = f"{job_dir}/assets/prompt.txt"
     negative_path = f"{job_dir}/assets/prompt-neg.txt"
     # A storyboard job writes its shots here before rendering; naming it even

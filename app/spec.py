@@ -8,6 +8,11 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .refmods import DTYPES as REFMOD_DTYPES
+from .refmods import MAX_CONCEPT as MAX_REFMOD_CONCEPT
+from .refmods import MAX_DESCRIPTION as MAX_REFMOD_DESCRIPTION
+from .refmods import MAX_REFMOD_FRAMES, MAX_REFMOD_SECONDS
+
 SPEC_VERSION = 1
 FRAME_STEP = 17
 FRAME_BASE = 5
@@ -508,6 +513,20 @@ def _base_spec() -> dict[str, Any]:
         "memory": {},
         "audio": {"mode": "none", "path": ""},
         "inpaint": {},
+        # RefMod build parameters (mode ``refmod``); the render-side ``refmods``
+        # list above is a different thing (mounting a built file with --refmod).
+        "refmod": {
+            "outName": "",
+            "concept": "",
+            "description": "",
+            "retention": 0.8,
+            "mask": "",
+            "maxSeconds": 0,
+            "frames": 0,
+            "size": "",
+            "dtype": "f32",
+            "overwrite": False,
+        },
         "storyboard": {"source": "inline", "filePath": "", "shots": []},
         "viggle": {"pins": "", "keyframeUntil": None, "remake": False},
         "advanced": {"extraArgs": []},
@@ -580,6 +599,14 @@ def default_spec(mode: str = DEFAULT_MODE) -> dict[str, Any]:
         # useful default, matching the other video modes. Existing boards keep
         # their saved ``audio.mode`` (``none`` / ``forced`` included).
         spec["audio"] = {"mode": "generate", "path": ""}
+    elif mode == "refmod":
+        # A RefMod is a single encoded artefact, not a clip: frames/duration on
+        # ``output`` are irrelevant. ``refmod.frames`` is the number of frames
+        # sampled from the references, left at 0 so the engine picks.
+        out = spec["output"]
+        out.pop("durationS", None)
+        out.update({"frames": 1, "seed": -1})
+        spec["audio"] = {"mode": "none", "path": ""}
     _apply_output_geometry(spec["output"])
     return spec
 
@@ -639,6 +666,64 @@ def _normalize_storyboard_shots(raw: Any) -> tuple[list[dict[str, Any]], list[di
         raw = raw[:MAX_STORYBOARD_SHOTS]
     shots, shot_issues = storyboard_payload(raw)
     return shots, [*issues, *shot_issues]
+
+
+def _normalize_refmod(raw: dict[str, Any], issues: list[dict[str, Any]]) -> dict[str, Any]:
+    """Coerce the build block for mode ``refmod``.
+
+    Numbers are bounded here so an absurd JSON integer cannot reach argv or an
+    issue message; out-of-range values are still reported by rule 31 rather than
+    silently clamped into something the user did not ask for.
+    """
+    out_name = _as_str(raw.get("outName"), "").strip()
+    if out_name.lower().endswith(".safetensors"):
+        out_name = out_name[: -len(".safetensors")].strip()
+    concept = _as_str(raw.get("concept"), "").strip()
+    if len(concept) > MAX_REFMOD_CONCEPT:
+        concept = concept[:MAX_REFMOD_CONCEPT]
+        issues.append(
+            make_issue(
+                "REFMOD_CONCEPT_TRUNCATED",
+                31,
+                "info",
+                f"概念超过 {MAX_REFMOD_CONCEPT} 字，已截断",
+                field="refmod.concept",
+            )
+        )
+    description = _as_str(raw.get("description"), "").strip()
+    if len(description) > MAX_REFMOD_DESCRIPTION:
+        description = description[:MAX_REFMOD_DESCRIPTION]
+        issues.append(
+            make_issue(
+                "REFMOD_DESCRIPTION_TRUNCATED",
+                31,
+                "info",
+                f"描述超过 {MAX_REFMOD_DESCRIPTION} 字，已截断",
+                field="refmod.description",
+            )
+        )
+    retention = _as_float(raw.get("retention"), 0.8)
+    frames = min(max(_as_int(raw.get("frames"), 0), 0), MAX_REFMOD_FRAMES + 1)
+    max_seconds = min(
+        max(_as_float(raw.get("maxSeconds"), 0.0), 0.0), MAX_REFMOD_SECONDS + 1
+    )
+    dtype = _as_str(raw.get("dtype"), "f32").strip().lower() or "f32"
+    if dtype not in REFMOD_DTYPES:
+        # Keep the invalid token so rule 31 can name it instead of silently
+        # building a file with a different precision than the user asked for.
+        dtype = str(raw.get("dtype") or "").strip().lower()
+    return {
+        "outName": out_name,
+        "concept": concept,
+        "description": description,
+        "retention": retention,
+        "mask": _as_str(raw.get("mask"), "").strip(),
+        "maxSeconds": int(max_seconds) if float(max_seconds).is_integer() else max_seconds,
+        "frames": frames,
+        "size": _as_str(raw.get("size"), "").strip()[:32],
+        "dtype": dtype,
+        "overwrite": bool(raw.get("overwrite")),
+    }
 
 
 def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -721,6 +806,8 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
             entry["copies"] = _as_int(item.get("copies"), 1)
         refmods.append(entry)
     spec["refmods"] = refmods
+
+    spec["refmod"] = _normalize_refmod(_as_dict(spec.get("refmod")), issues)
 
     spec["firstFrame"] = _as_str(spec.get("firstFrame"), "")
     spec["lastFrame"] = _as_str(spec.get("lastFrame"), "")

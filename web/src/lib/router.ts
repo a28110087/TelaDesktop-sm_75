@@ -10,8 +10,9 @@ export type Route =
   /** Saved specs (presets): built-in examples plus user presets. */
   | { name: "presets" }
   | { name: "settings"; tab: string }
-  /** 工具页：RefMod（下一阶段）与故事板入口。 */
+  /** 工具页：RefMod 构建器与故事板入口。 */
   | { name: "tools" }
+  | { name: "refmod" }
   | { name: "storyboard"; id: string }
   | { name: "prompt-assistant" }
   | { name: "soon"; key: string }
@@ -29,6 +30,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "tools") {
     if (parts[1] === "storyboard") return { name: "storyboard", id: parts[2] || "" };
     if (parts[1] === "prompt") return { name: "prompt-assistant" };
+    if (parts[1] === "refmod") return { name: "refmod" };
     return { name: "tools" };
   }
   if (parts[0] === "settings") return { name: "settings", tab: parts[1] || "general" };

@@ -152,6 +152,7 @@ def _runner(
     taskbar=None,
     alias_root: Path | None = None,
     output_dir: Path | None = None,
+    models_dir: Path | None = None,
     preview_args: list[str] | None = None,
 ):
     store = JobStore(tmp_path / "jobs")
@@ -182,6 +183,7 @@ def _runner(
         engine_provider=engine_provider,
         env_provider=lambda: {},
         output_dir_provider=lambda: out_dir,
+        models_dir_provider=(lambda: models_dir or (tmp_path / "models")),
         validation_context_provider=(lambda: validation_context) if validation_context is not None else None,
         prevent_sleep_provider=lambda: prevent_sleep,
         notify_provider=lambda: notify,
@@ -1250,6 +1252,88 @@ def test_non_render_subcommand_never_gets_the_preview_flags(
     spawned = captured["argv"]
     assert spawned[:3] == [sys.executable, str(fake_engine), "refmod"], spawned
     assert "--preview" not in spawned, spawned
+
+
+def _refmod_context(models_root: Path):
+    from app.validate import ValidationContext
+
+    return ValidationContext(
+        models={"root": str(models_root), "roles": {}},
+        capabilities={"subcommands": ["refmod"], "flags": []},
+    )
+
+
+def test_refmod_submit_builds_refmod_argv_and_collects_safetensors(
+    tmp_path: Path, fake_engine: Path
+) -> None:
+    """A RefMod build is a ``refmod`` job writing into ``<model root>/refmods``.
+
+    The fake engine writes whatever ``-o`` names, so this covers the whole path:
+    spec -> validation -> argv -> target file -> artifact collection.
+    """
+    models_root = tmp_path / "models"
+    (models_root / "refmods").mkdir(parents=True)
+    image = tmp_path / "ref.png"
+    image.write_bytes(b"png")
+    runner, store, _events, _out = _runner(
+        tmp_path,
+        fake_engine,
+        models_dir=models_root,
+        validation_context=_refmod_context(models_root),
+    )
+    spec = {
+        "mode": "refmod",
+        "refs": [{"kind": "image", "path": str(image)}],
+        "refmod": {
+            "outName": "hero",
+            "concept": "character",
+            "description": "hero",
+            "retention": 0.7,
+            "frames": 5,
+            "dtype": "f16",
+        },
+    }
+    job = runner.submit(spec, title="hero")
+    argv = job["argv"]
+    assert argv[1] == "refmod", argv
+    assert argv[argv.index("-o") + 1] == str(models_root / "refmods" / "hero.safetensors")
+    assert "--prompt" not in argv
+    assert argv[argv.index("--dtype") + 1] == "f16"
+
+    finished = _wait(store, job["id"])
+    assert finished["status"] == "succeeded", finished
+    target = models_root / "refmods" / "hero.safetensors"
+    assert target.is_file()
+    assert any(item["path"] == str(target) and item["kind"] == "file" for item in finished["artifacts"])
+
+
+def test_refmod_existing_target_is_refused_before_queueing(
+    tmp_path: Path, fake_engine: Path
+) -> None:
+    from app.jobs import JobError
+
+    models_root = tmp_path / "models"
+    (models_root / "refmods").mkdir(parents=True)
+    (models_root / "refmods" / "hero.safetensors").write_bytes(b"old")
+    image = tmp_path / "ref.png"
+    image.write_bytes(b"png")
+    runner, store, _events, _out = _runner(
+        tmp_path,
+        fake_engine,
+        models_dir=models_root,
+        validation_context=_refmod_context(models_root),
+    )
+    spec = {
+        "mode": "refmod",
+        "refs": [{"kind": "image", "path": str(image)}],
+        "refmod": {"outName": "hero"},
+    }
+    with pytest.raises(JobError) as excinfo:
+        runner.submit(spec)
+    assert excinfo.value.code == "JOB_SPEC_BLOCKED"
+    assert "同名" in excinfo.value.detail
+    assert store.list() == []
+
     # The render case is covered above; keep the helper's contract pinned too.
     assert runner._preview_body(["render", "--ref", "a.png"]) == ["render", "--ref", "a.png"]
     assert runner._preview_body(["refmod", "--ref", "a.png"]) == ["refmod", "--ref", "a.png"]

@@ -187,9 +187,9 @@ class JobStore:
         assets.mkdir(parents=True, exist_ok=True)
 
         # A storyboard render passes ``--shots`` and tela rejects it combined with
-        # ``--prompt``; writing the file anyway would leave a stale prompt.txt next
-        # to the shots and invite exactly that mistake when the job is re-exported.
-        if str(spec.get("mode") or "") != "storyboard":
+        # ``--prompt``; a RefMod build has no prompt at all. Writing the file
+        # anyway would leave a stale prompt.txt next to the job's inputs.
+        if str(spec.get("mode") or "") not in {"storyboard", "refmod"}:
             prompt = str((spec.get("prompt") or {}).get("text") or "")
             (assets / "prompt.txt").write_text(prompt, encoding="utf-8")
             negative = str((spec.get("prompt") or {}).get("negative") or "").strip()

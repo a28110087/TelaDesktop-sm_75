@@ -12,6 +12,60 @@
 
 ---
 
+## 0.6 M5 · RefMod（2026-12-14，`0.7.1`）
+
+> 应用版本 `0.7.0` → `0.7.1`：RefMod 正式发版，重打前端、免安装目录版与 NSIS 安装包。
+> 设计基线见 `design.md` §7.4.6 与 `features.md` §F；接口见 `docs/api.md` §4.2。
+
+### 0.6.1 交付
+
+- `app/refmods.py`（新）：`refmods/*.safetensors` 扫描、引擎 `refmod_meta` 头部解析、
+  `target_path()` / 重命名 / 回收站 / 粗略体积估算。**不新增 config 元数据文件**。
+- `app/spec.py`：`_base_spec()` 增加 `refmod` 块；`default_spec("refmod")` 去掉时长、输出帧数 1；
+  `_normalize_refmod()` 处理 outName 去扩展名、concept/description 截断、数值夹取与 dtype 白名单。
+- `app/command.py`：`build_refmod_args()`（flag 顺序固定、`-o` 绝对路径、绝不发 `--prompt`）；
+  `build_spec_args()` 按 mode 分派；`preview_command()` 增加 `models_root` 并输出 RefMod 目标。
+- `app/runner.py`：`models_dir_provider`；refmod 任务把 `output_path` 设成模型根的 `refmods/<name>.safetensors`，
+  创建目录、同名拒绝、写 `refmod` 子命令 argv；`ARTIFACT_EXTS` 加 `.safetensors`，产物 `kind="file"`。
+- `app/jobs.py`：refmod 任务不写 `assets/prompt.txt`。
+- `app/validate.py`：新增规则 **31**（`V31_*`）：参考素材、输出名/重名、dtype/retention/frames/seconds/size、
+  mask、模型根、引擎 `refmod` 子命令；refmod 跳过渲染输出目录检查。
+- `app/server.py`：7 条 `/api/refmods*`（列表 / 上限 / 详情 / 预检 / 创建 / 重命名 / 删除）、
+  `RefModError` 处理器与状态码、runner 接线、命令预览与导出按 mode 分支。预检体积字段用
+  `buildEstimate`，避免与渲染 `estimate` 冲突。
+- 前端：`#/tools/refmod` 三步向导（`AssetSlots` 复用、concept/description/retention/dtype/size/frames/
+  maxSeconds/mask、目标与重名/覆盖、规则 31、命令预览）+ 已有列表（重命名 / 回收站 / 位置）；
+  `#/tools` 卡片启用；生成页 `ParamsPanel` 新增 RefMod 卡（多选 + strength 0–1 + copies 1–10 + 清空）；
+  `api.ts` / `types.ts` / `queries.ts` / `router.ts` / `styles.css` 同步。
+
+### 0.6.2 验证
+
+- `pytest` **893 passed**（新增 43 条：spec 归一化、命令黄金 argv、规则 31 各分支、refmods 存储、
+  runner 的 RefMod 任务、server 的 7 条端点、RefMod 默认参数与规则 14 豁免等）；`tsc --noEmit` 通过。
+- 发布构建（`0.7.1`）：Vite build 通过（`index-BYx27_st.js` 651.31 kB / `index-DmPNcRdv.css` 80.53 kB）；
+  `build.ps1 -SkipWeb` 通过，冒烟 health 通过，`TelaDesktop.exe` 的 FileVersion/ProductVersion 均为
+  `0.7.1`；产物 `dist\TelaDesktop`（45.1 MB）与 `dist\TelaDesktop-Setup-0.7.1.exe`（22,644,107 字节），
+  并同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.7.1.exe`。
+- 发版后修复两点：① RefMod 预检不再触发 `V14_LCM_NO_LORA`（构建没有采样器控件，规则 14 对
+  refmod/quantize 跳过）；② `--max-seconds 0` / `--frames 0` 不再发给引擎（0 是“交给引擎”的哨兵，
+  引擎不接受非正的 `--max-seconds`，现在零值直接省略 flag）。两处都有单测钉住。
+- 真实引擎探针（手动，非测试）：`tela 0.5.18 refmod --ref probe.png -o out.safetensors --frames 5
+  --size 0.25mp --dtype f16` → 退出 0、98,784 字节、0.9 s；头部 `refmod_meta` 含 name/concept/
+  description/retention/latent/dtype，验证了列表读元数据的假设。
+- **仍未验证**：runner 的完整真机 RefMod 链路（沙箱不允许在工作区外创建 `refmods/`，VAE 也无法硬链接
+  进工作区）。Vite/PyInstaller/NSIS 本次是在 `danger-full-access` 下跑通的；普通沙箱下 `pnpm build`
+  仍会 `spawn EPERM`（见 AGENTS §8）。
+
+### 0.6.3 踩坑
+
+- 引擎的 `-o` 是 `name|path` 两义，必须由应用解析成绝对路径；否则预览、job 快照和最终文件可能对不上。
+- 列表不能靠 sidecar：引擎已把元数据写进 safetensors 头部；外部文件也因此可用。头部解析失败要跳过，
+  而不是列一个不可操作的行。
+- 预检的 `buildEstimate` 与 `SpecValidation.estimate` 同名会直接让前端类型报错（已改键）。
+- 沙箱里 `os.link` / 新建工作区外的目录都会被拒；真实引擎探针只能直接写工作区内路径。
+
+---
+
 ## 0.5 0.7.0（2026-12-13）· M6 提示词助手 + 运行时依赖
 
 > 应用 `0.6.2` → `0.7.0`。新增提示词助手（云端自定义 OpenAI 兼容端点 / 本地

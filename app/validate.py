@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import tempfile
@@ -11,6 +12,14 @@ from typing import Any
 
 from .command import build_args, storyboard_payload
 from .models import ENGINE_FIXED_ASSETS, ROLE_DIRS, find_model, missing_models
+from .refmods import (
+    DTYPES as REFMOD_DTYPES,
+    MAX_DESCRIPTION as MAX_REFMOD_DESCRIPTION,
+    MAX_REFMOD_FRAMES,
+    MAX_REFMOD_SECONDS,
+    clean_name as refmod_name,
+    target_path as refmod_target_path,
+)
 from .spec import (
     FRAMES_PER_SECOND,
     MODE_META,
@@ -180,6 +189,7 @@ def validate_spec(
     _rule_long_video(spec, ctx, issues)
     _rule_window_prompt_beats(spec, ctx, issues)
     _rule_storyboard(spec, ctx, issues)
+    _rule_refmod(spec, ctx, issues)
     _rule_serve(spec, ctx, issues)
     _rule_flags(spec, ctx, issues)
     return _dedupe(issues)
@@ -459,6 +469,10 @@ def _rule_lora_precision(spec: dict[str, Any], ctx: ValidationContext, issues: l
 
 
 def _rule_lcm_lora(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
+    # RefMod/quantize build artefacts; they never run the sampler, so a render
+    # sampling hint here would point at controls the page does not even show.
+    if str(spec.get("mode") or "") in {"refmod", "quantize"}:
+        return
     sampling = spec.get("sampling") or {}
     try:
         steps = int(sampling.get("steps") or 0)
@@ -930,6 +944,10 @@ def _writable(path: Path) -> bool:
 
 
 def _rule_output_dir(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
+    # A RefMod build writes into the model tree, not the render output
+    # directory; checking (or blocking on) that directory would be noise.
+    if str(spec.get("mode") or "") == "refmod":
+        return
     raw = str((spec.get("output") or {}).get("dir") or "").strip()
     if raw:
         try:
@@ -1147,6 +1165,13 @@ def storyboard_supported(capabilities: dict[str, Any] | None) -> bool | None:
     return "--shots" in (capabilities.get("flags") or [])
 
 
+def refmod_supported(capabilities: dict[str, Any] | None) -> bool | None:
+    """Whether the engine advertises the ``refmod`` subcommand; ``None`` = unknown."""
+    if not capabilities:
+        return None
+    return "refmod" in (capabilities.get("subcommands") or [])
+
+
 def storyboard_totals(spec: dict[str, Any]) -> tuple[int, float, list[int]]:
     """Frame count per shot, the summed total and the derived seconds.
 
@@ -1273,9 +1298,193 @@ def _rule_storyboard(
             )
 
 
+def _rule_refmod(
+    spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]
+) -> None:
+    """Rule 31: a RefMod build needs references, a legal name and a free target.
+
+    The engine writes the artefact itself (``tela refmod -o <path>``), so this
+    rule is the only place that refuses a build before a job is queued: a bad
+    name would otherwise only surface as the engine's own path error, and a
+    taken name would silently replace an existing RefMod.
+    """
+    if str(spec.get("mode") or "") != "refmod":
+        return
+    supported = refmod_supported(ctx.capabilities)
+    if supported is False:
+        _add(
+            issues,
+            "V31_REFMOD_UNSUPPORTED",
+            31,
+            "block",
+            "当前引擎不支持 refmod 子命令",
+            field="refmod",
+            hint="在「设置 → 引擎」更新到带 refmod 的版本。",
+            fix={"kind": "openSettings", "label": "打开引擎设置", "route": "#/settings/engine"},
+        )
+
+    refs = [item for item in spec.get("refs") or [] if str(item.get("path") or "").strip()]
+    visual = [item for item in refs if item.get("kind") in {"image", "video"}]
+    if not visual:
+        _add(
+            issues,
+            "V31_REFMOD_REFS",
+            31,
+            "block",
+            "RefMod 至少需要一个图片或视频参考",
+            field="refs",
+            hint="在「参考素材」里添加图片或视频；音频不能编码成视觉潜变量。",
+        )
+    elif len(refs) > len(visual):
+        _add(
+            issues,
+            "V31_REFMOD_AUDIO_REF",
+            31,
+            "warn",
+            "音频参考不会参与 RefMod 编码",
+            field="refs",
+            hint="RefMod 只编码视觉参考，移除音频或改用图片 / 视频。",
+        )
+
+    block = spec.get("refmod") or {}
+    out_name = refmod_name(block.get("outName"))
+    models_root = (ctx.models or {}).get("root") if ctx.models else None
+    if not out_name:
+        _add(
+            issues,
+            "V31_REFMOD_NAME",
+            31,
+            "block",
+            "请填写 RefMod 输出文件名",
+            field="refmod.outName",
+            hint="例如 my_character；最终写入 refmods/<名字>.safetensors。",
+        )
+    else:
+        target = refmod_target_path(models_root, out_name)
+        if target is None:
+            _add(
+                issues,
+                "V31_REFMOD_NAME",
+                31,
+                "block",
+                f"输出文件名不合法：{block.get('outName')}",
+                field="refmod.outName",
+                hint="不能包含路径分隔符、<>:\"/\\|?* 或使用 Windows 保留设备名；扩展名只能是 .safetensors。",
+            )
+        elif target.exists() and not block.get("overwrite"):
+            _add(
+                issues,
+                "V31_REFMOD_EXISTS",
+                31,
+                "block",
+                f"同名 RefMod 已存在：{target.name}",
+                field="refmod.outName",
+                hint="换一个名字，或勾选「覆盖同名文件」。",
+                fix={"kind": "set", "label": "允许覆盖", "value": True},
+            )
+
+    dtype = str(block.get("dtype") or "").strip().lower()
+    if dtype not in REFMOD_DTYPES:
+        _add(
+            issues,
+            "V31_REFMOD_DTYPE",
+            31,
+            "block",
+            f"不支持的 dtype：{block.get('dtype')}",
+            field="refmod.dtype",
+            hint="可选 f32 / f16 / bf16；f16 体积约为 f32 的一半。",
+            fix={"kind": "set", "label": "使用 f32", "value": "f32"},
+        )
+    try:
+        retention = float(block.get("retention"))
+    except (TypeError, ValueError, OverflowError):
+        retention = -1.0
+    if not 0.0 <= retention <= 1.0:
+        _add(
+            issues,
+            "V31_REFMOD_RETENTION",
+            31,
+            "block",
+            "保留度必须在 0–1 之间",
+            field="refmod.retention",
+            hint="数值越高越贴近参考素材，越低越容易接受新提示词。",
+            fix={"kind": "set", "label": "使用 0.8", "value": 0.8},
+        )
+    try:
+        frames = int(block.get("frames") or 0)
+    except (TypeError, ValueError, OverflowError):
+        frames = -1
+    if frames < 0 or frames > MAX_REFMOD_FRAMES:
+        _add(
+            issues,
+            "V31_REFMOD_FRAMES",
+            31,
+            "block",
+            f"采样帧数必须在 0–{MAX_REFMOD_FRAMES} 之间（0 = 由引擎决定）",
+            field="refmod.frames",
+            fix={"kind": "set", "label": "留空", "value": 0},
+        )
+    try:
+        seconds = float(block.get("maxSeconds") or 0)
+    except (TypeError, ValueError, OverflowError):
+        seconds = -1.0
+    if seconds < 0 or seconds > MAX_REFMOD_SECONDS:
+        _add(
+            issues,
+            "V31_REFMOD_SECONDS",
+            31,
+            "block",
+            f"最大秒数必须在 0–{MAX_REFMOD_SECONDS} 之间（0 = 不限制）",
+            field="refmod.maxSeconds",
+            fix={"kind": "set", "label": "不限制", "value": 0},
+        )
+    size = str(block.get("size") or "").strip()
+    if size and not re.match(r"^\d+(?:\.\d+)?(?:mp)?$|^\d+x\d+$", size, re.I):
+        _add(
+            issues,
+            "V31_REFMOD_SIZE",
+            31,
+            "block",
+            f"尺寸写法无法识别：{size}",
+            field="refmod.size",
+            hint="用 0.25mp 这样的百万像素值，或 512x512 这样的宽高。",
+        )
+    mask = str(block.get("mask") or "").strip()
+    if mask:
+        try:
+            exists = Path(os.path.expandvars(os.path.expanduser(mask))).is_file()
+        except (OSError, ValueError):
+            exists = False
+        if not exists:
+            _add(
+                issues,
+                "V31_REFMOD_MASK",
+                31,
+                "block",
+                "指定的 mask 文件不存在",
+                field="refmod.mask",
+                fix={"kind": "clear", "label": "清除 mask", "value": ""},
+            )
+    if not models_root:
+        _add(
+            issues,
+            "V31_REFMOD_ROOT",
+            31,
+            "block",
+            "还没有设置模型目录",
+            field="refmod",
+            hint="在「设置 → 路径」里选择模型根，RefMod 会写入 <模型根>/refmods/。",
+            fix={"kind": "openSettings", "label": "打开路径设置", "route": "#/settings/paths"},
+        )
+
+
 def _rule_output_name(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
     from .command import default_output_path
 
+    if str(spec.get("mode") or "") == "refmod":
+        # The build names its artefact through ``refmod.outName``; a leftover
+        # render name/template must not block it (rule 31 owns the check).
+        return
     out = spec.get("output") or {}
     template = str(out.get("nameTemplate") or "").strip()
     explicit = str(out.get("name") or "").strip()

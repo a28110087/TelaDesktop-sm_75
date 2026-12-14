@@ -218,3 +218,30 @@ export function useStoryboardLimits() {
     retry: 0,
   });
 }
+
+export function useRefMods() {
+  return useQuery({
+    queryKey: ["refmods"],
+    queryFn: api.refmods,
+    staleTime: 5_000,
+  });
+}
+
+export function useRefModLimits() {
+  return useQuery({
+    queryKey: ["refmod-limits"],
+    queryFn: () => api.refmodLimits().then((data) => data.limits),
+    staleTime: Infinity,
+    retry: 0,
+  });
+}
+
+export function useRefModPreflight(spec: Spec | null, overwrite = false) {
+  return useQuery({
+    queryKey: ["refmod-preflight", specKey(spec), overwrite],
+    queryFn: () => api.refmodPreflight(spec as Spec, overwrite),
+    enabled: Boolean(spec),
+    staleTime: 10_000,
+    retry: 0,
+  });
+}

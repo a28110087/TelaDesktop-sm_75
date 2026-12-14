@@ -109,11 +109,11 @@
 
 ### 2.2 迭代增量
 
-> 编号对应 §12：M2 已交付、M3 已交付（含缺口）、M4 已交付、**M5 的故事板部分已交付**（`0.6.0`）、
-> M5 的其余项与 M6 未开始。
+> 编号对应 §12：M2 已交付、M3 已交付（含缺口）、M4 已交付、**M5 的故事板与 RefMod 部分已交付**
+> （`0.6.0` 故事板；RefMod 2026-12-14）、M5 的其余项与 M6 未开始。
 
 - **M4**：FL2VA / T2V / 首尾帧 / pi-H3 / Viggle Remake 全模式（按模式引导 + 一键载入示例）、批量矩阵、命名模板、失败策略、队列导入导出、配方库 —— **已交付**
-- **M5**：故事板编辑器 —— **已交付（`0.6.0`）**；RefMod、长视频窗口、局部重绘 / FaceFix、对比视图 —— **未做**
+- **M5**：故事板编辑器 —— **已交付（`0.6.0`）**；RefMod 构建向导与管理 —— **已交付（2026-12-14）**；长视频窗口、局部重绘 / FaceFix、对比视图 —— **未做**
 - **M6**：`serve` 控制台、`quantize`、i18n、便携模式（诊断包与 3 条快捷键已做）
 
 ### 2.3 关键约束（来自上游，不可协商）
@@ -222,7 +222,7 @@
 │  SQLite · 文件原子写 · 日志 · 子进程/Job Object                            │
 ├───────────────────────────────────────────────────────────────────────────┤
 │ 外部进程                                                                   │
-│  tela.exe（render / doctor；refmod/serve/quantize 尚未接入） · ffmpeg/ffprobe│
+│  tela.exe（render / doctor / refmod；serve/quantize 尚未接入） · ffmpeg/ffprobe│
 └───────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -472,11 +472,12 @@ tela-gui/
 > 已落地：bootstrap、system/{hardware,doctor,ports,diagnostics,open-external}、engine 全套、models/{,scan,downloads*}、
 > validate、jobs 全套 + batch、events、library 全套、files/{meta,stream,thumb}、media/{probe,preview,thumb}、
 > fs/{pick,probe,open,reveal}、command/{preview,export}、spec/{modes,defaults,normalize}、specs CRUD、
-> **storyboards 全套（8 条，见 `docs/api.md` §4.1，`0.6.0`）**、
+> **storyboards 全套（9 条，见 `docs/api.md` §4.1，`0.6.0`）**、**refmods 全套（7 条，见 §4.2，2026-12-14）**、
 > logs/tail、settings、window/focus、health、shutdown、instance。
 > **未实现**：`/api/models/missing`、`/api/models/reveal`、`/api/packs`、`/api/downloads*`（改成了 `/api/models/downloads*`）、
 > `/api/library/{id}/reveal`（改成了 `POST /api/jobs/{id}/reveal` 与 `POST /api/fs/reveal`）、`/api/library/reindex`（改成了 `POST /api/library/scan`）、
-> `/api/thumb/{artifactId}`（改成了 `/api/files/thumb?path=`）、`/api/recipes*`、`/api/refmod`、`/api/quantize`、`/api/serve*`。
+> `/api/thumb/{artifactId}`（改成了 `/api/files/thumb?path=`）、`/api/recipes*`、`/api/quantize`、`/api/serve*`。
+> 创建 RefMod 的实际路径是 `POST /api/refmods`（不是设计早期写的 `/api/refmod`）。
 > 另外 `/api/settings` 的写方法实际是 `PUT`（深合并 `{patch}` 或 `{settings}`）。
 
 | 方法 | 路径 | 说明 |
@@ -520,7 +521,7 @@ tela-gui/
 | POST | `/api/fs/pick` | 调原生文件/目录选择框（`kind` = file / dir / save） |
 | POST | `/api/fs/probe` | 路径存在性、大小、可写、媒体信息（ffprobe） |
 | GET | `/api/recipes` · POST/PUT/DELETE | 配方 CRUD |
-| POST | `/api/refmod` | 创建 RefMod（复用 JobRunner，type=refmod） |
+| GET | `/api/refmods` · GET `/api/refmods/limits` · POST `/api/refmods` · POST `/api/refmods/preflight` · GET `/api/refmods/{id}` · POST `/api/refmods/{id}/rename` · DELETE `/api/refmods/{id}` | RefMod 列表 / 构建入队 / 预检 / 重命名 / 回收站（见 `docs/api.md` §4.2） |
 | POST | `/api/quantize` | 量化任务（type=quantize） |
 | GET | `/api/serve` | 状态、PID、端口、健康、队列 |
 | POST | `/api/serve/start` · `/stop` · `/free` | 服务控制 |
@@ -1273,7 +1274,7 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 > 各页面顶栏只有标题与页面级操作。② **底部操作条不是全局的**：它只存在于工作台
 > （校验摘要 + 命令预览 + 开始生成）；队列详情把日志放在右侧面板。
 > ③ 侧边栏折叠与宽度记忆已实现；导航项为 总览 / 生成 / 队列 / 作品库 / 资产 / 配方 / 工具 / 服务(M6) / 设置
-> （工具是真实页 `#/tools`，故事板可用，RefMod / 局部重绘置灰）。
+> （工具是真实页 `#/tools`，故事板 / 提示词助手 / RefMod 可用，局部重绘置灰）。
 
 ### 7.2 设计系统
 
@@ -1435,7 +1436,8 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 1. **模式选择**
    - 顶部一排模式卡片，分三组：**核心模式**（文生视频+语音 / 单图动画 I2V / 首尾帧 FL2VA /
      多参考生视频 / 16.82 MP 静图 / 4–8 MP 静图）、**扩展视频**（角色替换 Ref2VA / 长视频 /
-     pi-H3 1.5 快速）、**专业工具**（故事板 / 局部重绘·FaceFix / Viggle Remake / RefMod 构建 / 量化）。
+     pi-H3 1.5 快速）、**专业工具**（局部重绘·FaceFix / Viggle Remake / 量化）。故事板与 RefMod
+     不在工作台卡片里：它们需要各自的整页编辑器（`#/tools/storyboard` / `#/tools/refmod`）。
      切换时套用该模式推荐默认值。
    - 新建工作台默认选中**多参考生视频**（`DEFAULT_MODE`，与 `web/src/lib/spec.ts` 的同名常量必须一致）。
    - **未实现**：命令面板式搜索、最近使用置顶；切换模式时也不保留跨模式字段。
@@ -1553,7 +1555,8 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
   - 不兼容当前 GPU 的模型显示"不适用"徽标。**未实现**（交给校验规则拦）。
   - 缺失文件置顶，附下载按钮与总体积。**已实现**（推荐包 + 缺失列表 + 「去下载」）。
   - 详情抽屉。**部分实现**：下载中心可展开单个文件看目标路径 / revision / 许可 / 校验方式；资产列表本身没有详情抽屉。
-- RefMod：**未实现**（无标签页、无列表、无向导）。
+- RefMod：**已交付（2026-12-14）**。资产页仍只有只读的 RefMod 角色分组；构建与列表管理在
+  `#/tools/refmod`（见 §7.4.6），那里才有重命名 / 回收站。
 - 缓存：**已实现**（2026-12-10）：资产页「缓存与磁盘」显示 `TELA_CACHE` 文件数 / 体积 / 最近写入，
   三个路径的磁盘条，清理走回收站（含 `CACHE_UNSAFE` 护栏）。**未实现**：缓存分类明细、重建代价估算。
 - 下载：队列（进度、速度、暂停/恢复/取消）、镜像选择、推荐包一键补齐。**已实现**。**不做**（2026-12-10 移出计划）：剩余时间、历史失败、并发与限速设置入口。
@@ -1591,13 +1594,13 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 > **量化向导虽然最终也放在工具页，但排期归 M6 · 平台化**（`tela quantize` 是与 serve 同批的平台能力），
 > 所以工具页的预告里不列它。
 >
-> **实现现状（2026-12-12，`0.6.0`）**：本页已交付为 `#/tools`（不再是 `#/soon/tools` 占位，
-> 旧链接会重定向过来）。**故事板**是唯一可用的入口；RefMod 与局部重绘 / FaceFix 是标着
-> 「下一阶段」「后续」的灰色卡片，没有伪装成可用。
+> **实现现状（2026-12-14，RefMod 已交付）**：本页已交付为 `#/tools`（不再是 `#/soon/tools` 占位，
+> 旧链接会重定向过来）。**故事板、提示词助手与 RefMod 构建器**可用；局部重绘 / FaceFix 是标着
+> 「后续」的灰色卡片，没有伪装成可用。
 
 | 工具 | 形态 | 要点 | 里程碑 |
 |---|---|---|---|
-| RefMod 向导 | 3 步对话框 | 参考素材 → 概念/描述/保留度/尺寸 → 输出名与预检（路径、重名、预计耗时） | **未做**（下一阶段，工具页置灰） |
+| RefMod 向导 | 全页三步向导（`#/tools/refmod`） | **已交付（2026-12-14）**：参考素材 → 概念/描述/保留度/尺寸 → 输出名与预检（路径、重名、预计体积/耗时）；右侧已有列表（重命名 / 回收站 / 定位）；规则 `V31`。**F05 批量创建与外部导入未做** | M5 ✅ |
 | 故事板 | 全页编辑器 | **已交付（`0.6.0`，`#/tools/storyboard`）**：镜头卡片列表 + 横向时间轴；每镜 `prompt` / `frames` / `seconds` / `seed` / `prompt_neg`；三种时长模式（跟随全局 / 指定帧数 / 指定秒数）；导入导出 `storyboard.json`；整板一次渲染；规则 `V30`。**`prev` 串接未实现**——引擎 0.5.18 把 `prev` 当未知选项拒绝，各镜独立生成，界面明确标注不做首尾帧串接 | M5 ✅ |
 | 局部重绘 | 工作台模式 | canvas 与 mask 槽、遮罩微调（invert/grow/feather）、denoise、facefix、原音轨保留；对比视图 | **未做**（工具页置灰） |
 | 量化 | 向导 | 输入 INT8、格式（INT4/NVFP4）、Hessian/act-scales、LoRA 折叠、输出；适用性检查；长任务进度 | **M6**（未做） |
@@ -2031,8 +2034,8 @@ ffmpeg: PATH（或「未找到」）
 
 > 人力假设：1 名全栈 + 1 名前端（可并行）。周为估算，含自测。
 >
-> **交付现状（2026-12-12，应用 `0.6.0`）：M0 / M1 / M2 / M3 / M4 已交付；M5 已交付故事板编辑器
-> （RefMod 与局部重绘 / FaceFix 顺延）；M6 未开始。**
+> **交付现状（2026-12-14）：M0 / M1 / M2 / M3 / M4 已交付；M5 已交付故事板编辑器与 RefMod 构建器
+> （长视频窗口、局部重绘 / FaceFix、对比视图顺延）；M6 未开始。**
 > 「已交付」里仍有缺口，逐条列在下面各节；版本记录与提交信息里的「M3」指**本节的 M3（模型资产 / 下载中心）**，
 > 与 [features.md](./features.md) §11 的 M3（创作增强）不是一回事。
 
@@ -2112,7 +2115,10 @@ ffmpeg: PATH（或「未找到」）
   **`--shots` 与 `--prompt` 互斥**所以故事板渲染只发一条 `--shots @file`；`JobRunner` 把清洗后的
   镜头写到 `<job_dir>/assets/storyboard.json`，`--preview` 只在 `render` 子命令下追加。
   **`prev` 串接没有实现**：引擎 0.5.18 把 `prev` 当未知选项拒绝，各镜独立生成。
-- RefMod 向导 —— 未做（工具页置灰，标「下一阶段」，**顺延到下一个里程碑**）
+- RefMod 构建器 —— **已交付（2026-12-14）**：`#/tools/refmod` 全页三步向导 + 已有列表
+  （重命名 / 回收站 / 定位）+ 规则 `V31` + 生成页挂载（strength / copies / 多选）。
+  产物是 `<模型根>/refmods/<名字>.safetensors`，列表读引擎写入的 `refmod_meta`。
+  **未做**：F05 批量创建与外部导入向导、缩略图。
 - 局部重绘（遮罩导入/微调/绘制）、FaceFix —— 未做（只有参数；工具页置灰，标「后续」）
 - 对比视图 —— 收藏与标签编辑 ✅（2026-12-10），对比视图 ❌
 - 长视频分窗提示词：编辑器 ✅（按窗口逐段写，用 ` || ` 拼接）；**计划中、暂不开发**——

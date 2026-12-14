@@ -31,6 +31,7 @@ from .batchplan import BatchPlanError, batch_title, expand_matrix
 from .command import (
     MAX_SHOT_PROMPT,
     build_args,
+    build_spec_args,
     build_storyboard_args,
     default_output_path,
     format_bat,
@@ -68,6 +69,16 @@ from .netutil import bind_origins
 from .presets import PresetError, PresetStore
 from .prompts import PromptService
 from .queueio import export_jobs, plan_import
+from .refmods import (
+    RefModError,
+    delete_refmod,
+    estimate as estimate_refmod,
+    find_refmod,
+    limits as refmod_limits,
+    rename_refmod,
+    scan_refmods,
+    target_path as refmod_target_path,
+)
 from .runner import JobRunner
 from .secrets import SecretStore
 from .services import EngineService
@@ -220,6 +231,15 @@ class StoryboardExportPayload(BaseModel):
     shots: list[Any] = Field(default_factory=list)
 
 
+class RefModPayload(SpecPayload):
+    title: str = ""
+    overwrite: bool = False
+
+
+class RefModRenamePayload(BaseModel):
+    name: str = ""
+
+
 class MediaProbePayload(BaseModel):
     paths: list[str] = Field(default_factory=list)
 
@@ -286,7 +306,7 @@ def _error_payload(code: str, message: str, detail: str = "", actions: list[dict
 
 
 def _status_for(code: str) -> int:
-    if code in {"ENGINE_BUSY", "JOB_NOT_CANCELLABLE", "JOB_ALREADY_RUNNING", "JOB_ACTIVE", "LIBRARY_NO_SPEC", "DEP_BUSY", "DEP_CANCELLED", "LLM_BUSY", "LLM_RENDER_BUSY", "LLM_CANCELLED"}:
+    if code in {"ENGINE_BUSY", "JOB_NOT_CANCELLABLE", "JOB_ALREADY_RUNNING", "JOB_ACTIVE", "LIBRARY_NO_SPEC", "DEP_BUSY", "DEP_CANCELLED", "LLM_BUSY", "LLM_RENDER_BUSY", "LLM_CANCELLED", "REFMOD_EXISTS"}:
         return 409
     if code in {"ACCESS_DENIED"}:
         return 401
@@ -327,13 +347,20 @@ def _status_for(code: str) -> int:
         "PROMPT_KEYFRAME_MISSING",
         "PROMPT_EMPTY_BRIEF",
         "PROMPT_ACTION_INVALID",
+        # RefMod build problems are fixed by editing the wizard fields.
+        "REFMOD_INVALID",
+        "REFMOD_NAME_REQUIRED",
+        "REFMOD_NAME_INVALID",
+        "REFMOD_ID_INVALID",
+        "REFMOD_ROOT_MISSING",
+        "REFMOD_OP_FAILED",
     }:
         return 400
     if code in {"MODEL_EXISTS"}:
         return 409
     if code in {"MODEL_READ_ONLY"}:
         return 403
-    if code in {"MODEL_NOT_FOUND", "MODEL_FILE_NOT_FOUND", "CACHE_NOT_FOUND"}:
+    if code in {"MODEL_NOT_FOUND", "MODEL_FILE_NOT_FOUND", "CACHE_NOT_FOUND", "REFMOD_NOT_FOUND"}:
         return 404
     if code in {"MODEL_DOWNLOAD_PAUSED"}:
         return 409
@@ -658,6 +685,7 @@ class AppContext:
             engine_provider=self._engine_target,
             env_provider=settings.env_for_engine,
             output_dir_provider=settings.output_dir,
+            models_dir_provider=settings.models_dir,
             validation_context_provider=self._job_validation_context,
             prevent_sleep_provider=settings.prevent_sleep,
             notify_provider=settings.notify_enabled,
@@ -1199,6 +1227,12 @@ def create_app(ctx: AppContext) -> FastAPI:
             _error_payload(exc.code, exc.message, ""), status_code=_status_for(exc.code)
         )
 
+    @app.exception_handler(RefModError)
+    async def refmod_error_handler(_request: Request, exc: RefModError):
+        return JSONResponse(
+            _error_payload(exc.code, exc.message, ""), status_code=_status_for(exc.code)
+        )
+
     @app.exception_handler(JobError)
     async def job_error_handler(_request: Request, exc: JobError):
         return JSONResponse(
@@ -1671,7 +1705,11 @@ def create_app(ctx: AppContext) -> FastAPI:
         context = await _validation_context(spec)
         issues.extend(validate_spec(spec, context))
         issues = dedupe_issues(issues)
-        preview = preview_command(spec, engine_exe=payload.engineExe or "tela.exe")
+        preview = preview_command(
+            spec,
+            engine_exe=payload.engineExe or "tela.exe",
+            models_root=ctx.settings.models_dir(),
+        )
         return {
             "spec": spec,
             "issues": issues,
@@ -1702,6 +1740,7 @@ def create_app(ctx: AppContext) -> FastAPI:
         # one. A storyboard export ships ``<stem>.storyboard.json`` instead of a
         # prompt file, so the header has to say so.
         storyboard_file = ""
+        refmod_script = False
         if payload.jobId:
             job = await run_in_threadpool(ctx.jobs.get, payload.jobId)
             if not job.get("argv"):
@@ -1725,6 +1764,7 @@ def create_app(ctx: AppContext) -> FastAPI:
             # cannot be combined with `--prompt`, so it ships the sanitized
             # shots file instead of a prompt file.
             is_storyboard = str(spec.get("mode") or "") == "storyboard"
+            is_refmod = str(spec.get("mode") or "") == "refmod"
             shots_path = parent / f"{stem}.storyboard.json"
             if is_storyboard:
                 # A script the engine rejects is worse than no script: tela
@@ -1739,7 +1779,7 @@ def create_app(ctx: AppContext) -> FastAPI:
             try:
                 if is_storyboard:
                     await run_in_threadpool(lambda: atomic_write_json(shots_path, shots))
-                else:
+                elif not is_refmod:
                     await run_in_threadpool(lambda: atomic_write_text(prompt_path, prompt_text, encoding="utf-8"))
                     if negative_text:
                         await run_in_threadpool(lambda: atomic_write_text(negative_path, negative_text, encoding="utf-8"))
@@ -1754,6 +1794,21 @@ def create_app(ctx: AppContext) -> FastAPI:
                         spec,
                         storyboard_path=str(shots_path),
                         output_path=default_output_path(spec),
+                    ),
+                ]
+            elif is_refmod:
+                refmod_script = True
+                refmod_target = refmod_target_path(
+                    ctx.settings.models_dir(), (spec.get("refmod") or {}).get("outName")
+                )
+                if refmod_target is None:
+                    raise HTTPException(status_code=400, detail="RefMod 输出文件名不合法，无法导出")
+                argv = [
+                    engine_exe,
+                    *build_spec_args(
+                        spec,
+                        prompt_path=None,
+                        output_path=str(refmod_target),
                     ),
                 ]
             else:
@@ -1782,6 +1837,8 @@ def create_app(ctx: AppContext) -> FastAPI:
             file_note = (
                 f"# Storyboard file {storyboard_file} is written next to this script.\r\n"
                 if storyboard_file
+                else "# The RefMod output path is absolute (model root/refmods).\r\n"
+                if refmod_script
                 else "# Prompt files are written next to this script.\r\n"
             )
             content = (
@@ -2070,6 +2127,106 @@ def create_app(ctx: AppContext) -> FastAPI:
             lambda: ctx.runner.submit(spec[0], title=board["title"], extra_args=None)
         )
         return {"job": job}
+
+    # ------------------------------------------------------------------
+    # refmods (M5 · 创作增强)
+    # ------------------------------------------------------------------
+    @app.get("/api/refmods")
+    async def refmods_list() -> dict[str, Any]:
+        root = ctx.settings.models_dir()
+        return {
+            "refmods": await run_in_threadpool(scan_refmods, root),
+            "root": str(root),
+            "refmodDir": str(Path(root) / "refmods"),
+            "limits": refmod_limits(),
+        }
+
+    # Exact paths before the parameterised ``/{refmod_id}`` routes, same
+    # ordering rule as the storyboard endpoints.
+    @app.get("/api/refmods/limits")
+    async def refmods_limits() -> dict[str, Any]:
+        return {"limits": refmod_limits(), "root": str(ctx.settings.models_dir())}
+
+    @app.post("/api/refmods/preflight")
+    async def refmods_preflight(payload: RefModPayload) -> dict[str, Any]:
+        raw = payload.spec if payload.spec else {"mode": "refmod"}
+        spec, issues = prepare_spec({**raw, "mode": "refmod"})
+        if payload.overwrite:
+            spec.setdefault("refmod", {})["overwrite"] = True
+        context = await _validation_context(spec)
+        issues.extend(validate_spec(spec, context))
+        issues = dedupe_issues(issues)
+        target = refmod_target_path(
+            ctx.settings.models_dir(), (spec.get("refmod") or {}).get("outName")
+        )
+        block = spec.get("refmod") or {}
+        return {
+            "spec": spec,
+            "issues": issues,
+            "summary": summarize(issues),
+            "target": str(target) if target else "",
+            "exists": bool(target and target.exists()),
+            "overwrite": bool(block.get("overwrite")),
+            # Deliberately not ``estimate``: that key is the render VRAM/time
+            # estimate on ``SpecValidation`` and would clash with this build's
+            # disk/size hint in the frontend type.
+            "buildEstimate": estimate_refmod(
+                block.get("outName"),
+                dtype=str(block.get("dtype") or "f32"),
+                frames=int(block.get("frames") or 1),
+            ),
+            "preview": preview_command(
+                spec,
+                engine_exe="tela.exe",
+                models_root=ctx.settings.models_dir(),
+            ),
+        }
+
+    @app.post("/api/refmods")
+    async def refmods_create(payload: RefModPayload) -> dict[str, Any]:
+        if not payload.spec:
+            raise HTTPException(status_code=400, detail="缺少 spec")
+        raw = dict(payload.spec)
+        raw["mode"] = "refmod"
+        spec, _issues = prepare_spec(raw)
+        if payload.overwrite:
+            spec.setdefault("refmod", {})["overwrite"] = True
+        job = await run_in_threadpool(
+            lambda: ctx.runner.submit(
+                spec,
+                title=payload.title or (spec.get("refmod") or {}).get("outName") or "RefMod",
+                extra_args=None,
+            )
+        )
+        target = refmod_target_path(
+            ctx.settings.models_dir(), (spec.get("refmod") or {}).get("outName")
+        )
+        return {"job": job, "target": str(target) if target else ""}
+
+    @app.get("/api/refmods/{refmod_id}")
+    async def refmods_get(refmod_id: str) -> dict[str, Any]:
+        return {
+            "refmod": await run_in_threadpool(
+                find_refmod, ctx.settings.models_dir(), refmod_id
+            )
+        }
+
+    @app.post("/api/refmods/{refmod_id}/rename")
+    async def refmods_rename(refmod_id: str, payload: RefModRenamePayload) -> dict[str, Any]:
+        refmod = await run_in_threadpool(
+            rename_refmod, ctx.settings.models_dir(), refmod_id, payload.name
+        )
+        return {"refmod": refmod}
+
+    @app.delete("/api/refmods/{refmod_id}")
+    async def refmods_delete(refmod_id: str) -> dict[str, Any]:
+        result = await run_in_threadpool(
+            delete_refmod,
+            ctx.settings.model_roots(),
+            ctx.settings.models_dir(),
+            refmod_id,
+        )
+        return {"ok": True, "id": refmod_id, **result}
 
     # ------------------------------------------------------------------
     # drafts / media

@@ -143,6 +143,19 @@ Clash 之类 TUN 代理的 fake-ip 默认池）与 `169.254.0.0/16`（DHCP 失�
 | `JOB_SUBMIT_FAILED` | 400 | 任务记录已创建、但落盘镜头文件等提交后步骤失败；`submit()` 回滚该记录、失败策略与 ASCII 工作区后抛出 |
 | `JOB_SHOTS_PROMPT_CODEPAGE` | — | **引擎侧诊断码**：storyboard 任务（`mode: "storyboard"`）的 `run.log` 出现 Win32 1113。原因是 tela 0.5.18 的 `--shots` 读取非 ASCII 镜头提示词时的编码缺陷（同一段文字走 `--prompt` 正常），与输出目录无关。分流顺序：取消码 → `JOB_ENGINE_CODEPAGE`（0.5.19 的 `activeCodePage` 缺陷）→ 本码 → `JOB_PATH_UNENCODABLE`。补救是升级引擎 / 拆成单镜在工作台渲染 / 调整措辞 |
 
+RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一成标准信封）：
+
+| code | 状态 | 含义 |
+| --- | --- | --- |
+| `REFMOD_NOT_FOUND` | 404 | `refmods/<id>.safetensors` 不存在或头部无法解析 |
+| `REFMOD_EXISTS` | 409 | 同名文件已存在（构建未勾选覆盖，或重命名撞名） |
+| `REFMOD_NAME_REQUIRED` | 400 | 输出名为空 |
+| `REFMOD_NAME_INVALID` | 400 | 含路径分隔符 / 非法字符 / Windows 保留设备名，或不是 `.safetensors` |
+| `REFMOD_ID_INVALID` | 400 | 路由里的 id 为空 |
+| `REFMOD_ROOT_MISSING` | 400 | 还没有配置模型根 |
+| `REFMOD_OP_FAILED` | 400 | 重命名 / 回收站操作失败 |
+| `JOB_SPEC_BLOCKED` | 400 | 入队门禁发现 `V31_*` 等阻断；`detail` 里带前三条 `code: message`（同名文件的竞态也走这条） |
+
 ### 1.4 返回信封
 
 列表与状态类端点用固定的单键信封，不裸返回数组：
@@ -463,6 +476,70 @@ k·stepFrames/24 .. (k·stepFrames+windowFrames)/24 秒`），所以界面上的
   再构造 argv；`--preview` 只在 body 的首个子命令是 `render` 时追加（`refmod` 没有这个 flag）。
 - 入队门禁会把 `prepare_spec` 的 notices 一并算作阻断，但对非故事板模式**只保留镜头以外的通知**
   （`SHOT_` 前缀以外的项）——别的模式 spec 里残留的 `storyboard.shots` 不该挡住一次与它无关的渲染。
+
+### 4.2 RefMod（M5 · 创作增强）
+
+RefMod 构建不是一次渲染：`mode: "refmod"` 的 spec 只带 `refs` 与 `refmod` 块，走
+`tela refmod --ref … -o <模型根>/refmods/<名字>.safetensors`。产物由引擎直接写入模型树，
+**没有** `config/` 下的元数据文件——引擎把 `refmod_meta` 写进 safetensors 头部，列表直接读这个头，
+所以外部放进去的文件也能列出（没有该块的标记 `readable: false`）。
+
+`spec.refmod` 字段：
+
+```json
+{
+  "outName": "hero",
+  "concept": "character",
+  "description": "…",
+  "retention": 0.8,
+  "mask": "",
+  "maxSeconds": 0,
+  "frames": 0,
+  "size": "0.25mp",
+  "dtype": "f16",
+  "overwrite": false
+}
+```
+
+`outName` 只写名字（`.safetensors` 可带可不带）；`0` 表示“交给引擎”
+（`frames` / `maxSeconds`），`retention` 必须在 0–1，`dtype` 只能是 `f32` / `f16` / `bf16`。
+目标目录不存在时 runner 会创建；同名文件已存在且 `overwrite` 不为真时规则 31 阻断。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/refmods` | 列表 `{ refmods, root, refmodDir, limits }`：扫描主模型根的 `refmods/*.safetensors`，读头部 `refmod_meta` 后按修改时间倒序 |
+| GET | `/api/refmods/limits` | `{ limits, root }`：dtype 选项、concept / description 上限、最大帧数与秒数、扩展名 |
+| GET | `/api/refmods/{id}` | 单个 `{ refmod }`；`id` 是文件 stem（可带 `.safetensors`），不存在 → `404 REFMOD_NOT_FOUND` |
+| POST | `/api/refmods` | 构建入队 `{ spec, title?, overwrite? }` → `{ job, target }`；复用 `JobRunner`，任务 `mode=refmod`、argv 以 `refmod` 开头、不写 `prompt.txt` |
+| POST | `/api/refmods/preflight` | 只校验不入队 `{ spec, overwrite? }`，见下 |
+| POST | `/api/refmods/{id}/rename` | 重命名 `{ name }` → `{ refmod }`；同名 → `409 REFMOD_EXISTS`，非法名 → `400 REFMOD_NAME_INVALID` |
+| DELETE | `/api/refmods/{id}` | 移入回收站 `{ ok, id, path, recycle }`；只允许主模型根 |
+
+`preflight` 响应：
+
+```json
+{
+  "spec": { "...": "归一化后的 refmod spec" },
+  "issues": [],
+  "summary": { "block": 0, "warn": 0, "info": 0, "total": 0, "ok": true },
+  "target": "D:\\models\\refmods\\hero.safetensors",
+  "exists": false,
+  "overwrite": false,
+  "buildEstimate": { "sizeBytes": 110000, "seconds": 4.0, "note": "…", "target": "hero.safetensors" },
+  "preview": { "argv": ["tela.exe", "refmod", "…"], "display": "…", "ps1": "…", "bat": "…", "promptPath": "", "outputPath": "…" }
+}
+```
+
+- **`buildEstimate` 不是 `estimate`**：`SpecValidation.estimate` 是渲染的显存/耗时估算，RefMod 构建用另一个键，
+  避免前端类型与语义冲突；它只是按帧数 / dtype 的粗略提示，不参与阻断。
+- 规则 **31**（`V31_*`）负责 RefMod 阻断：没有图片/视频参考、输出名为空或非法、同名已存在、
+  dtype / retention / frames / maxSeconds / size 越界、mask 不存在、模型根未配置、引擎没有 `refmod` 子命令。
+  音频参考只 warn（不参与视觉编码）。
+- `build_refmod_args()` 的 flag 顺序是 `refmod` → `--ref`×N → `-o` → `--name` → `--mask` →
+  `--concept` → `--description` → `--retention` → `--max-seconds` → `--frames` → `--size` → `--dtype`；
+  `--preview` 永远不会追加（引擎只在 `render` 下有它）。
+- `command.preview_command(..., models_root=…)`、`POST /api/command/export` 与 runner 都按 mode 分派；
+  导出的脚本里 `-o` 是绝对路径，不写 prompt 文件。
 
 ---
 

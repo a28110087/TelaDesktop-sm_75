@@ -628,3 +628,44 @@ def test_prepare_invalid_audio_mode_uses_mode_default() -> None:
 def test_prepare_normalizes_audio_mode_whitespace_and_case() -> None:
     spec, _issues = prepare_spec({"mode": "i2v", "audio": " Forced "})
     assert spec["audio"] == {"mode": "forced", "path": ""}
+
+
+def test_refmod_mode_defaults_have_no_duration_and_a_build_block() -> None:
+    spec = default_spec("refmod")
+    assert spec["mode"] == "refmod"
+    assert spec["output"]["frames"] == 1
+    assert "durationS" not in spec["output"]
+    assert spec["audio"] == {"mode": "none", "path": ""}
+    assert spec["refmod"]["dtype"] == "f32"
+    assert spec["refmod"]["retention"] == 0.8
+    assert spec["refmod"]["outName"] == ""
+
+
+def test_prepare_refmod_strips_suffix_and_bounds_numbers() -> None:
+    spec, _issues = prepare_spec(
+        {
+            "mode": "refmod",
+            "refmod": {
+                "outName": "hero.safetensors",
+                "concept": "x" * 200,
+                "description": "y" * 2000,
+                "retention": "0.65",
+                "maxSeconds": 9999,
+                "frames": 9999,
+                "dtype": "F16",
+            },
+        }
+    )
+    block = spec["refmod"]
+    assert block["outName"] == "hero"
+    assert len(block["concept"]) == 64
+    assert len(block["description"]) == 1000
+    assert block["retention"] == 0.65
+    assert block["frames"] == 2001
+    assert block["maxSeconds"] == 601
+    assert block["dtype"] == "f16"
+
+
+def test_prepare_refmod_keeps_invalid_dtype_for_validation() -> None:
+    spec, _issues = prepare_spec({"mode": "refmod", "refmod": {"dtype": "int2"}})
+    assert spec["refmod"]["dtype"] == "int2"

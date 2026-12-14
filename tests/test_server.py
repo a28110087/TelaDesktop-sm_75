@@ -739,3 +739,145 @@ def test_storyboard_export_rejects_bad_paths_and_empty_boards(app_env, tmp_path)
     assert empty.status_code == 400
     assert empty.json()["error"]["code"] == "STORYBOARD_EXPORT_INVALID"
 
+
+def _refmod_file(path: Path) -> Path:
+    import struct
+
+    payload = {
+        "name": path.stem,
+        "kind": "image",
+        "source": "image",
+        "concept_type": "character",
+        "description": "a hero",
+        "latent_h": 32,
+        "latent_w": 32,
+        "latent_t": 1,
+        "_format_version": 4,
+        "refmod_config": json.dumps({"retention": 0.8}),
+    }
+    header = {
+        "__metadata__": {"refmod_meta": json.dumps(payload)},
+        "latent": {"dtype": "F32", "shape": [1, 24, 1, 32, 32], "data_offsets": [0, 0]},
+    }
+    blob = json.dumps(header).encode("utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(struct.pack("<Q", len(blob)) + blob)
+    return path
+
+
+def test_refmod_list_and_limits(app_env, tmp_path: Path) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    root = tmp_path / "models"
+    _refmod_file(root / "refmods" / "hero.safetensors")
+    client.put("/api/settings", json={"patch": {"paths": {"models": str(root)}}})
+
+    body = client.get("/api/refmods").json()
+    assert body["root"] == str(root)
+    assert body["refmodDir"] == str(root / "refmods")
+    assert [item["id"] for item in body["refmods"]] == ["hero"]
+    assert body["refmods"][0]["concept"] == "character"
+    limits = client.get("/api/refmods/limits").json()["limits"]
+    assert limits["dtypes"] == ["f32", "f16", "bf16"]
+    assert limits["suffix"] == ".safetensors"
+
+
+def test_refmod_preflight_reports_issues_target_and_argv(app_env, tmp_path: Path) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    root = tmp_path / "models"
+    (root / "refmods").mkdir(parents=True)
+    client.put("/api/settings", json={"patch": {"paths": {"models": str(root)}}})
+
+    response = client.post(
+        "/api/refmods/preflight",
+        json={
+            "spec": {
+                "mode": "refmod",
+                "refs": [{"kind": "image", "path": "D:/assets/hero.png"}],
+                "refmod": {
+                    "outName": "hero",
+                    "concept": "character",
+                    "dtype": "f16",
+                    "frames": 5,
+                },
+            }
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["summary"]["ok"] is True, body["issues"]
+    assert body["target"] == str(root / "refmods" / "hero.safetensors")
+    assert body["exists"] is False
+    assert body["preview"]["argv"][1] == "refmod"
+    assert body["preview"]["outputPath"] == body["target"]
+    assert body["buildEstimate"]["sizeBytes"] > 0
+
+
+def test_refmod_preflight_blocks_missing_name(app_env, tmp_path: Path) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    root = tmp_path / "models"
+    (root / "refmods").mkdir(parents=True)
+    client.put("/api/settings", json={"patch": {"paths": {"models": str(root)}}})
+    body = client.post(
+        "/api/refmods/preflight",
+        json={"spec": {"mode": "refmod", "refs": [{"kind": "image", "path": "a.png"}]}},
+    ).json()
+    assert body["summary"]["ok"] is False
+    assert any(issue["code"] == "V31_REFMOD_NAME" for issue in body["issues"])
+
+
+def test_refmod_get_rename_and_delete(app_env, tmp_path: Path, monkeypatch) -> None:
+    # Never touch the real Recycle Bin from a test.
+    monkeypatch.setattr("app.modelfiles.move_to_recycle_bin", lambda path: Path(path).unlink())
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    root = tmp_path / "models"
+    _refmod_file(root / "refmods" / "hero.safetensors")
+    client.put("/api/settings", json={"patch": {"paths": {"models": str(root)}}})
+
+    assert client.get("/api/refmods/hero").json()["refmod"]["description"] == "a hero"
+    assert client.get("/api/refmods/missing").status_code == 404
+
+    renamed = client.post("/api/refmods/hero/rename", json={"name": "lead"})
+    assert renamed.status_code == 200
+    assert renamed.json()["refmod"]["id"] == "lead"
+    assert (root / "refmods" / "lead.safetensors").is_file()
+
+    conflict = client.post("/api/refmods/lead/rename", json={"name": "../evil"})
+    assert conflict.status_code == 400
+    assert conflict.json()["error"]["code"] == "REFMOD_NAME_INVALID"
+
+    deleted = client.delete("/api/refmods/lead")
+    assert deleted.status_code == 200
+    assert deleted.json()["ok"] is True
+    assert not (root / "refmods" / "lead.safetensors").exists()
+    assert client.get("/api/refmods/lead").status_code == 404
+
+
+def test_refmod_create_enqueues_a_refmod_job(app_env, tmp_path: Path) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    root = tmp_path / "models"
+    (root / "refmods").mkdir(parents=True)
+    client.put("/api/settings", json={"patch": {"paths": {"models": str(root)}}})
+
+    response = client.post(
+        "/api/refmods",
+        json={
+            "title": "hero",
+            "spec": {
+                "mode": "refmod",
+                "refs": [{"kind": "image", "path": str(tmp_path / "hero.png")}],
+                "refmod": {"outName": "hero", "dtype": "f16"},
+            },
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["job"]["mode"] == "refmod"
+    assert body["target"] == str(root / "refmods" / "hero.safetensors")
+    assert body["job"]["argv"][1] == "refmod"
+    assert "--prompt" not in body["job"]["argv"]
+

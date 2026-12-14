@@ -373,6 +373,60 @@ export interface StoryboardPreflight extends SpecValidation {
   frameMode: "sum";
 }
 
+/* ------------------------------------------------------------------ */
+/* RefMod (M5 · 创作增强)                                              */
+/* ------------------------------------------------------------------ */
+export interface RefModBuild {
+  outName: string;
+  concept: string;
+  description: string;
+  retention: number;
+  mask: string;
+  maxSeconds: number;
+  frames: number;
+  size: string;
+  dtype: "f32" | "f16" | "bf16" | string;
+  overwrite: boolean;
+}
+
+export interface RefModSummary {
+  id: string;
+  name: string;
+  fileName: string;
+  path: string;
+  sizeBytes: number;
+  createdAt: string;
+  title: string;
+  concept: string;
+  description: string;
+  /** Engine metadata: `image` / `video` (the kind of reference encoded). */
+  source: string;
+  dtype: string;
+  formatVersion: number | null;
+  retention: number | null;
+  latent: { height?: number | null; width?: number | null; length?: number | null };
+  /** False for a safetensors file that has no `refmod_meta` block. */
+  readable: boolean;
+}
+
+export interface RefModLimits {
+  dtypes: string[];
+  maxConcept: number;
+  maxDescription: number;
+  maxFrames: number;
+  maxSeconds: number;
+  suffix: string;
+}
+
+export interface RefModPreflight extends SpecValidation {
+  target: string;
+  exists: boolean;
+  overwrite: boolean;
+  /** Build-time size/time hint; separate from the render VRAM `estimate`. */
+  buildEstimate: { sizeBytes: number; seconds: number; note: string; target: string };
+  preview: CommandPreview;
+}
+
 export interface Spec {
   specVersion: number;
   mode: string;
@@ -417,6 +471,7 @@ export interface Spec {
   memory: Record<string, unknown>;
   audio: { mode: AudioMode; path: string };
   inpaint: Record<string, unknown>;
+  refmod: RefModBuild;
   storyboard: { source: string; filePath: string; shots: StoryboardShot[] };
   viggle: { pins: string; keyframeUntil: number | null; remake: boolean };
   advanced: { extraArgs: string[] };

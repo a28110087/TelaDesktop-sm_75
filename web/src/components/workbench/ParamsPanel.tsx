@@ -7,6 +7,7 @@ import {
   Dices,
   Gauge,
   HardDrive,
+  Layers,
   Plus,
   RotateCcw,
   SlidersHorizontal,
@@ -62,6 +63,7 @@ export function ParamsPanel({
   onRestoreRecommended: () => void;
 }) {
   const modelsQuery = useQuery({ queryKey: ["models"], queryFn: api.models, staleTime: 10_000 });
+  const refmodsQuery = useQuery({ queryKey: ["refmods"], queryFn: api.refmods, staleTime: 5_000 });
   // "加速与显存" starts expanded: it holds the knobs users reach for first
   // (vram-budget, cuda-graph, ref-cache) plus audio and long-video window
   // settings. "专家模式" stays collapsed — it is raw key=value overrides.
@@ -225,6 +227,15 @@ export function ParamsPanel({
   const checkpointOptions = useMemo(() => toOptions(diffusion, primaryRoot), [diffusion, primaryRoot]);
   const loraOptions = useMemo(() => toOptions(loras, primaryRoot), [loras, primaryRoot]);
   const vaeOptions = useMemo(() => toOptions(vaes, primaryRoot), [vaes, primaryRoot]);
+  const refmodOptions = useMemo(
+    () =>
+      (refmodsQuery.data?.refmods ?? []).map((item) => ({
+        value: item.path,
+        label: `${item.title || item.name}${item.dtype ? ` · ${item.dtype}` : ""}`,
+      })),
+    [refmodsQuery.data],
+  );
+  const showRefmods = spec.mode !== "refmod" && spec.mode !== "quantize";
 
   // Keep a selected value visible even when the scan no longer returns it
   // (e.g. the file moved): otherwise the <select> silently shows the first item
@@ -412,6 +423,129 @@ export function ParamsPanel({
           </div>
         </div>
       </section>
+
+      {showRefmods && (
+        <section className="wb-card" data-field="refmods">
+          <header className="wb-card-head">
+            <Layers size={15} />
+            <h3>RefMod</h3>
+            <span className="spacer" />
+            {spec.refmods.length > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  patch((draft) => {
+                    draft.refmods = [];
+                  })
+                }
+              >
+                清空
+              </Button>
+            )}
+            <Tooltip
+              content={
+                refmodOptions.length === 0
+                  ? "还没有可用的 RefMod，先到工具页构建一个"
+                  : "把预先编码的参考潜变量挂到本次渲染"
+              }
+            >
+              <span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<Plus size={13} />}
+                  disabled={refmodOptions.length === 0}
+                  onClick={() =>
+                    patch((draft) => {
+                      draft.refmods.push({ ref: refmodOptions[0].value, strength: 1, copies: 1 });
+                    })
+                  }
+                >
+                  添加
+                </Button>
+              </span>
+            </Tooltip>
+          </header>
+          <div className="wb-card-body">
+            {spec.refmods.length === 0 ? (
+              <p className="muted small">
+                未挂载 RefMod。
+                {refmodOptions.length === 0
+                  ? " 还没有可用的 .safetensors；先到「工具 → RefMod 构建」生成一个。"
+                  : ` refmods/ 里已有 ${refmodOptions.length} 个；挂载后按 --refmod <路径>:<strength>:<copies> 提交。`}
+              </p>
+            ) : (
+              <div className="lora-list">
+                {spec.refmods.map((item, index) => (
+                  <div key={index} className="lora-row" data-field={`refmods.${index}.ref`}>
+                    <Select
+                      className="mono"
+                      value={item.ref}
+                      onChange={(event) =>
+                        patch((draft) => {
+                          draft.refmods[index].ref = event.target.value;
+                        })
+                      }
+                      aria-label={`RefMod ${index + 1} 路径`}
+                    >
+                      <option value="">（未选择）</option>
+                      {withCurrent(refmodOptions, item.ref).map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </Select>
+                    <Input
+                      className="input-sm"
+                      type="number"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={item.strength ?? 1}
+                      onChange={(event) =>
+                        patch((draft) => {
+                          draft.refmods[index].strength = Math.min(1, Math.max(0, num(event.target.value, 1)));
+                        })
+                      }
+                      aria-label={`RefMod ${index + 1} 强度`}
+                      title="strength 0–1"
+                    />
+                    <Input
+                      className="input-sm"
+                      type="number"
+                      min={1}
+                      max={10}
+                      step={1}
+                      value={item.copies ?? 1}
+                      onChange={(event) =>
+                        patch((draft) => {
+                          draft.refmods[index].copies = Math.min(
+                            10,
+                            Math.max(1, Math.round(num(event.target.value, 1))),
+                          );
+                        })
+                      }
+                      aria-label={`RefMod ${index + 1} 副本数`}
+                      title="copies 1–10"
+                    />
+                    <IconButton
+                      label="移除 RefMod"
+                      tone="danger"
+                      onClick={() => patch((draft) => void draft.refmods.splice(index, 1))}
+                    >
+                      <Trash2 size={13} />
+                    </IconButton>
+                  </div>
+                ))}
+                <p className="muted small">
+                  strength 0–1 控制参考强度，copies 1–10 控制重复次数；多个 RefMod 会按顺序叠加。
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       <section className="wb-card">
         <header className="wb-card-head">

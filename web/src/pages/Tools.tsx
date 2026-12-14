@@ -20,12 +20,12 @@ import {
 } from "../components/ui";
 
 /**
- * `#/tools` — the creative toolbox. Only the storyboard editor is live in this
- * milestone; RefMod and 局部重绘 are listed but disabled, so the page does not
+ * `#/tools` — the creative toolbox. Storyboards, the prompt assistant and the
+ * RefMod builder are live; 局部重绘 is listed but disabled, so the page does not
  * pretend a planned tool is available.
  */
 export function ToolsPage({ onNavigate }: { onNavigate: (hash: string) => void }) {
-  usePageMeta("创作工具", "故事板编辑器；RefMod 与局部重绘在下一阶段");
+  usePageMeta("创作工具", "故事板、提示词助手与 RefMod 构建");
   const queryClient = useQueryClient();
   const boardsQuery = useStoryboards();
   const [pendingDelete, setPendingDelete] = useState<StoryboardSummary | null>(null);
@@ -94,21 +94,20 @@ export function ToolsPage({ onNavigate }: { onNavigate: (hash: string) => void }
           </CardBody>
         </Card>
 
-        <Card className="tool-card is-disabled">
+        <Card className="tool-card">
           <CardBody>
             <div className="row gap-2">
               <Layers size={18} />
               <h3>RefMod 构建</h3>
-              <Badge tone="neutral">下一阶段</Badge>
+              <Badge tone="success">可用</Badge>
             </div>
-            <p className="muted small">从参考素材构建可复用的参考潜变量（.safetensors）。</p>
-            <Tooltip content="下一阶段交付；命令行可用 tela refmod">
-              <span>
-                <Button variant="ghost" size="sm" disabled icon={<Lock size={13} />}>
-                  尚未开放
-                </Button>
-              </span>
-            </Tooltip>
+            <p className="muted small">
+              从参考素材构建可复用的参考潜变量（.safetensors）。三步向导，产物直接写入模型根的{" "}
+              <code className="mono">refmods/</code>。
+            </p>
+            <Button variant="secondary" size="sm" onClick={() => onNavigate("#/tools/refmod")}>
+              打开构建器
+            </Button>
           </CardBody>
         </Card>
 

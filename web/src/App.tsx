@@ -20,6 +20,7 @@ import { LibraryPage } from "./pages/Library";
 import { AssetsPage } from "./pages/Assets";
 import { PresetsPage } from "./pages/Presets";
 import { ToolsPage } from "./pages/Tools";
+import { RefModPage } from "./pages/RefMod";
 import { StoryboardPage } from "./pages/Storyboard";
 import { PromptAssistantPage } from "./pages/PromptAssistant";
 
@@ -177,6 +178,8 @@ export default function App() {
         return <SettingsPage tab={route.tab} bootstrap={bootstrap} onNavigate={navigate} />;
       case "tools":
         return <ToolsPage onNavigate={navigate} />;
+      case "refmod":
+        return <RefModPage onNavigate={navigate} />;
       case "storyboard":
         return <StoryboardPage key={route.id} initialId={route.id} onNavigate={navigate} />;
       case "prompt-assistant":

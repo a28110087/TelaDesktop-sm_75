@@ -973,3 +973,122 @@ def test_partial_base_prompt_names_missing_fields() -> None:
     issue = _issue(validate_spec(spec), "V20_PROMPT_SECTIONS")
     assert "overall_soundscape" in issue["message"]
     assert issue["level"] == "info"
+
+
+def _refmod_ctx(root: Path, **overrides) -> ValidationContext:
+    (root / "refmods").mkdir(parents=True, exist_ok=True)
+    return ValidationContext(
+        models=scan_models(root),
+        capabilities={"subcommands": ["refmod"], "flags": []},
+        **overrides,
+    )
+
+
+def test_refmod_clean_spec_has_no_rule_31_blocks(tmp_path: Path) -> None:
+    spec = _spec(
+        {
+            "mode": "refmod",
+            "refs": [{"kind": "image", "path": "D:/assets/hero.png"}],
+            "refmod": {"outName": "hero", "dtype": "f16", "retention": 0.7},
+        }
+    )
+    codes = _codes(validate_spec(spec, _refmod_ctx(tmp_path)))
+    assert not {code for code in codes if code.startswith("V31_")}, codes
+
+
+def test_refmod_does_not_warn_about_render_sampling(tmp_path: Path) -> None:
+    """A build has no sampler controls, so rule 14 must not fire on its defaults."""
+    spec = _spec(
+        {
+            "mode": "refmod",
+            "refs": [{"kind": "image", "path": "D:/assets/hero.png"}],
+            "refmod": {"outName": "hero"},
+        }
+    )
+    codes = _codes(validate_spec(spec, _refmod_ctx(tmp_path)))
+    assert "V14_LCM_NO_LORA" not in codes
+
+
+def test_refmod_requires_a_visual_reference(tmp_path: Path) -> None:
+    spec = _spec({"mode": "refmod", "refmod": {"outName": "hero"}})
+    issue = _issue(validate_spec(spec, _refmod_ctx(tmp_path)), "V31_REFMOD_REFS")
+    assert issue["level"] == "block"
+
+
+def test_refmod_audio_reference_is_only_a_warning(tmp_path: Path) -> None:
+    spec = _spec(
+        {
+            "mode": "refmod",
+            "refs": [
+                {"kind": "image", "path": "D:/assets/hero.png"},
+                {"kind": "audio", "path": "D:/assets/voice.wav"},
+            ],
+            "refmod": {"outName": "hero"},
+        }
+    )
+    issue = _issue(validate_spec(spec, _refmod_ctx(tmp_path)), "V31_REFMOD_AUDIO_REF")
+    assert issue["level"] == "warn"
+
+
+def test_refmod_name_required_and_validated(tmp_path: Path) -> None:
+    baseline = {
+        "mode": "refmod",
+        "refs": [{"kind": "image", "path": "D:/assets/hero.png"}],
+    }
+    codes = _codes(validate_spec(_spec({**baseline, "refmod": {"outName": ""}}), _refmod_ctx(tmp_path)))
+    assert "V31_REFMOD_NAME" in codes
+    codes = _codes(validate_spec(_spec({**baseline, "refmod": {"outName": "../evil"}}), _refmod_ctx(tmp_path)))
+    assert "V31_REFMOD_NAME" in codes
+
+
+def test_refmod_existing_target_blocks_unless_overwrite(tmp_path: Path) -> None:
+    (tmp_path / "refmods").mkdir()
+    (tmp_path / "refmods" / "hero.safetensors").write_bytes(b"old")
+    raw = {
+        "mode": "refmod",
+        "refs": [{"kind": "image", "path": "D:/assets/hero.png"}],
+        "refmod": {"outName": "hero"},
+    }
+    assert "V31_REFMOD_EXISTS" in _codes(validate_spec(_spec(raw), _refmod_ctx(tmp_path)))
+    allowed = _spec({**raw, "refmod": {"outName": "hero", "overwrite": True}})
+    assert "V31_REFMOD_EXISTS" not in _codes(validate_spec(allowed, _refmod_ctx(tmp_path)))
+
+
+def test_refmod_value_ranges_are_blocked(tmp_path: Path) -> None:
+    spec = _spec(
+        {
+            "mode": "refmod",
+            "refs": [{"kind": "image", "path": "D:/assets/hero.png"}],
+            "refmod": {"outName": "hero", "dtype": "int2", "retention": 1.5, "size": "huge"},
+        }
+    )
+    codes = _codes(validate_spec(spec, _refmod_ctx(tmp_path)))
+    assert {"V31_REFMOD_DTYPE", "V31_REFMOD_RETENTION", "V31_REFMOD_SIZE"} <= codes
+
+
+def test_refmod_unsupported_engine_blocks(tmp_path: Path) -> None:
+    spec = _spec(
+        {
+            "mode": "refmod",
+            "refs": [{"kind": "image", "path": "D:/assets/hero.png"}],
+            "refmod": {"outName": "hero"},
+        }
+    )
+    ctx = _refmod_ctx(tmp_path)
+    ctx.capabilities = {"subcommands": ["render"], "flags": []}
+    assert "V31_REFMOD_UNSUPPORTED" in _codes(validate_spec(spec, ctx))
+
+
+def test_refmod_ignores_the_render_output_directory(tmp_path: Path) -> None:
+    # The build writes into the model tree; an unusable render output dir must
+    # not block it.
+    spec = _spec(
+        {
+            "mode": "refmod",
+            "refs": [{"kind": "image", "path": "D:/assets/hero.png"}],
+            "refmod": {"outName": "hero"},
+            "output": {"dir": str(tmp_path / "missing" / "nested")},
+        }
+    )
+    codes = _codes(validate_spec(spec, _refmod_ctx(tmp_path)))
+    assert "V23_OUTPUT_DIR" not in codes

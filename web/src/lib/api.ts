@@ -34,6 +34,9 @@ import type {
   PromptOptimizeResult,
   QueueExport,
   QueueImportResult,
+  RefModLimits,
+  RefModPreflight,
+  RefModSummary,
   SettingsPublic,
   Spec,
   SpecModeMeta,
@@ -357,4 +360,31 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ path, shots }),
     }),
+
+  // -- RefMod (M5) -----------------------------------------------------
+  refmods: () =>
+    request<{ refmods: RefModSummary[]; root: string; refmodDir: string; limits: RefModLimits }>(
+      "/api/refmods",
+    ),
+  refmodLimits: () => request<{ limits: RefModLimits; root: string }>("/api/refmods/limits"),
+  refmodPreflight: (spec: Spec, overwrite = false) =>
+    request<RefModPreflight>("/api/refmods/preflight", {
+      method: "POST",
+      body: JSON.stringify({ spec, overwrite }),
+    }),
+  createRefMod: (spec: Spec, title: string, overwrite = false) =>
+    request<{ job: Job; target: string }>("/api/refmods", {
+      method: "POST",
+      body: JSON.stringify({ spec, title, overwrite }),
+    }),
+  renameRefMod: (id: string, name: string) =>
+    request<{ refmod: RefModSummary }>(`/api/refmods/${encodeURIComponent(id)}/rename`, {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+  deleteRefMod: (id: string) =>
+    request<{ ok: boolean; id: string; path: string; recycle: boolean }>(
+      `/api/refmods/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
 };

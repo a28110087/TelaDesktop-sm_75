@@ -32,6 +32,7 @@ from . import pathalias
 from . import power
 from .command import (
     build_args,
+    build_refmod_args,
     build_storyboard_args,
     default_output_path,
     format_command_line,
@@ -41,6 +42,7 @@ from .diagnose import diagnose, engine_missing, engine_unavailable
 from .events import EventBus
 from .jobs import JobError, JobStore
 from .jobprobe import classify_line, parse_progress, stage_of
+from .refmods import target_path as refmod_target_path
 from .spec import prepare_spec
 from .util import atomic_write_json, now_iso
 from .validate import (
@@ -63,7 +65,20 @@ PROGRESS_MIN_INTERVAL = 0.25
 PHASE_HEARTBEAT_S = 5.0
 CANCEL_GRACE_S = 3.0
 TASKKILL_GRACE_S = 2.0
-ARTIFACT_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".png", ".jpg", ".jpeg", ".webp", ".wav", ".flac"}
+ARTIFACT_EXTS = {
+    ".mp4",
+    ".mov",
+    ".mkv",
+    ".webm",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".wav",
+    ".flac",
+    # A RefMod build's only product is the safetensors file.
+    ".safetensors",
+}
 
 # The live HUD is an ANSI redraw stream. Control codes are never useful in
 # ``run.log`` or the SSE log panel, and the animated frames would flood both.
@@ -107,6 +122,7 @@ class JobRunner:
         engine_provider: Callable[[], dict[str, Any] | None],
         env_provider: Callable[[], dict[str, str]] | None = None,
         output_dir_provider: Callable[[], Path] | None = None,
+        models_dir_provider: Callable[[], Path] | None = None,
         alias_root_provider: Callable[[], Path | None] | None = None,
         validation_context_provider: Callable[[], ValidationContext] | None = None,
         prevent_sleep_provider: Callable[[], bool] | None = None,
@@ -120,6 +136,9 @@ class JobRunner:
         self._engine_provider = engine_provider
         self._env_provider = env_provider or (lambda: {})
         self._output_dir_provider = output_dir_provider or (lambda: Path.cwd())
+        # A RefMod build writes into the model tree, which the runner only learns
+        # through this provider (settings may change at runtime).
+        self._models_dir_provider = models_dir_provider or (lambda: Path.cwd())
         self._alias_root_provider = alias_root_provider
         self._alias_pruned = False
         self._validation_context_provider = validation_context_provider
@@ -187,10 +206,44 @@ class JobRunner:
         prepared, notices = prepare_spec(spec)
         self._assert_runnable(prepared, notices_for_mode(prepared, notices))
 
-        output_path = default_output_path(prepared)
-        # The engine names the file itself when ``output.dir`` is empty, so this
-        # is only used to know where an aliased render has to be moved *to*.
-        destination = default_output_path(prepared, fallback_dir=self._output_dir())
+        is_refmod = str(prepared.get("mode") or "") == "refmod"
+        if is_refmod:
+            # A RefMod build's destination is the model tree, not the render
+            # output directory. Resolve it up front so the job snapshot, the
+            # engine argv and the post-run artifact scan all name one file.
+            try:
+                models_root = Path(self._models_dir_provider())
+            except Exception as exc:  # noqa: BLE001 - settings provider failure
+                raise JobError(
+                    "无法读取模型目录", "JOB_SUBMIT_FAILED", str(exc)
+                ) from exc
+            target = refmod_target_path(models_root, (prepared.get("refmod") or {}).get("outName"))
+            if target is None:
+                raise JobError(
+                    "RefMod 输出文件名不合法",
+                    "JOB_SPEC_BLOCKED",
+                    "请在「输出文件名」里换一个不含路径分隔符的名字。",
+                )
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise JobError(
+                    "无法创建 RefMod 目录", "JOB_SUBMIT_FAILED", str(exc)
+                ) from exc
+            if target.exists() and not bool((prepared.get("refmod") or {}).get("overwrite")):
+                raise JobError(
+                    "同名 RefMod 已存在",
+                    "REFMOD_EXISTS",
+                    str(target),
+                )
+            output_path = str(target)
+            destination = output_path
+        else:
+            output_path = default_output_path(prepared)
+            # The engine names the file itself when ``output.dir`` is empty, so
+            # this is only used to know where an aliased render has to be moved
+            # *to*.
+            destination = default_output_path(prepared, fallback_dir=self._output_dir())
         job_id = self.store.create(
             prepared,
             title=title,
@@ -256,6 +309,11 @@ class JobRunner:
                     storyboard_path=str(shots_path),
                     output_path=run_output,
                 )]
+            elif is_refmod:
+                argv = ["tela.exe", *build_refmod_args(
+                    runtime_spec,
+                    output_path=run_output or output_path or "",
+                )]
             else:
                 argv = ["tela.exe", *build_args(
                     runtime_spec,
@@ -274,6 +332,11 @@ class JobRunner:
                     storyboard_path=str(shots_path),
                     output_path=output_path,
                 )]
+            elif is_refmod:
+                shown = ["tela.exe", *build_refmod_args(
+                    prepared,
+                    output_path=output_path or "",
+                )]
             else:
                 shown = ["tela.exe", *build_args(
                     prepared,
@@ -290,6 +353,8 @@ class JobRunner:
             self._rollback_submit(job_id, aliases)
             if is_storyboard:
                 message = f"无法写入镜头文件：{shots_path}"
+            elif is_refmod:
+                message = "无法准备 RefMod 命令"
             else:
                 message = "无法准备渲染命令"
             raise JobError(message, "JOB_SUBMIT_FAILED", str(exc)) from exc
@@ -883,11 +948,20 @@ class JobRunner:
             if started and stat.st_mtime + 10.0 < started:
                 continue
             seen.add(resolved)
+            suffix = path.suffix.lower()
+            if suffix == ".safetensors":
+                kind = "file"
+            elif suffix in {".mp4", ".mov", ".mkv", ".webm"}:
+                kind = "video"
+            elif suffix in {".wav", ".flac"}:
+                kind = "audio"
+            else:
+                kind = "image"
             artifacts.append(
                 {
                     "path": resolved,
                     "sizeBytes": stat.st_size,
-                    "kind": "video" if path.suffix.lower() in {".mp4", ".mov", ".mkv", ".webm"} else "image",
+                    "kind": kind,
                 }
             )
         artifacts.sort(key=lambda item: item["sizeBytes"], reverse=True)

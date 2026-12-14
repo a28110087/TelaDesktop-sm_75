@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from app.command import (
     build_args,
+    build_refmod_args,
+    build_spec_args,
     format_command_line,
     format_lora,
     format_mask,
@@ -454,3 +458,97 @@ def test_preview_for_prompt_mode_is_unchanged() -> None:
     spec, _ = prepare_spec({"mode": "t2v", "prompt": {"text": "x"}})
     preview = preview_command(spec, job_dir="D:/jobs/1")
     assert preview["argv"][preview["argv"].index("--prompt") + 1] == "@D:/jobs/1/assets/prompt.txt"
+
+
+def test_refmod_golden_argv() -> None:
+    spec, _ = prepare_spec(
+        {
+            "mode": "refmod",
+            "refs": [
+                {"kind": "image", "path": "D:/assets/hero.png", "sizeExpr": "0.25mp"},
+                {"kind": "video", "path": "D:/assets/walk.mp4"},
+            ],
+            "refmod": {
+                "outName": "hero",
+                "concept": "character",
+                "description": "a hero",
+                "retention": 0.8,
+                "mask": "D:/assets/mask.png",
+                "maxSeconds": 4,
+                "frames": 9,
+                "size": "0.25mp",
+                "dtype": "f16",
+            },
+        }
+    )
+    argv = build_refmod_args(spec, output_path="D:/models/refmods/hero.safetensors")
+    assert argv[:5] == ["refmod", "--ref", "D:/assets/hero.png:0.25mp", "--ref", "D:/assets/walk.mp4"]
+    assert argv[argv.index("-o") + 1] == "D:/models/refmods/hero.safetensors"
+    assert argv[argv.index("--name") + 1] == "hero"
+    assert argv[argv.index("--concept") + 1] == "character"
+    assert argv[argv.index("--retention") + 1] == "0.8"
+    assert argv[argv.index("--dtype") + 1] == "f16"
+    assert "--prompt" not in argv
+    assert "--shots" not in argv
+
+
+def test_build_spec_args_dispatches_refmod_instead_of_render() -> None:
+    spec, _ = prepare_spec(
+        {
+            "mode": "refmod",
+            "refs": [{"kind": "image", "path": "D:/assets/hero.png"}],
+            "refmod": {"outName": "hero"},
+        }
+    )
+    argv = build_spec_args(spec, prompt_path=None, output_path="D:/models/refmods/hero.safetensors")
+    assert argv[0] == "refmod"
+    assert argv.count("render") == 0
+
+
+def test_refmod_defaults_omit_zero_limits() -> None:
+    """``0`` is a sentinel for "engine decides", not a flag value.
+
+    tela rejects a present ``--max-seconds=0`` ("must be positive"), and the
+    default build spec carries exactly that sentinel. The builder must omit the
+    flag instead of forwarding it.
+    """
+    spec, _ = prepare_spec(
+        {
+            "mode": "refmod",
+            "refs": [{"kind": "image", "path": "D:/assets/hero.png"}],
+            "refmod": {"outName": "hero"},
+        }
+    )
+    argv = build_refmod_args(spec, output_path="D:/models/refmods/hero.safetensors")
+    assert "--max-seconds" not in argv
+    assert "--frames" not in argv
+    # Retention is a real 0–1 value, so it stays.
+    assert argv[argv.index("--retention") + 1] == "0.8"
+
+
+def test_refmod_positive_limits_are_emitted() -> None:
+    spec, _ = prepare_spec(
+        {
+            "mode": "refmod",
+            "refs": [{"kind": "video", "path": "D:/assets/walk.mp4"}],
+            "refmod": {"outName": "walk", "maxSeconds": 4.5, "frames": 9},
+        }
+    )
+    argv = build_refmod_args(spec, output_path="D:/models/refmods/walk.safetensors")
+    assert argv[argv.index("--max-seconds") + 1] == "4.5"
+    assert argv[argv.index("--frames") + 1] == "9"
+
+
+def test_preview_for_refmod_names_the_model_target_and_no_prompt() -> None:
+    spec, _ = prepare_spec(
+        {
+            "mode": "refmod",
+            "refs": [{"kind": "image", "path": "D:/assets/hero.png"}],
+            "refmod": {"outName": "hero", "dtype": "f16"},
+        }
+    )
+    preview = preview_command(spec, models_root="D:/models")
+    assert preview["argv"][1] == "refmod"
+    assert "--prompt" not in preview["argv"]
+    assert preview["outputPath"] == str(Path("D:/models") / "refmods" / "hero.safetensors")
+    assert preview["promptPath"] == ""
