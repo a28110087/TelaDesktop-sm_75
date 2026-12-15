@@ -15,8 +15,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import struct
+import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -141,6 +144,13 @@ def read_metadata(path: Path) -> dict[str, Any]:
     return _meta_from(metadata, header)
 
 
+def _read_header_safe(path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    try:
+        return _read_header(path)
+    except (OSError, ValueError, struct.error):
+        return {}, {}
+
+
 def item_for_path(path: Path) -> dict[str, Any] | None:
     """One list row, or ``None`` for a file that is not a readable RefMod."""
     try:
@@ -253,6 +263,89 @@ def rename_refmod(models_root: str | Path | None, refmod_id: str, new_name: Any)
     except OSError as exc:
         raise RefModError(f"重命名失败：{exc}", "REFMOD_OP_FAILED") from exc
     return find_refmod(models_root, target.stem)
+
+
+def import_refmods(
+    models_root: str | Path | None,
+    sources: Sequence[str | Path],
+    *,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Copy external RefMod files into the primary ``<root>/refmods``.
+
+    Only files carrying the engine's ``refmod_meta`` header are accepted: a
+    generic safetensors file from another model would be listed as a RefMod and
+    then rejected by the engine at render time. Nothing is copied until every
+    source and destination has been checked, so a bad file in the middle cannot
+    leave half a batch behind.
+    """
+    if not models_root:
+        raise RefModError("还没有设置模型目录", "REFMOD_ROOT_MISSING")
+    files = [Path(str(item)).expanduser() for item in sources if str(item or "").strip()]
+    if not files:
+        raise RefModError("请选择要导入的 RefMod 文件", "REFMOD_INVALID")
+    if len(files) > 50:
+        raise RefModError("一次最多导入 50 个 RefMod", "REFMOD_INVALID")
+
+    directory = Path(models_root) / REFMOD_DIR
+    targets: list[tuple[Path, Path]] = []
+    names: set[str] = set()
+    conflicts: list[str] = []
+    for source in files:
+        if not source.is_file() or source.suffix.lower() != REFMOD_SUFFIX:
+            raise RefModError(
+                f"只接受 .safetensors 文件：{source.name}", "REFMOD_INVALID"
+            )
+        metadata, _header = _read_header_safe(source)
+        if not metadata.get("refmod_meta"):
+            raise RefModError(
+                f"{source.name} 不是 tela 生成的 RefMod（缺少 refmod_meta 头）",
+                "REFMOD_INVALID",
+            )
+        target = target_path(models_root, source.stem)
+        if target is None:
+            raise RefModError(f"文件名不合法：{source.name}", "REFMOD_NAME_INVALID")
+        key = target.name.lower()
+        if key in names:
+            raise RefModError(f"批次里有重名文件：{target.name}", "REFMOD_EXISTS")
+        names.add(key)
+        if target.exists() and not overwrite:
+            conflicts.append(target.name)
+        targets.append((source, target))
+    if conflicts:
+        raise RefModError(
+            "目标目录已存在同名 RefMod：" + "、".join(conflicts), "REFMOD_EXISTS"
+        )
+
+    directory.mkdir(parents=True, exist_ok=True)
+    imported: list[dict[str, Any]] = []
+    for source, target in targets:
+        temp = directory / (
+            f".{target.name}.{os.getpid()}.{threading.get_ident()}."
+            f"{uuid.uuid4().hex[:8]}.tmp"
+        )
+        try:
+            shutil.copy2(source, temp)
+            os.replace(temp, target)
+        except OSError as exc:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise RefModError(
+                f"导入 {source.name} 失败：{exc}", "REFMOD_OP_FAILED"
+            ) from exc
+        item = item_for_path(target)
+        if item is None:
+            try:
+                target.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise RefModError(
+                f"{source.name} 复制后无法解析为 RefMod", "REFMOD_INVALID"
+            )
+        imported.append(item)
+    return {"imported": imported, "count": len(imported), "dir": str(directory)}
 
 
 def delete_refmod(

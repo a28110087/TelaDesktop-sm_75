@@ -881,3 +881,259 @@ def test_refmod_create_enqueues_a_refmod_job(app_env, tmp_path: Path) -> None:
     assert body["job"]["argv"][1] == "refmod"
     assert "--prompt" not in body["job"]["argv"]
 
+
+# ----------------------------------------------------------------------
+# tela serve console
+# ----------------------------------------------------------------------
+class _FakeServeProcess:
+    pid = 999_998
+    returncode: int | None = None
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:  # noqa: ARG002
+        return 0
+
+    def kill(self) -> None:
+        self.returncode = -9
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def test_bootstrap_reports_serve_feature(app_env) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    payload = client.get("/api/bootstrap").json()
+    assert payload["features"]["serve"] is True
+
+
+def test_serve_api_reports_stopped_and_options(app_env, tmp_path: Path) -> None:
+    client, ctx, _tmp = app_env
+    client.get("/")
+    root = tmp_path / "models"
+    (root / "diffusion_models").mkdir(parents=True)
+    (root / "diffusion_models" / "demo.safetensors").write_bytes(b"fake")
+    ctx.settings.update({"paths": {"models": str(root)}})
+
+    response = client.get("/api/serve")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["serve"]["state"] == "stopped"
+    assert body["options"]["defaults"]["port"] == 8765
+    assert [item["name"] for item in body["options"]["checkpoints"]] == ["demo.safetensors"]
+
+
+def test_serve_start_without_engine_is_rejected(app_env) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    response = client.post("/api/serve/start", json={"port": _free_port()})
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "SERVE_NO_ENGINE"
+
+
+def test_engine_version_changes_are_blocked_while_serve_runs(app_env) -> None:
+    client, ctx, _tmp = app_env
+    client.get("/")
+
+    class _RunningServe:
+        @staticmethod
+        def is_running() -> bool:
+            return True
+
+        @staticmethod
+        def shutdown() -> None:
+            return None
+
+    ctx.serve = _RunningServe()  # type: ignore[assignment]
+    response = client.post("/api/engine/activate", json={"version": "0.5.18"})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "SERVE_BUSY"
+
+
+def test_serve_api_lifecycle(app_env, tmp_path: Path) -> None:
+    client, ctx, _tmp = app_env
+    client.get("/")
+    from app.serve import ServeManager
+
+    root = tmp_path / "models"
+    (root / "diffusion_models").mkdir(parents=True)
+    checkpoint = root / "diffusion_models" / "demo.safetensors"
+    checkpoint.write_bytes(b"fake")
+    ctx.settings.update({"paths": {"models": str(root)}})
+
+    process = _FakeServeProcess()
+    manager = ServeManager(
+        ctx.settings,
+        ctx.bus,
+        engine_provider=lambda: {"exePath": str(tmp_path / "tela.exe"), "version": "0.5.18"},
+        popen=lambda argv, **kwargs: process,  # noqa: ARG005
+        probe=lambda port: {  # noqa: ARG005
+            "ok": True,
+            "ready": True,
+            "status": "ok",
+            "version": "0.5.18",
+            "vram_free_mb": 20000,
+            "vram_total_mb": 32000,
+        },
+        log_dir=tmp_path / "logs",
+    )
+    ctx.serve = manager
+    manager._request = lambda *args, **kwargs: (200, {"ok": True}, "")  # type: ignore[method-assign]
+
+    port = _free_port()
+    started = client.post("/api/serve/start", json={"checkpoint": str(checkpoint), "port": port})
+    assert started.status_code == 200, started.text
+    for _ in range(80):
+        body = client.get("/api/serve").json()["serve"]
+        if body["state"] == "ready":
+            break
+        time.sleep(0.02)
+    assert body["state"] == "ready"
+    assert body["port"] == port
+    assert body["checkpoint"] == str(checkpoint)
+
+    freed = client.post("/api/serve/free")
+    assert freed.status_code == 200, freed.text
+    assert freed.json()["free"]["ok"] is True
+    assert freed.json()["serve"]["state"] == "ready"
+
+    stopped = client.post("/api/serve/stop")
+    assert stopped.status_code == 200
+    assert stopped.json()["serve"]["state"] == "stopped"
+    assert client.get("/api/serve/log?lines=10").status_code == 200
+
+
+# ----------------------------------------------------------------------
+# prompt library (C07) and RefMod import / batch (F05)
+# ----------------------------------------------------------------------
+def _refmod_bytes(name: str = "external") -> bytes:
+    import json as _json
+    import struct as _struct
+
+    header = _json.dumps(
+        {
+            "__metadata__": {
+                "refmod_meta": _json.dumps(
+                    {"name": name, "concept_type": "character", "description": "imported"}
+                )
+            },
+            "latent": {"dtype": "F32", "shape": [1, 1, 1, 1], "data_offsets": [0, 4]},
+        }
+    ).encode("utf-8")
+    return _struct.pack("<Q", len(header)) + header + b"\x00\x00\x00\x00"
+
+
+def test_prompt_library_crud_and_import_export(app_env, tmp_path: Path) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+
+    listing = client.get("/api/prompts")
+    assert listing.status_code == 200
+    prompts = listing.json()["prompts"]
+    assert any(item["builtin"] for item in prompts)
+    assert "Ref2VA" in listing.json()["tags"]
+    dialogue = next(item for item in prompts if item["id"] == "builtin:dialogue")
+    assert "[Chinese]" in dialogue["text"] and "[English]" in dialogue["text"]
+
+    created = client.post(
+        "/api/prompts",
+        json={"title": "Hero close-up", "text": "A close-up of the hero.", "tags": ["hero", "shot"]},
+    )
+    assert created.status_code == 200, created.text
+    prompt_id = created.json()["prompt"]["id"]
+    assert prompt_id
+
+    listing = client.get("/api/prompts").json()["prompts"]
+    assert any(item["id"] == prompt_id and item["text"].startswith("A close-up") for item in listing)
+
+    builtin_id = next(item["id"] for item in prompts if item["builtin"])
+    readonly = client.delete(f"/api/prompts/{builtin_id}")
+    assert readonly.status_code == 409
+    assert readonly.json()["error"]["code"] == "PROMPT_LIBRARY_BUILTIN_READONLY"
+
+    export_path = tmp_path / "prompts.json"
+    exported = client.post("/api/prompts/export", json={"path": str(export_path)})
+    assert exported.status_code == 200, exported.text
+    assert export_path.is_file()
+    assert exported.json()["count"] >= 1
+
+    imported = client.post("/api/prompts/import", json={"path": str(export_path)})
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["count"] >= 1
+
+    removed = client.delete(f"/api/prompts/{prompt_id}")
+    assert removed.status_code == 200
+    assert client.delete(f"/api/prompts/{prompt_id}").status_code == 404
+
+
+def test_refmod_batch_create_and_import(app_env, tmp_path: Path) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    root = tmp_path / "models"
+    (root / "refmods").mkdir(parents=True)
+    client.put("/api/settings", json={"patch": {"paths": {"models": str(root)}}})
+
+    image_a = tmp_path / "a.png"
+    image_b = tmp_path / "b.jpg"
+    image_a.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
+    image_b.write_bytes(b"\xff\xd8\xff" + b"0" * 32)
+
+    batch = client.post(
+        "/api/refmods/batch",
+        json={
+            "spec": {"mode": "refmod", "refmod": {"concept": "character", "dtype": "f16"}},
+            "items": [
+                {"path": str(image_a), "outName": "alpha"},
+                {"path": str(image_b), "outName": "beta"},
+            ],
+        },
+    )
+    assert batch.status_code == 200, batch.text
+    body = batch.json()
+    assert body["count"] == 2
+    assert [Path(target).name for target in body["targets"]] == ["alpha.safetensors", "beta.safetensors"]
+
+    duplicate = client.post(
+        "/api/refmods/batch",
+        json={
+            "spec": {"mode": "refmod", "refmod": {"dtype": "f16"}},
+            "items": [
+                {"path": str(image_a), "outName": "same"},
+                {"path": str(image_b), "outName": "same"},
+            ],
+        },
+    )
+    assert duplicate.status_code == 409
+    assert duplicate.json()["error"]["code"] == "REFMOD_EXISTS"
+
+    external = tmp_path / "external.safetensors"
+    external.write_bytes(_refmod_bytes("external"))
+    imported = client.post("/api/refmods/import", json={"paths": [str(external)]})
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["count"] == 1
+    assert (root / "refmods" / "external.safetensors").is_file()
+
+    conflict = client.post("/api/refmods/import", json={"paths": [str(external)]})
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "REFMOD_EXISTS"
+
+    overwritten = client.post(
+        "/api/refmods/import",
+        json={"paths": [str(external)], "overwrite": True},
+    )
+    assert overwritten.status_code == 200, overwritten.text
+
+    invalid = tmp_path / "plain.safetensors"
+    invalid.write_bytes(b"not a refmod")
+    rejected = client.post("/api/refmods/import", json={"paths": [str(invalid)]})
+    assert rejected.status_code == 400
+    assert rejected.json()["error"]["code"] == "REFMOD_INVALID"
+

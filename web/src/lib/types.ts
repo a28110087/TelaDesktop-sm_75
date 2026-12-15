@@ -258,6 +258,7 @@ export interface SettingsFile {
     };
   };
   download: { mirror: string; proxy: string };
+  serve: { port: number; allowLan: boolean };
   ui: { theme: string; language: string; onboarded?: boolean; startPage?: string; reduceMotion?: boolean; logFontSize?: number; checkOnStart?: boolean; checkAppUpdate?: boolean; preventSleep?: boolean; notify?: boolean };
   library: { sidecar: boolean };
 }
@@ -353,6 +354,141 @@ export interface Bootstrap {
 export interface EngineEnvelope {
   engine: EngineState;
   install: InstallState;
+}
+
+/* ------------------------------------------------------------------ */
+/* tela serve console (M6 platform)                                    */
+/* ------------------------------------------------------------------ */
+export type ServeState = "stopped" | "starting" | "ready" | "degraded" | "stopping" | "failed";
+
+export interface ServeHealth {
+  ok?: boolean;
+  ready?: boolean;
+  status?: string;
+  version?: string;
+  abi_version?: number;
+  gpu?: string;
+  vram_free_mb?: number;
+  vram_total_mb?: number;
+  jobs_queued?: number;
+  jobs_in_progress?: number;
+  renders?: number;
+  preload_codecs?: boolean;
+  [key: string]: unknown;
+}
+
+export interface ServeLora {
+  path: string;
+  strength?: number | null;
+  mode?: string | null;
+}
+
+export interface ServeVram {
+  freeMb: number | null;
+  totalMb: number | null;
+  usedMb: number | null;
+}
+
+export interface ServeStatus {
+  state: ServeState;
+  running: boolean;
+  ready: boolean;
+  pid: number | null;
+  host: string;
+  port: number;
+  url: string;
+  lan: boolean;
+  lanUrls: string[];
+  startedAt: string | null;
+  uptimeS: number;
+  engineVersion: string;
+  checkpoint: string;
+  preset: string;
+  quant: string;
+  loras: ServeLora[];
+  crf: number;
+  pixFmt: string;
+  preloadCodecs: boolean;
+  extraArgs: string[];
+  health: ServeHealth | null;
+  vram: ServeVram;
+  error: { code: string; message: string; detail: string } | null;
+  logPath: string;
+  argv: string[];
+  exitCode: number | null;
+}
+
+export interface ServeCheckpoint {
+  name: string;
+  path: string;
+  quant: string;
+  sizeBytes: number;
+  loadable: boolean;
+}
+
+export interface ServePreset {
+  name: string;
+  path: string;
+}
+
+export interface ServeLoraOption {
+  name: string;
+  path: string;
+  quant: string;
+  sizeBytes: number;
+}
+
+export interface ServeOptions {
+  checkpoints: ServeCheckpoint[];
+  loras: ServeLoraOption[];
+  presets: ServePreset[];
+  defaults: {
+    checkpoint: string;
+    port: number;
+    crf: number;
+    pixFmt: string;
+    preloadCodecs: boolean;
+    allowLan: boolean;
+  };
+  engine: { version: string; exePath: string; supportsServe: boolean | null };
+  modelsDir: string;
+  lanAddresses: string[];
+  renderBusy: boolean;
+  queueBusy: boolean;
+  engineBusy: boolean;
+}
+
+export interface ServeEnvelope {
+  serve: ServeStatus;
+  options: ServeOptions;
+}
+
+export interface ServeStartRequest {
+  checkpoint?: string;
+  preset?: string;
+  port?: number;
+  crf?: number;
+  pixFmt?: string;
+  preloadCodecs?: boolean;
+  quant?: string;
+  loras?: ServeLora[];
+  extraArgs?: string[];
+  lan?: boolean;
+  lanConfirmed?: boolean;
+}
+
+export interface ServeFree {
+  ok: boolean;
+  before: ServeVram;
+  after: ServeVram;
+  freedMb: number | null;
+  raw: unknown;
+}
+
+export interface ServeLog {
+  path: string;
+  lines: string[];
+  sizeBytes: number;
 }
 
 export interface ProbeResult {
@@ -482,6 +618,41 @@ export interface RefModPreflight extends SpecValidation {
   buildEstimate: { sizeBytes: number; seconds: number; note: string; target: string };
   preview: CommandPreview;
 }
+
+export interface RefModBatchItem {
+  path: string;
+  outName: string;
+}
+
+export interface RefModBatchResult {
+  jobs: Job[];
+  count: number;
+  targets: string[];
+}
+
+export interface RefModImportResult {
+  imported: RefModSummary[];
+  count: number;
+  dir: string;
+}
+
+export interface PromptSnippet {
+  id: string;
+  title: string;
+  tags: string[];
+  text: string;
+  mode: string;
+  builtin: boolean;
+  createdAt: string;
+  updatedAt: string;
+  sizeBytes?: number;
+}
+
+export interface PromptLibraryEnvelope {
+  prompts: PromptSnippet[];
+  tags: string[];
+}
+
 
 export interface Spec {
   specVersion: number;

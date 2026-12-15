@@ -7,11 +7,12 @@ Tela Desktop 是 [tela](https://github.com/sfumato-ai/tela) 推理引擎的 Wind
 llama.cpp / FFmpeg，以及**你主动使用云端提示词助手**时把简短描述发到你配置的端点；
 本地 llama.cpp 模式完全离线）。
 
-目前已接通的 CLI 能力是 `render`（含 `render --shots` 的故事板整板渲染）、`refmod` 与 `doctor`；
-`serve` / `quantize` 还没有 GUI（Spec 层能生成合法 argv）。工具页 `#/tools` 有故事板编辑器、
-提示词助手与 RefMod 构建器，服务页 `#/soon/serve` 仍是占位页。
+目前已接通的 CLI 能力是 `render`（含 `render --shots` 的故事板整板渲染）、`refmod`、`doctor`
+与 `serve`（本地服务控制台）。`quantize` 还没有 GUI（Spec 层能生成合法 argv）。工具页
+`#/tools` 有故事板编辑器、提示词助手与 RefMod 构建器（含批量创建 / 外部导入），工作台提示词卡片
+有可搜索的片段库；服务页 `#/serve` 可启动 / 停止 `tela serve`、查看 `/health`、释放显存并浏览端点。
 
-- 当前版本：`0.8.0`
+- 当前版本：`0.10.0`
 - 平台：Windows 10/11 x64（仅 NVIDIA RTX 30/40/50 系，`sm_86` / `sm_89` / `sm_120` / `sm_121`）
 - 形态：单实例桌面进程，WebView2 窗口 + 本地 FastAPI，SPA 与 API 同源
 
@@ -175,7 +176,7 @@ app/                 FastAPI 后端、引擎管理、任务运行器、窗口/�
   main.py            入口：参数、单实例、启动 uvicorn、WebView2 窗口
   server.py          FastAPI 工厂、鉴权中间件、REST、SSE、SPA、诊断 zip
   spec.py            模式元数据、默认值、归一化与自动吸附
-  validate.py        30 条硬约束规则、Issue 分级与修复建议
+  validate.py        31 条硬约束规则、Issue 分级与修复建议
   command.py         Spec → tela argv、命令预览与 .ps1/.bat 格式化
   models.py          模型根扫描、角色分组、精度推断、缺失检测
   manifest.py        模型下载清单（resources/models/manifest.json）解析、URL 与推荐包
@@ -188,9 +189,10 @@ app/                 FastAPI 后端、引擎管理、任务运行器、窗口/�
   thumbs.py          GDI+ / ffmpeg 缩略图渲染 + 按 path/mtime/size 的磁盘缓存
   estimate.py        显存 / 耗时预估
   services.py        后台安装线程、进度状态机、SSE 事件
+  serve.py           tela serve 生命周期：启动 / /health 轮询 / 释放显存 / 停止 / 日志
 tests/               pytest（不依赖真实引擎或 GPU）
 web/                 React 18 + TypeScript + Vite 前端
-  src/pages/         Overview / Generate / Queue / Library / Assets / Presets / Tools（工具）/ Storyboard（故事板编辑器）/ Settings / Soon
+  src/pages/         Overview / Generate / Queue / Library / Assets / Presets / Tools（工具）/ Storyboard（故事板编辑器）/ Serve（tela serve 控制台）/ Settings
   src/components/storyboard/  镜头卡片、镜头列表、时间轴、故事板底栏、模型卡
   src/components/    AppShell、workbench/、queue/、library/、settings/
   src/lib/           api.ts、queries.ts、spec.ts、router.ts、useEvents.ts
@@ -217,7 +219,8 @@ main.py              PyInstaller 入口（窗口版异常落盘）
 | `#/tools/refmod` | RefMod 构建向导（三步 + 已有列表 + 预检） |
 | `#/tools/prompt` | 提示词助手全页 |
 | `#/settings`、`#/settings/<tab>` | 设置（`general` / `paths` / `engine` / `appearance` / `diagnostics` / `about`） |
-| `#/soon/<key>` | 尚未实现功能的占位页（`serve`；`#/soon/tools` 会重定向到 `#/tools`） |
+| `#/serve` | `tela serve` 控制台：启停 / `/health` 状态 / 释放显存 / 端点表 / 局域网开关 |
+| `#/soon/<key>` | 旧链接兼容层，统一重定向到 `#/serve`（`#/soon/tools` → `#/tools`） |
 
 安装后（按用户安装，`%LOCALAPPDATA%\TelaStudio`）：
 
@@ -328,11 +331,12 @@ downloads\           模型下载的 .part / .part.json / .state.json（不进�
 | ✅ | 配方与示例：保存 / 加载 / 删除配方，5 个只读内置示例一键载入 |
 | ✅ | 故事板编辑器（`#/tools`）：多镜卡片 + 时间轴、每镜时长三选一、可选全局参考（`--ref`）、语音生成模式（默认 generate）、`V30` 校验、导入导出 `storyboard.json`、整板一次渲染 |
 | ✅ | 提示词助手：工作台「AI 优化」弹窗与工具中心 `#/tools/prompt`；云端自定义 OpenAI 兼容端点或本地 llama.cpp，生成 T2VA / I2VA / FL2VA / L2VA / Ref2VA 的 H3 提示词 |
+| ✅ | 提示词库：工作台提示词卡「提示词库」，保存片段 / 整段、标签与搜索、追加或替换插入、导入导出 JSON，内置 6 条只读模板 |
 | ✅ | 运行时依赖：首次向导与设置页检测 llama.cpp / FFmpeg，全局已装直接复用，未装可一键安装到应用目录 |
 | ✅ | RefMod：`#/tools/refmod` 三步构建向导（参考 → 概念/保留度 → 预检），已有列表支持重命名 / 回收站 / 定位；生成页可挂载多个 RefMod（strength / copies） |
+| ✅ | RefMod 批量创建（一图一任务，最多 50）与外部 `.safetensors` 导入（校验 `refmod_meta`，同名可覆盖） |
 | 🚧 | 局部重绘 / FaceFix 的遮罩可视化（Spec 与 argv 已支持） |
-| 🚧 | RefMod 批量创建与外部导入向导 |
-| 🚧 | 提示词库、独立示例工程 |
+| 🚧 | 独立示例工程、跨盘 RefMod 移动 / 批量删除 |
 | 🚧 | 长视频分窗与故事板逐镜的批量提示词生成（后置） |
 
 ### 队列与作品库
@@ -360,7 +364,8 @@ downloads\           模型下载的 .part / .part.json / .state.json（不进�
 | ✅ | 深色电影感主题与设计令牌、可访问性（Radix / 键盘焦点 / Tooltip） |
 | ✅ | 配方库（`#/presets`）：用户配方存 `config/presets/`，另有 5 个只读内置示例 |
 | ✅ | 任务结束的 Windows 通知（窗口不在前台时）与任务栏进度条；可在「设置 → 通用」关闭 |
-| 🚧 | `tela serve` 控制台与端点试调（服务页仍是占位） |
+| ✅ | `tela serve` 控制台（`#/serve`）：启停、`/health` 状态、释放显存、端点表、局域网二次确认、与渲染互斥 |
+| 🚧 | `tela serve` 在线试调表单（端点卡目前只提供 curl 复制） |
 | 🚧 | `tela quantize` 向导（UI 挂在工具页，排期归平台化这一批） |
 | 🚧 | 其余快捷键（`Ctrl+K` / `Ctrl+O` / `Ctrl+L` / `F1` / `Esc`；已实现 `Ctrl+Enter`、`Ctrl+S`、`Ctrl+,`、`Ctrl+1…8`、`F5`）、多语言、主题切换、便携模式 |
 | 🚧 | Authenticode 代码签名（安装包与 exe 目前未签名） |
@@ -441,8 +446,8 @@ Tela Desktop 是一个仍在快速成型的个人项目，欢迎任何人参与�
 - **下载中心的边界**：已支持清单驱动下载、整文件断点续传、镜像切换与校验。
   多连接分段下载、限速与剩余时间**已明确不做**（单连接 + 并发 2 是有意取舍）；
   欢迎用真实的大文件验证极端网络下的续传。
-- **本地 LLM 提示词助手**（计划中）：集成 llama.cpp，做提示词优化 / 扩写。
-  这里要重点处理与渲染任务的显存竞争。
+- **本地 LLM 提示词助手**（已交付 `0.7.0`）：集成 llama.cpp，做提示词优化 / 扩写；
+  与渲染任务互斥（渲染前卸载本地模型，`LLM_RENDER_BUSY`）。
 - **专业工具页**：故事板编辑器、提示词助手与 RefMod 构建器都已交付（`#/tools`）；
   局部重绘 / FaceFix 遮罩还没做，工具页里是标着「后续」的灰色卡片。
   量化向导最终也落在工具页，但按平台化（`design.md` M6）排期，不随创作增强一起做。

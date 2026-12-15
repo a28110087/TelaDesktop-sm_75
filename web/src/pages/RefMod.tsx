@@ -5,10 +5,12 @@ import {
   Boxes,
   CheckCircle2,
   FolderOpen,
+  Images,
   Layers,
   Pencil,
   Play,
   Trash2,
+  Upload,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "../lib/api";
@@ -18,6 +20,7 @@ import type { RefModSummary, Spec } from "../lib/types";
 import { toast } from "../stores/toasts";
 import { PathPicker } from "../components/PathPicker";
 import { AssetSlots } from "../components/workbench/AssetSlots";
+import { RefModBatchDialog, RefModImportDialog } from "../components/refmod/RefModV05Dialogs";
 import { CommandPreviewPanel } from "../components/workbench/CommandPreview";
 import { IssueList } from "../components/workbench/IssueList";
 import {
@@ -79,6 +82,8 @@ export function RefModPage({ onNavigate }: { onNavigate: (hash: string) => void 
   const [renaming, setRenaming] = useState<RefModSummary | null>(null);
   const [renameText, setRenameText] = useState("");
   const [pendingDelete, setPendingDelete] = useState<RefModSummary | null>(null);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   useEffect(() => {
     if (defaults.data && !spec) setSpec(defaults.data.spec);
@@ -206,6 +211,12 @@ export function RefModPage({ onNavigate }: { onNavigate: (hash: string) => void 
               </h2>
             </span>
             <span className="row gap-1 wrap">
+              <Button variant="secondary" size="sm" icon={<Images size={14} />} onClick={() => setBatchOpen(true)}>
+                批量创建
+              </Button>
+              <Button variant="ghost" size="sm" icon={<Upload size={14} />} onClick={() => setImportOpen(true)}>
+                导入 RefMod
+              </Button>
               <Badge tone="neutral">写入 {spec.refmod.outName ? `${spec.refmod.outName}.safetensors` : "refmods/…"}</Badge>
               <Button
                 variant="primary"
@@ -609,6 +620,18 @@ export function RefModPage({ onNavigate }: { onNavigate: (hash: string) => void 
           <span className="field-hint">不需要写 .safetensors 扩展名。</span>
         </label>
       </Modal>
+
+      <RefModBatchDialog
+        open={batchOpen}
+        onOpenChange={setBatchOpen}
+        spec={spec}
+        onQueued={() => onNavigate("#/queue")}
+      />
+      <RefModImportDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        onImported={() => void listQuery.refetch()}
+      />
 
       <ConfirmDialog
         open={pendingDelete !== null}

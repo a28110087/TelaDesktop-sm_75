@@ -6229,3 +6229,294 @@ html[data-reduce-motion="true"] *::after {
     flex-direction: column;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* tela serve console (#/serve)                                        */
+/* ------------------------------------------------------------------ */
+.serve-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 24px;
+}
+
+.serve-endpoints {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.serve-endpoint {
+  display: grid;
+  grid-template-columns: 56px 218px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-deep);
+}
+
+.serve-endpoint-desc {
+  min-width: 0;
+}
+
+.serve-clients {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.serve-clients p {
+  margin: 4px 0 0;
+}
+
+.serve-extra {
+  resize: vertical;
+  min-height: 66px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.serve-strength {
+  width: 92px;
+  flex: 0 0 auto;
+}
+
+.serve-log {
+  max-height: 320px;
+}
+
+.serve-health pre {
+  max-height: 220px;
+}
+
+.serve-start-row {
+  margin-top: 4px;
+}
+
+@media (max-width: 1180px) {
+  .serve-clients,
+  .serve-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .serve-endpoint {
+    grid-template-columns: 56px minmax(0, 1fr) auto;
+  }
+  .serve-endpoint-desc {
+    grid-column: 2 / -1;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* prompt library dialog (C07)                                        */
+/* ------------------------------------------------------------------ */
+.prompt-library {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+  gap: 16px;
+  min-height: 420px;
+}
+
+.prompt-library-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding-right: 12px;
+  border-right: 1px solid var(--border);
+}
+
+.prompt-library-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.prompt-library-tools .input {
+  flex: 1;
+}
+
+.prompt-library-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 76px;
+  overflow: auto;
+}
+
+.tag-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.tag-chip:hover,
+.tag-chip.is-active {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--accent-dim);
+}
+
+.prompt-library-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 380px;
+  overflow: auto;
+}
+
+.prompt-library-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-deep);
+  text-align: left;
+  cursor: pointer;
+}
+
+.prompt-library-item:hover,
+.prompt-library-item.is-active {
+  border-color: var(--accent);
+}
+
+.prompt-library-item-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.prompt-library-item-tags {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prompt-library-item-preview {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 11px;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.prompt-library-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.prompt-library-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.prompt-library-detail-head h4 {
+  margin: 0 0 4px;
+}
+
+.prompt-library-text {
+  max-height: 300px;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-deep);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.prompt-library-insert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.prompt-library-save {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 900px) {
+  .prompt-library {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .prompt-library-side {
+    padding-right: 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 12px;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* RefMod batch / import dialogs (F05)                                */
+/* ------------------------------------------------------------------ */
+.refmod-batch,
+.refmod-import {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.refmod-batch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.refmod-batch-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(160px, 1.2fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.refmod-batch-source {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.refmod-import-list {
+  max-height: 220px;
+  margin: 0;
+  padding: 8px 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-deep);
+  list-style: none;
+}
+
+.refmod-import-list li + li {
+  margin-top: 4px;
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}

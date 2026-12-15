@@ -255,6 +255,22 @@ export function useServerEvents(): void {
       void queryClient.invalidateQueries({ queryKey: ["llm"] });
     };
 
+    const onServeState = (event: MessageEvent) => {
+      let payload: { state?: string; error?: { message?: string } | null } = {};
+      try {
+        payload = JSON.parse(event.data) as typeof payload;
+      } catch {
+        /* ignore malformed event */
+      }
+      void queryClient.invalidateQueries({ queryKey: ["serve"] });
+      void queryClient.invalidateQueries({ queryKey: ["serve-log"] });
+      if (payload.state === "failed") {
+        toast.error("tela serve 启动失败", payload.error?.message || "打开服务页查看日志");
+      } else if (payload.state === "degraded") {
+        toast.warn("tela serve 无响应", "进程仍在，但 /health 连续失败；可尝试释放显存或停止");
+      }
+    };
+
     // -- desktop client self-update --------------------------------------
     const onAppUpdate = () => {
       void queryClient.invalidateQueries({ queryKey: ["app-update"] });
@@ -362,6 +378,7 @@ export function useServerEvents(): void {
     source.addEventListener("dep.install.failed", onDepFailed as EventListener);
     source.addEventListener("dep.install.cancelled", onDepCancelled as EventListener);
     source.addEventListener("llm.state", onLlmState as EventListener);
+    source.addEventListener("serve.state", onServeState as EventListener);
     source.addEventListener("model.download.state", onDownload as EventListener);
     source.addEventListener("app.update.state", onAppUpdate as EventListener);
     source.addEventListener("app.update.available", onAppUpdate as EventListener);
@@ -385,6 +402,7 @@ export function useServerEvents(): void {
       source.removeEventListener("dep.install.failed", onDepFailed as EventListener);
       source.removeEventListener("dep.install.cancelled", onDepCancelled as EventListener);
       source.removeEventListener("llm.state", onLlmState as EventListener);
+      source.removeEventListener("serve.state", onServeState as EventListener);
       source.removeEventListener("model.download.state", onDownload as EventListener);
       source.removeEventListener("app.update.state", onAppUpdate as EventListener);
       source.removeEventListener("app.update.available", onAppUpdate as EventListener);

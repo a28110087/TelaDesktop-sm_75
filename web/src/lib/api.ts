@@ -31,13 +31,22 @@ import type {
   Preset,
   PreviewResult,
   ProbeResult,
+  PromptLibraryEnvelope,
   PromptOptimizeRequest,
   PromptOptimizeResult,
+  PromptSnippet,
   QueueExport,
   QueueImportResult,
   RefModLimits,
+  RefModBatchResult,
+  RefModImportResult,
   RefModPreflight,
   RefModSummary,
+  ServeEnvelope,
+  ServeFree,
+  ServeLog,
+  ServeStartRequest,
+  ServeStatus,
   SettingsPublic,
   Spec,
   SpecModeMeta,
@@ -111,6 +120,18 @@ export const api = {
       "/api/app/update/install",
       { method: "POST" },
     ),
+  serve: () => request<ServeEnvelope>("/api/serve"),
+  startServe: (payload: ServeStartRequest) =>
+    request<{ serve: ServeStatus }>("/api/serve/start", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  stopServe: () =>
+    request<{ serve: ServeStatus }>("/api/serve/stop", { method: "POST" }),
+  freeServe: () =>
+    request<{ free: ServeFree; serve: ServeStatus }>("/api/serve/free", { method: "POST" }),
+  serveLog: (lines = 300) =>
+    request<{ log: ServeLog }>(`/api/serve/log?lines=${lines}`),
   checkUpdate: (force = true) =>
     request<{ check: EngineCheck }>("/api/engine/check", {
       method: "POST",
@@ -224,6 +245,26 @@ export const api = {
     request<{ preset: Preset }>("/api/presets", { method: "POST", body: JSON.stringify(payload) }),
   deletePreset: (id: string) =>
     request<{ ok: boolean; id: string }>(`/api/presets/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  prompts: () => request<PromptLibraryEnvelope>("/api/prompts"),
+  savePrompt: (payload: { id?: string; title: string; text: string; tags: string[]; mode?: string }) =>
+    request<{ prompt: PromptSnippet }>("/api/prompts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deletePrompt: (id: string) =>
+    request<{ ok: boolean; id: string }>(`/api/prompts/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  importPrompts: (path: string) =>
+    request<{ imported: PromptSnippet[]; count: number; skipped: string[] }>("/api/prompts/import", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
+  exportPrompts: (path: string) =>
+    request<{ path: string; count: number }>("/api/prompts/export", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
   validate: (spec: Spec) =>
     request<SpecValidation>("/api/validate", { method: "POST", body: JSON.stringify({ spec }) }),
   preview: (spec: Spec, engineExe = "tela.exe") =>
@@ -392,6 +433,20 @@ export const api = {
     request<{ job: Job; target: string }>("/api/refmods", {
       method: "POST",
       body: JSON.stringify({ spec, title, overwrite }),
+    }),
+  batchCreateRefMods: (payload: {
+    spec: Spec;
+    items: { path: string; outName: string }[];
+    overwrite?: boolean;
+  }) =>
+    request<RefModBatchResult>("/api/refmods/batch", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  importRefMods: (paths: string[], overwrite = false) =>
+    request<RefModImportResult>("/api/refmods/import", {
+      method: "POST",
+      body: JSON.stringify({ paths, overwrite }),
     }),
   renameRefMod: (id: string, name: string) =>
     request<{ refmod: RefModSummary }>(`/api/refmods/${encodeURIComponent(id)}/rename`, {

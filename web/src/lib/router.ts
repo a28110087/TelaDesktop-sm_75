@@ -15,7 +15,8 @@ export type Route =
   | { name: "refmod" }
   | { name: "storyboard"; id: string }
   | { name: "prompt-assistant" }
-  | { name: "soon"; key: string }
+  /** 本地服务控制台（tela serve）。 */
+  | { name: "serve" }
   | { name: "notfound"; hash: string };
 
 export function parseHash(hash: string): Route {
@@ -34,9 +35,11 @@ export function parseHash(hash: string): Route {
     return { name: "tools" };
   }
   if (parts[0] === "settings") return { name: "settings", tab: parts[1] || "general" };
-  // The tools placeholder was replaced by the real page; old links must not 404.
+  if (parts[0] === "serve") return { name: "serve" };
+  // The tools/serve placeholders were replaced by real pages; old links must
+  // not 404. Any other `#/soon/<key>` now lands on the service console.
   if (parts[0] === "soon" && parts[1] === "tools") return { name: "tools" };
-  if (parts[0] === "soon") return { name: "soon", key: parts[1] || "serve" };
+  if (parts[0] === "soon") return { name: "serve" };
   return { name: "notfound", hash: clean };
 }
 
@@ -102,7 +105,7 @@ const LAST_PAGE_KEY = "tela.lastPage";
 /**
  * Page-level hash to remember. Detail ids are deliberately dropped: a job or
  * library item can be deleted between launches, while the page itself still
- * makes sense. Transient pages (soon / notfound) are never remembered.
+ * makes sense. Transient pages (notfound) are never remembered.
  */
 export function rememberableHash(route: Route): string | null {
   switch (route.name) {
@@ -118,6 +121,8 @@ export function rememberableHash(route: Route): string | null {
       return "#/tools";
     case "presets":
       return "#/presets";
+    case "serve":
+      return "#/serve";
     case "settings":
       return settingsHash(route.tab || "general");
     default:

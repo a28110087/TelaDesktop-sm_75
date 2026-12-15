@@ -457,8 +457,8 @@ export function OverviewPage({
       </div>
 
       <InlineAlert tone="info" title="当前能力">
-        WebView2 桌面外壳、本地 API/SSE、硬件与 doctor 检测、引擎管理，以及生成工作台、任务队列、作品库与模型下载中心均已可用。
-        以下仍在后续里程碑：`tela serve` 控制台、专业工具页（故事板 / 局部重绘 / RefMod / 量化）与代码签名。
+        WebView2 桌面外壳、本地 API/SSE、硬件与 doctor 检测、引擎管理，以及生成工作台、任务队列、作品库、模型下载中心与本地服务控制台均已可用。
+        仍在后续里程碑：局部重绘 · FaceFix、RefMod 批量创建与外部导入、量化向导与代码签名。
       </InlineAlert>
     </div>
   );

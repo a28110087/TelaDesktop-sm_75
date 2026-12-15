@@ -12,6 +12,114 @@
 
 ---
 
+## 0.9 提示词库 C07 与 RefMod F05（2026-12-15，`0.10.0`）
+
+> 应用版本 `0.9.0` → `0.10.0`：工作台补上可复用的提示词片段库；RefMod 补上批量创建与外部导入。
+> 接口见 `docs/api.md` §4.2 / §4.3，使用说明见 `docs/usage.md`「提示词库」与「RefMod」。
+
+### 0.9.1 交付
+
+- `app/promptlib.py`（新）：`PromptLibrary` 管理 `config/prompts/<id>.json`。
+  - 记录只有 `title / tags / text / mode`；正文上限 64 KiB，标签最多 12 个、每个 ≤24 字符。
+  - 6 条代码内置模板（H3 三字段 / Ref2VA 六段式 / 角色参考 / 单镜 / 台词 / 负面提示词），
+    id 前缀 `builtin:`，删除返回 `PROMPT_LIBRARY_BUILTIN_READONLY`。
+  - 导入接受导出文件或裸数组，逐条新建；导出只写用户条目，`.json` 后缀强制。
+- `app/refmods.py`：新增 `import_refmods()`——只接受带 `refmod_meta` 头的 `.safetensors`，
+  复制进主模型根 `refmods/`；同名默认 `REFMOD_EXISTS`，可覆盖；先校验全部来源再复制。
+- `app/server.py`：`/api/prompts*` 5 条端点；`/api/refmods/batch`（一图一任务，上限 50，
+  重名/同名目标入队前拦截）与 `/api/refmods/import`；`PromptLibraryError` / `RefModError`
+  统一错误信封；`_status_for` 补 `PROMPT_LIBRARY_NOT_FOUND`（404）与内置只读（409）。
+- 前端：工作台提示词卡「提示词库」弹窗（搜索 / 标签筛选 / 追加或替换插入 / 保存当前 /
+  导入导出 / 删除）；RefMod 页头「批量创建」「导入 RefMod」两个弹窗；模式卡片移除 P0 徽标。
+- 版本 `0.10.0` 同步四处；`build.ps1` / `installer.nsi` BOM 保持。
+
+### 0.9.2 验证
+
+- `pytest` **931 passed**（929 + `test_prompt_library_crud_and_import_export` +
+  `test_refmod_batch_create_and_import`）。
+- `tsc --noEmit` 通过；Vite build 通过（`index-Bo261dCC.js` 697.90 kB /
+  `index-s8VFV-tP.css` 85.11 kB）。
+- `build.ps1 -SkipWeb` 通过：45.2 MB 应用 + 22,726,903 字节安装包，冒烟 health 通过，
+  exe FileVersion/ProductVersion 均为 `0.10.0`。
+
+### 0.9.3 踩坑
+
+- 批量创建的需求是「一组图片」：原生选择框支持多选，但 `PathPicker` 只取了 `paths[0]`，
+  所以批量弹窗直接调用 `api.pick()` 拿完整数组；不要把它接回单值组件。
+- 外部导入不能只校验「是 safetensors」：普通模型也有合法头，必须要求 `refmod_meta`，
+  否则列表里会出现一条 `readable: false` 的假 RefMod。
+- `notify` / `onDone` 这类回调不要放进 `useEffect` 依赖，否则弹窗每次父组件重渲染都会重置选中项。
+
+### 0.9.4 产物
+
+- `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（`0.10.0`）。
+- `dist\TelaDesktop-Setup-0.10.0.exe` —— NSIS 安装包（22,718,998 字节，
+  SHA256 `9A60D3DA…6D3716`）。
+- `F:\TelaStudio-发布\TelaDesktop-Setup-0.10.0.exe`。
+
+---
+
+## 0.8 M6 平台化 · `tela serve` 控制台（2026-12-15，`0.9.0`）
+
+> 应用版本 `0.8.0` → `0.9.0`：最后一个 `#/soon` 占位页变成真实的服务控制台。
+> 接口见 `docs/api.md` §3.4，使用说明见 `docs/usage.md`「本地服务」。
+
+### 0.8.1 交付
+
+- `app/serve.py`（新）：`ServeManager` 拥有一个 `tela serve` 子进程。
+  - 启动参数：`serve --models <root> --listen <host:port>` + checkpoint / preset（二选一）+
+    quant / LoRA / CRF / pix-fmt / preload-codecs / 高级参数；端口在 spawn 前用
+    `socket.bind` 检测，受管 flag 不允许从高级参数覆盖。
+  - 后台线程轮询 `GET /health`（500 ms，最长 120 s），**`ready === true` 才算就绪**；
+    加载期间引擎也会回 HTTP 200（`ready:false`），只看状态码会提前宣布成功。
+  - 状态机 `stopped → starting → ready → degraded → stopping/failed`；`degraded` 由监控线程
+    连续 3 次 `/health` 失败触发，进程退出则 `failed`（`SERVE_EXITED`）。
+  - `POST /free` 返回释放前后 `vram_free_mb` 与差值；`stop` 先 `/free` 再 Job Object 终止，
+    3 秒后强杀；应用退出也走同一条路径。
+  - 日志写 `logs/serve-<时间戳>-<端口>.log`，API 只读尾部（400 行）。
+- `app/server.py`：5 条 `/api/serve*` 端点；`serve.state` SSE；`serve_running` 接上
+  `ServeManager.is_running()`（V26 真正生效，修复跳转改回 `#/serve`）；
+  引擎安装 / 切换 / 回滚 / 删除与客户端更新在 serve 运行时返回 `SERVE_BUSY`（409），
+  启动 serve 时如有渲染任务运行/排队返回 `SERVE_RENDER_BUSY`。
+- `app/config.py`：新增 `settings.serve = { port, allowLan }`；`serve_allow_lan()` 是局域网
+  策略的唯一开关，请求还必须带 `lanConfirmed`，否则 403。
+- 前端：`#/serve` 全页（启动表单 / 状态卡 / 释放显存 / 端点表 + curl 复制 / 日志尾部 /
+  客户端接入说明 / 局域网二次确认）；`#/soon/serve` 变成兼容重定向；
+  Sidebar「服务」不再是 M6 徽标；工作台开始生成遇到 serve 时弹「停止 serve 并继续」，
+  批量生成直接提示先停服务；`useServe` / `useServeLog` 轮询 + `serve.state` 失效。
+- 版本号同步到 `0.9.0`（`app/__init__.py`、`web/package.json`、`build.ps1`、
+  `installer/installer.nsi` 的 `APP_VERSION` / `APP_VERSION4`），两份 BOM 已检查恢复。
+
+### 0.8.2 验证
+
+- `pytest` **929 passed**（913 + 11 条 `tests/test_serve.py` + 5 条 `/api/serve` / 引擎守卫测试）；
+  `tsc --noEmit` 通过；Vite build 通过（`index-B_hihyYC.js` 681.30 kB / `index-Bd5FFKYC.css` 82.20 kB）。
+- 真实引擎 `0.5.18` + `F:\Workspace\tela-models` 手工跑通
+  「启动 → 约 13 s ready → `/health`（`vram_free_mb` 19665）→ `/free`（30991，回收 11.3 GB）→
+  停止」，argv 与 `/health` 字段按真机校准。
+- `build.ps1 -SkipWeb` 的 PyInstaller / 冒烟 / NSIS 结果见 §0.8.4。
+
+### 0.8.3 踩坑
+
+- **引擎加载中回 200**：最初只判断 `status == 200`，会在权重还没加载完时误报 ready；
+  实际 body 是 `{"ready": false, "status": "loading"}`，必须看布尔字段。
+- **加载中 `/free` 回 500**：页面按钮因此只在 `ready` 后启用；`stop` 里的 `/free`
+  必须吞掉失败继续终止进程。
+- `installer/installer.nsi` 用编辑工具改版本会**丢 UTF-8 BOM**，且 edit 工具无法把 BOM
+  写回文件头（会把 U+FEFF 留在第一段文本里）。修复方式是用 `write` 工具整体重写文件并让
+  content 以 U+FEFF 开头，然后核对前三字节 `EF BB BF`。
+- 测试直接跑 `ServeManager` 时日志目录会落到 `.devdata/logs`，沙箱拒绝写入；
+  `ServeManager` 的 `log_dir` 必须可注入，测试传 `tmp_path`。
+- `Readiness` 等待测试最早注入了 `probe` 但仍先走真实 HTTP；改为注入 probe 时不发请求。
+
+### 0.8.4 产物（2026-12-15，**`0.9.0`**；未内置引擎）
+
+- `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（FileVersion/ProductVersion `0.9.0`，目录 45.2 MB）。
+- `dist\TelaDesktop-Setup-0.9.0.exe` —— NSIS 安装包（22,700,590 字节，SHA256 `9615AC67…D238D0F`）。
+- `F:\TelaStudio-发布\TelaDesktop-Setup-0.9.0.exe` —— 工作区外的发布副本。
+
+---
+
 ## 0.7 M7 · 客户端自更新（2026-12-15，`0.8.0`）
 
 > 应用版本 `0.7.1` → `0.8.0`：桌面客户端自身的更新提醒与一键更新。

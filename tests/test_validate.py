@@ -702,7 +702,7 @@ def test_serve_running_warns() -> None:
     assert issue["level"] == "warn"
     # The serve warning has no workbench field; the route is the actionable bit.
     assert "field" not in issue
-    assert issue["fix"]["route"] == "#/soon/serve"
+    assert issue["fix"]["route"] == "#/serve"
 
 
 def test_unwritable_output_dir_blocks(tmp_path: Path) -> None:

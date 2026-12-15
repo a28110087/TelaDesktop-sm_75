@@ -17,7 +17,7 @@ import { OverviewPage } from "./pages/Overview";
 import { GeneratePage } from "./pages/Generate";
 import { QueuePage } from "./pages/Queue";
 import { SettingsPage } from "./pages/Settings";
-import { SoonPage } from "./pages/Soon";
+import { ServePage } from "./pages/Serve";
 import { LibraryPage } from "./pages/Library";
 import { AssetsPage } from "./pages/Assets";
 import { PresetsPage } from "./pages/Presets";
@@ -219,8 +219,8 @@ export default function App() {
         return <StoryboardPage key={route.id} initialId={route.id} onNavigate={navigate} />;
       case "prompt-assistant":
         return <PromptAssistantPage onNavigate={navigate} />;
-      case "soon":
-        return <SoonPage pageKey={route.key} onNavigate={navigate} />;
+      case "serve":
+        return <ServePage onNavigate={navigate} />;
       case "overview":
         return <OverviewPage bootstrap={bootstrap} onNavigate={navigate} />;
       default:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import hmac
 import html
@@ -65,15 +66,17 @@ from .modelfiles import (
     import_models,
     move_model,
 )
-from .netutil import bind_origins
+from .netutil import bind_origins, lan_addresses
 from .presets import PresetError, PresetStore
 from .prompts import PromptService
+from .promptlib import PromptLibrary, PromptLibraryError
 from .queueio import export_jobs, plan_import
 from .refmods import (
     RefModError,
     delete_refmod,
     estimate as estimate_refmod,
     find_refmod,
+    import_refmods,
     limits as refmod_limits,
     rename_refmod,
     scan_refmods,
@@ -81,6 +84,7 @@ from .refmods import (
 )
 from .runner import JobRunner
 from .secrets import SecretStore
+from .serve import ServeError, ServeManager
 from .services import EngineService
 from .thumbs import cached_thumb
 from .updater import AppUpdater, UpdateError
@@ -217,6 +221,18 @@ class PresetPayload(BaseModel):
     spec: dict[str, Any] = Field(default_factory=dict)
 
 
+class PromptSnippetPayload(BaseModel):
+    id: str = ""
+    title: str = ""
+    text: str = ""
+    tags: list[str] = Field(default_factory=list)
+    mode: str = ""
+
+
+class PromptLibraryPathPayload(BaseModel):
+    path: str = ""
+
+
 class StoryboardPayload(BaseModel):
     id: str = ""
     title: str = ""
@@ -240,6 +256,22 @@ class RefModPayload(SpecPayload):
 
 class RefModRenamePayload(BaseModel):
     name: str = ""
+
+
+class RefModBatchItem(BaseModel):
+    path: str = ""
+    outName: str = ""
+
+
+class RefModBatchPayload(BaseModel):
+    spec: dict[str, Any] = Field(default_factory=dict)
+    items: list[RefModBatchItem] = Field(default_factory=list)
+    overwrite: bool = False
+
+
+class RefModImportPayload(BaseModel):
+    paths: list[str] = Field(default_factory=list)
+    overwrite: bool = False
 
 
 class MediaProbePayload(BaseModel):
@@ -297,6 +329,20 @@ class ModelMovePayload(BaseModel):
     role: str = ""
 
 
+class ServeStartPayload(BaseModel):
+    checkpoint: str = ""
+    preset: str = ""
+    port: int = 0
+    crf: int = 16
+    pixFmt: str = "yuv420p"
+    preloadCodecs: bool = True
+    quant: str = ""
+    loras: list[dict[str, Any]] = Field(default_factory=list)
+    extraArgs: list[str] = Field(default_factory=list)
+    lan: bool = False
+    lanConfirmed: bool = False
+
+
 # ----------------------------------------------------------------------
 # helpers
 # ----------------------------------------------------------------------
@@ -308,8 +354,12 @@ def _error_payload(code: str, message: str, detail: str = "", actions: list[dict
 
 
 def _status_for(code: str) -> int:
-    if code in {"ENGINE_BUSY", "JOB_NOT_CANCELLABLE", "JOB_ALREADY_RUNNING", "JOB_ACTIVE", "LIBRARY_NO_SPEC", "DEP_BUSY", "DEP_CANCELLED", "LLM_BUSY", "LLM_RENDER_BUSY", "LLM_CANCELLED", "REFMOD_EXISTS", "UPDATE_BUSY"}:
+    if code in {"ENGINE_BUSY", "JOB_NOT_CANCELLABLE", "JOB_ALREADY_RUNNING", "JOB_ACTIVE", "LIBRARY_NO_SPEC", "DEP_BUSY", "DEP_CANCELLED", "LLM_BUSY", "LLM_RENDER_BUSY", "LLM_CANCELLED", "REFMOD_EXISTS", "UPDATE_BUSY", "SERVE_BUSY", "SERVE_NOT_RUNNING", "SERVE_PORT_IN_USE", "SERVE_RENDER_BUSY"}:
         return 409
+    if code in {"SERVE_LAN_DISABLED", "SERVE_LAN_CONFIRM"}:
+        return 403
+    if code in {"SERVE_NO_ENGINE", "SERVE_UNSUPPORTED", "SERVE_INVALID"}:
+        return 400
     if code in {"ACCESS_DENIED"}:
         return 401
     if code in {"ACCESS_LOCKED", "LLM_RATE_LIMITED"}:
@@ -372,7 +422,7 @@ def _status_for(code: str) -> int:
         return 409
     if code in {"MODEL_DOWNLOAD_CANCELLED"}:
         return 409
-    if code in {"PRESET_BUILTIN_READONLY"}:
+    if code in {"PRESET_BUILTIN_READONLY", "PROMPT_LIBRARY_BUILTIN_READONLY"}:
         return 409
     if code in {
         "ENGINE_NOT_FOUND",
@@ -380,6 +430,7 @@ def _status_for(code: str) -> int:
         "ENGINE_ZIP_MISSING",
         "DRAFT_NOT_FOUND",
         "PRESET_NOT_FOUND",
+        "PROMPT_LIBRARY_NOT_FOUND",
         "JOB_NOT_FOUND",
         "LIBRARY_NOT_FOUND",
         "STORYBOARD_NOT_FOUND",
@@ -416,9 +467,15 @@ def _status_for(code: str) -> int:
         "UPDATE_HASH_MISMATCH",
         "UPDATE_SIZE_MISMATCH",
         "UPDATE_LAUNCH_FAILED",
+        # tela serve failed to come up or stopped answering.
+        "SERVE_START_FAILED",
+        "SERVE_OFFLINE",
+        "SERVE_HTTP_FAILED",
+        "SERVE_EXITED",
+        "SERVE_BAD_RESPONSE",
     }:
         return 502
-    if code in {"LLM_TIMEOUT", "LLM_LOAD_TIMEOUT"}:
+    if code in {"LLM_TIMEOUT", "LLM_LOAD_TIMEOUT", "SERVE_TIMEOUT"}:
         return 504
     if code.endswith("_CANCELLED"):
         return 409
@@ -689,9 +746,18 @@ class AppContext:
         self.cloud = CloudProvider(settings, self.secrets)
         self.llm = LlamaServer(settings, self.deps, bus)
         self.prompts = PromptService(settings, self.secrets, bus, cloud=self.cloud, local=self.llm)
+        # ``tela serve`` is a long-running child process with its own port; the
+        # console pages talk to this manager, never to subprocess directly.
+        self.serve = ServeManager(
+            settings,
+            bus,
+            engine_provider=self._serve_engine,
+            allow_lan_provider=settings.serve_allow_lan,
+        )
         self.models = ModelCatalog(settings.model_roots)
         self.drafts = DraftStore(paths.config_dir() / "specs")
         self.presets = PresetStore(paths.config_dir() / "presets")
+        self.prompt_library = PromptLibrary(paths.config_dir() / "prompts")
         self.storyboards = StoryboardStore(paths.config_dir() / "storyboards")
         self.media = MediaGuard()
         # ``jobs_root`` is injectable so tests can isolate their data directory
@@ -760,6 +826,22 @@ class AppContext:
             "previewArgs": preview_args,
         }
 
+    def _serve_engine(self) -> dict[str, Any] | None:
+        """Engine target for ``tela serve`` (no ``--help`` capability probe).
+
+        Starting the service must not spend 30 seconds probing capabilities just
+        to learn the exe path; serve ignores the render preview flags anyway.
+        """
+        try:
+            state = self.engine.public_state()
+        except EngineError:
+            return None
+        active = state.get("active") or {}
+        exe = str(active.get("exePath") or "")
+        if not exe:
+            return None
+        return {"exePath": exe, "version": str(active.get("version") or "")}
+
     def _render_busy(self) -> bool:
         """Whether a render is running or queued; local LLM must stay unloaded."""
         return bool(self.runner.active_job_id()) or self.jobs.count_queued() > 0
@@ -773,7 +855,7 @@ class AppContext:
             hardware=self.hardware.get(),
             models=self.models.scan(),
             capabilities=None,
-            serve_running=False,
+            serve_running=self.serve.is_running(),
             output_dir=self.settings.output_dir(),
             doctor_models=self._doctor_models(refresh=False),
             downloads=self._download_plan(None),
@@ -792,6 +874,87 @@ class AppContext:
         if spec is None:
             spec = {"mode": DEFAULT_MODE}
         return missing_for_spec(spec, manifest, self.settings.models_dir())
+
+    def serve_options(self) -> dict[str, Any]:
+        """Everything the service console needs to render its start form.
+
+        Kept in one place so the page never re-implements "which checkpoints are
+        loadable" or "where are the engine presets".
+        """
+        catalog = self.models.scan()
+        checkpoints: list[dict[str, Any]] = []
+        for item in (catalog.get("roles") or {}).get("diffusion") or []:
+            if item.get("engineLoadable") is False:
+                continue
+            checkpoints.append(
+                {
+                    "name": str(item.get("name") or ""),
+                    "path": str(item.get("path") or ""),
+                    "quant": str(item.get("quant") or ""),
+                    "sizeBytes": int(item.get("sizeBytes") or 0),
+                    "loadable": item.get("engineLoadable") is not False,
+                }
+            )
+        checkpoints.sort(key=lambda entry: entry["name"].lower())
+
+        loras: list[dict[str, Any]] = []
+        for item in (catalog.get("roles") or {}).get("lora") or []:
+            loras.append(
+                {
+                    "name": str(item.get("name") or ""),
+                    "path": str(item.get("path") or ""),
+                    "quant": str(item.get("quant") or ""),
+                    "sizeBytes": int(item.get("sizeBytes") or 0),
+                }
+            )
+
+        engine = self._engine_target()
+        presets: list[dict[str, str]] = []
+        if engine:
+            try:
+                presets_root = Path(str(engine["exePath"])).parent.parent / "presets"
+                for path in sorted(presets_root.glob("*.txt")):
+                    presets.append({"name": path.stem, "path": str(path)})
+            except OSError:
+                presets = []
+
+        version = self.engine.active_version()
+        capabilities = self.engine.cached_capabilities(version) if version else None
+        supports_serve: bool | None = None
+        if capabilities and capabilities.get("subcommands"):
+            supports_serve = "serve" in (capabilities.get("subcommands") or [])
+
+        default_checkpoint = ""
+        for entry in checkpoints:
+            if entry["loadable"]:
+                default_checkpoint = entry["path"]
+                break
+        if not default_checkpoint and checkpoints:
+            default_checkpoint = checkpoints[0]["path"]
+
+        return {
+            "checkpoints": checkpoints,
+            "loras": loras,
+            "presets": presets,
+            "defaults": {
+                "checkpoint": default_checkpoint,
+                "port": self.settings.serve_port(),
+                "crf": 16,
+                "pixFmt": "yuv420p",
+                "preloadCodecs": True,
+                "allowLan": self.settings.serve_allow_lan(),
+            },
+            "engine": {
+                "version": str(version or ""),
+                "exePath": str((engine or {}).get("exePath") or ""),
+                "supportsServe": supports_serve,
+            },
+            "modelsDir": str(self.settings.models_dir()),
+            "lanAddresses": lan_addresses(),
+            "renderBusy": bool(self.runner.active_job_id()),
+            "queueBusy": self.jobs.count_queued() > 0,
+            "engineBusy": self.service.busy,
+        }
 
     def _doctor_models(self, *, refresh: bool = True) -> dict[str, Any] | None:
         """Doctor's ``models`` block, or ``None`` when it is unavailable.
@@ -1084,6 +1247,8 @@ def create_app(ctx: AppContext) -> FastAPI:
     @app.on_event("shutdown")
     async def _stop_runner() -> None:
         await run_in_threadpool(lambda: ctx.runner.shutdown(timeout=10.0))
+        # The service process holds VRAM and a port; never leave it orphaned.
+        await run_in_threadpool(ctx.serve.shutdown)
         # Model downloads keep their .part files on disk, so stopping the
         # workers is enough: the next launch offers to resume them.
         ctx.downloads.close()
@@ -1220,6 +1385,10 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def update_error_handler(_request: Request, exc: UpdateError):
         return JSONResponse(_error_payload(exc.code, exc.message, exc.detail), status_code=_status_for(exc.code))
 
+    @app.exception_handler(ServeError)
+    async def serve_error_handler(_request: Request, exc: ServeError):
+        return JSONResponse({"error": exc.as_dict()}, status_code=_status_for(exc.code))
+
     @app.exception_handler(DependencyError)
     async def dependency_error_handler(_request: Request, exc: DependencyError):
         return JSONResponse(
@@ -1246,6 +1415,12 @@ def create_app(ctx: AppContext) -> FastAPI:
 
     @app.exception_handler(PresetError)
     async def preset_error_handler(_request: Request, exc: PresetError):
+        return JSONResponse(
+            _error_payload(exc.code, exc.message, ""), status_code=_status_for(exc.code)
+        )
+
+    @app.exception_handler(PromptLibraryError)
+    async def prompt_library_error_handler(_request: Request, exc: PromptLibraryError):
         return JSONResponse(
             _error_payload(exc.code, exc.message, ""), status_code=_status_for(exc.code)
         )
@@ -1396,14 +1571,15 @@ def create_app(ctx: AppContext) -> FastAPI:
             },
             "firstRun": not bool(ui.get("onboarded")),
             "features": {
-                # M2 adds the asset catalog; downloads/serve stay for later.
+                # M2 adds the asset catalog; downloads/serve arrive with the
+                # service console (M6 platform milestone).
                 "generation": True,
                 "workbench": True,
                 "queue": True,
                 "library": True,
                 "models": True,
                 "downloads": True,
-                "serve": False,
+                "serve": True,
                 "engineManagement": not ctx.external_engine,
             },
         }
@@ -1432,6 +1608,51 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def system_ports(port: int = 8765) -> dict[str, Any]:
         free = _port_free(port)
         return {"port": port, "free": free, "inUse": not free}
+
+    # ------------------------------------------------------------------
+    # tela serve console
+    # ------------------------------------------------------------------
+    @app.get("/api/serve")
+    async def serve_state() -> dict[str, Any]:
+        return {
+            "serve": ctx.serve.status(),
+            "options": await run_in_threadpool(ctx.serve_options),
+        }
+
+    @app.post("/api/serve/start")
+    async def serve_start(payload: ServeStartPayload) -> dict[str, Any]:
+        if ctx.service.busy:
+            raise ServeError("SERVE_BUSY", "引擎正在更新，暂不能启动 tela serve")
+        if ctx.runner.active_job_id() or ctx.jobs.count_queued() > 0:
+            raise ServeError(
+                "SERVE_RENDER_BUSY",
+                "有渲染任务正在运行或排队",
+                "serve 与本地渲染会争抢显存；请先等待队列清空，或在队列中取消任务。",
+            )
+        options = payload.model_dump()
+        return {"serve": await run_in_threadpool(lambda: ctx.serve.start(options))}
+
+    @app.post("/api/serve/stop")
+    async def serve_stop() -> dict[str, Any]:
+        return {"serve": await run_in_threadpool(ctx.serve.stop)}
+
+    @app.post("/api/serve/free")
+    async def serve_free() -> dict[str, Any]:
+        result = await run_in_threadpool(ctx.serve.free)
+        return {
+            "free": {
+                "ok": result["ok"],
+                "before": result["before"],
+                "after": result["after"],
+                "freedMb": result["freedMb"],
+                "raw": result.get("raw"),
+            },
+            "serve": result["serve"],
+        }
+
+    @app.get("/api/serve/log")
+    async def serve_log(lines: int = 300) -> dict[str, Any]:
+        return {"log": await run_in_threadpool(ctx.serve.log_tail, lines)}
 
     @app.post("/api/system/open-external")
     async def open_external(payload: OpenPayload) -> dict[str, Any]:
@@ -1485,6 +1706,7 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def engine_install(payload: InstallPayload) -> dict[str, Any]:
         ctx.service.guard_idle("开始新的更新")
         _assert_no_running_job(ctx)
+        _assert_serve_stopped(ctx, "安装引擎")
         if ctx.external_engine or not ctx.engine.public_state().get("installable", True):
             raise EngineError("ENGINE_LINKED", "当前为外部引擎，无法安装或更新")
         # An unsupported GPU cannot render whatever we install, so refuse before
@@ -1507,6 +1729,7 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def engine_activate(payload: VersionPayload) -> dict[str, Any]:
         ctx.service.guard_idle("切换版本")
         _assert_no_running_job(ctx)
+        _assert_serve_stopped(ctx, "切换引擎版本")
         state = await run_in_threadpool(ctx.engine.activate, payload.version)
         return {"engine": state}
 
@@ -1514,6 +1737,7 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def engine_rollback() -> dict[str, Any]:
         ctx.service.guard_idle("回滚版本")
         _assert_no_running_job(ctx)
+        _assert_serve_stopped(ctx, "回滚引擎版本")
         state = await run_in_threadpool(ctx.engine.rollback)
         return {"engine": state}
 
@@ -1529,6 +1753,7 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def engine_remove(version: str) -> dict[str, Any]:
         ctx.service.guard_idle("删除版本")
         _assert_no_running_job(ctx)
+        _assert_serve_stopped(ctx, "删除引擎版本")
         state = await run_in_threadpool(ctx.engine.remove, version)
         return {"engine": state}
 
@@ -1568,6 +1793,8 @@ def create_app(ctx: AppContext) -> FastAPI:
         # installer shuts this process down and the queued jobs would be lost.
         if ctx.runner.active_job_id() or ctx.jobs.count_queued() > 0:
             raise UpdateError("UPDATE_BUSY", "有任务正在渲染或排队，完成或取消后再更新应用")
+        if ctx.serve.is_running():
+            raise UpdateError("UPDATE_BUSY", "tela serve 正在运行，请先在服务页停止")
         ctx.service.guard_idle("更新客户端")
         ctx.prompts.cancel_active("应用更新")
         try:
@@ -1716,7 +1943,7 @@ def create_app(ctx: AppContext) -> FastAPI:
             hardware=hardware,
             models=catalog,
             capabilities=capabilities,
-            serve_running=False,
+            serve_running=ctx.serve.is_running(),
             output_dir=ctx.settings.output_dir(),
             doctor_models=await run_in_threadpool(ctx._doctor_models),
             downloads=ctx._download_plan(spec),
@@ -2063,6 +2290,49 @@ def create_app(ctx: AppContext) -> FastAPI:
         return {"ok": True, "id": preset_id}
 
     # ------------------------------------------------------------------
+    # prompt library (C07)
+    # ------------------------------------------------------------------
+    @app.get("/api/prompts")
+    async def prompts_list() -> dict[str, Any]:
+        items = await run_in_threadpool(ctx.prompt_library.list)
+        return {
+            "prompts": items,
+            "tags": await run_in_threadpool(ctx.prompt_library.tags),
+        }
+
+    @app.post("/api/prompts")
+    async def prompts_save(payload: PromptSnippetPayload) -> dict[str, Any]:
+        snippet = await run_in_threadpool(
+            lambda: ctx.prompt_library.save(
+                payload.id or None,
+                title=payload.title,
+                text=payload.text,
+                tags=payload.tags,
+                mode=payload.mode,
+            )
+        )
+        return {"prompt": snippet}
+
+    @app.delete("/api/prompts/{prompt_id}")
+    async def prompts_delete(prompt_id: str) -> dict[str, Any]:
+        await run_in_threadpool(ctx.prompt_library.delete, prompt_id)
+        return {"ok": True, "id": prompt_id}
+
+    @app.post("/api/prompts/import")
+    async def prompts_import(payload: PromptLibraryPathPayload) -> dict[str, Any]:
+        if not payload.path.strip():
+            raise PromptLibraryError("请先选择要导入的 .json 文件", "PROMPT_LIBRARY_INVALID")
+        result = await run_in_threadpool(ctx.prompt_library.import_file, payload.path)
+        return result
+
+    @app.post("/api/prompts/export")
+    async def prompts_export(payload: PromptLibraryPathPayload) -> dict[str, Any]:
+        if not payload.path.strip():
+            raise PromptLibraryError("请先选择导出位置", "PROMPT_LIBRARY_INVALID")
+        result = await run_in_threadpool(ctx.prompt_library.export, payload.path)
+        return result
+
+    # ------------------------------------------------------------------
     # storyboards（M5）
     # ------------------------------------------------------------------
     @app.get("/api/storyboards")
@@ -2271,6 +2541,83 @@ def create_app(ctx: AppContext) -> FastAPI:
             ctx.settings.models_dir(), (spec.get("refmod") or {}).get("outName")
         )
         return {"job": job, "target": str(target) if target else ""}
+
+    @app.post("/api/refmods/batch")
+    async def refmods_batch(payload: RefModBatchPayload) -> dict[str, Any]:
+        """Create one RefMod job per image, all from the same wizard template."""
+        if not payload.spec:
+            raise RefModError("缺少 RefMod 构建参数", "REFMOD_INVALID")
+        if not payload.items:
+            raise RefModError("请至少选择一张参考图片", "REFMOD_INVALID")
+        if len(payload.items) > 50:
+            raise RefModError("一次最多批量创建 50 个 RefMod", "REFMOD_INVALID")
+
+        image_suffixes = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+        root = ctx.settings.models_dir()
+        if not root:
+            raise RefModError("还没有设置模型目录", "REFMOD_ROOT_MISSING")
+        prepared: list[tuple[str, str, dict[str, Any], Path]] = []
+        names: set[str] = set()
+        conflicts: list[str] = []
+        for index, item in enumerate(payload.items, start=1):
+            source = Path(str(item.path or "")).expanduser()
+            if not source.is_file():
+                raise RefModError(f"第 {index} 张参考图片不存在：{source}", "REFMOD_INVALID")
+            if source.suffix.lower() not in image_suffixes:
+                raise RefModError(
+                    f"第 {index} 个文件不是图片：{source.name}", "REFMOD_INVALID"
+                )
+            out_name = str(item.outName or "").strip() or source.stem
+            target = refmod_target_path(root, out_name)
+            if target is None:
+                raise RefModError(
+                    f"第 {index} 个输出名不合法：{out_name}", "REFMOD_NAME_INVALID"
+                )
+            key = target.name.lower()
+            if key in names:
+                raise RefModError(f"输出名重复：{target.name}", "REFMOD_EXISTS")
+            names.add(key)
+            if target.exists() and not payload.overwrite:
+                conflicts.append(target.name)
+            raw = copy.deepcopy(payload.spec)
+            raw["mode"] = "refmod"
+            raw["refs"] = [{"kind": "image", "path": str(source)}]
+            block = raw.setdefault("refmod", {})
+            if not isinstance(block, dict):
+                block = {}
+                raw["refmod"] = block
+            block["outName"] = out_name
+            block["overwrite"] = bool(payload.overwrite)
+            spec, _issues = prepare_spec(raw)
+            prepared.append((out_name, str(source), spec, target))
+        if conflicts:
+            raise RefModError(
+                "目标目录已存在同名 RefMod：" + "、".join(conflicts), "REFMOD_EXISTS"
+            )
+
+        jobs: list[dict[str, Any]] = []
+        for out_name, _source, spec, _target in prepared:
+            job = await run_in_threadpool(
+                lambda spec=spec, out_name=out_name: ctx.runner.submit(
+                    spec, title=out_name, extra_args=None
+                )
+            )
+            jobs.append(job)
+        return {
+            "jobs": jobs,
+            "count": len(jobs),
+            "targets": [str(target) for _name, _source, _spec, target in prepared],
+        }
+
+    @app.post("/api/refmods/import")
+    async def refmods_import(payload: RefModImportPayload) -> dict[str, Any]:
+        result = await run_in_threadpool(
+            import_refmods,
+            ctx.settings.models_dir(),
+            payload.paths,
+            overwrite=payload.overwrite,
+        )
+        return result
 
     @app.get("/api/refmods/{refmod_id}")
     async def refmods_get(refmod_id: str) -> dict[str, Any]:
@@ -2870,6 +3217,21 @@ def _assert_no_running_job(ctx: AppContext) -> None:
         "ENGINE_BUSY",
         "有任务正在运行，请先取消或等待完成后切换引擎",
         f"{job.get('id')} · {job.get('title') or '未命名任务'}",
+    )
+
+
+def _assert_serve_stopped(ctx: AppContext, action: str) -> None:
+    """Engine files are in use while ``tela serve`` runs; never swap them."""
+    try:
+        running = ctx.serve.is_running()
+    except Exception:  # pragma: no cover - defensive
+        return
+    if not running:
+        return
+    raise ServeError(
+        "SERVE_BUSY",
+        f"tela serve 正在运行，暂不能{action}",
+        "请先在「服务」页停止服务；引擎文件被服务进程占用时切换/更新会失败。",
     )
 
 

@@ -48,6 +48,36 @@ export function useDeps(enabled = true) {
   });
 }
 
+/**
+ * ``tela serve`` state. The manager publishes ``serve.state`` over SSE, so this
+ * poll is only a safety net (and what keeps the uptime counter moving).
+ */
+export function useServe(enabled = true) {
+  return useQuery({
+    queryKey: ["serve"],
+    queryFn: api.serve,
+    staleTime: 5_000,
+    enabled,
+    refetchInterval: (query) => {
+      const state = query.state.data?.serve.state;
+      return state === "starting" || state === "ready" || state === "degraded" || state === "stopping"
+        ? 3_000
+        : false;
+    },
+  });
+}
+
+/** Engine stdout/stderr tail; only polled while a process exists. */
+export function useServeLog(enabled: boolean) {
+  return useQuery({
+    queryKey: ["serve-log"],
+    queryFn: () => api.serveLog(400),
+    enabled,
+    staleTime: 1_000,
+    refetchInterval: enabled ? 2_000 : false,
+  });
+}
+
 export function useLlmStatus(enabled = true) {
   return useQuery({
     queryKey: ["llm"],
@@ -184,6 +214,16 @@ export function useJobLogs(id: string | null, after = 0) {
 /* ------------------------------------------------------------------ */
 /* presets (M4)                                                       */
 /* ------------------------------------------------------------------ */
+/** Prompt snippets: built-ins plus the user's `config/prompts` library. */
+export function usePromptLibrary(enabled = true) {
+  return useQuery({
+    queryKey: ["prompt-library"],
+    queryFn: () => api.prompts(),
+    staleTime: 10_000,
+    enabled,
+  });
+}
+
 export function usePresets() {
   return useQuery({
     queryKey: ["presets"],

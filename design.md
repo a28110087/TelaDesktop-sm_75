@@ -84,7 +84,7 @@
 | 角色 | 关注点 | 设计含义 |
 |---|---|---|
 | AI 视频创作者 | 出片速度、参考一致性、批量 seed | 工作台要快，参数有推荐值，队列要稳 |
-| 技术型用户 / Agent 开发者 | 命令可复制、参数完整、API 可调 | 命令预览 ✅、配方导出 ❌、serve 控制台 ❌ |
+| 技术型用户 / Agent 开发者 | 命令可复制、参数完整、API 可调 | 命令预览 ✅、配方导出 ❌、serve 控制台 ✅（无在线试调） |
 | 小型工作室 | 多项目、素材复用、团队交接 | 作品库 ✅、标签（编辑 ✅ / 过滤 ❌）、`job.json` 可移植 ✅ |
 | 排障者 | 为什么失败、显存够不够 | 分级诊断 ✅、显存曲线 ❌（只有预估）、日志与诊断包 ✅ |
 
@@ -222,12 +222,12 @@
 │  SQLite · 文件原子写 · 日志 · 子进程/Job Object                            │
 ├───────────────────────────────────────────────────────────────────────────┤
 │ 外部进程                                                                   │
-│  tela.exe（render / doctor / refmod；serve/quantize 尚未接入） · ffmpeg/ffprobe│
+│  tela.exe（render / doctor / refmod / serve；quantize 尚未接入） · ffmpeg/ffprobe│
 └───────────────────────────────────────────────────────────────────────────┘
 ```
 
-> **实现现状（2026-12-09）**：与上图不一致的地方——**没有** `ServeManager`（serve 未实现）、
-> **没有** nvidia-smi 采样、**没有** DPAPI；`ModelManager` 实际是 `app/models.py` 的 `ModelCatalog`，
+> **实现现状（2026-12-15）**：`ServeManager` 已在 `app/serve.py`（serve 控制台 `0.9.0` 交付）；
+> 仍然**没有** nvidia-smi 采样、DPAPI；`ModelManager` 实际是 `app/models.py` 的 `ModelCatalog`，
 > 下载拆成 `manifest.py` / `downloader.py` / `downloads.py` / `modelplan.py` 四个模块；
 > 缩略图是 `app/thumbs.py` 用 GDI+ 画的，不经过 ffmpeg。
 
@@ -242,7 +242,7 @@
 | ~~Sampler 线程~~ | —— | ~~每 1s 调 `nvidia-smi`~~ | **未实现** |
 | 缩略图 | 请求内同步生成（带磁盘缓存） | 图片 GDI+、视频 ffmpeg 抽帧，输出 PNG | 检测不到 ffmpeg 时视频/音频 415 |
 | tela 子进程 | 每任务 1 个 | 推理 | 通过 Job Object 管理进程树 |
-| ~~tela serve 子进程~~ | —— | ~~常驻服务~~ | **未实现** |
+| tela serve 子进程 | 每个服务 1 个 | 常驻 HTTP 服务（`/health`、`/v1/*`、`/free`） | 通过 Job Object 管理；先 `/free` 再终止 |
 
 **跨线程通信**：工作线程通过 `loop.call_soon_threadsafe()` 把事件投递到 asyncio 队列；SSE 生成器从队列消费。
 
@@ -299,7 +299,7 @@
 
 > **实现现状（2026-12-09）**：下面是**设计时的目标结构**，实际仓库与之有出入，以 `AGENTS.md` §3 的目录地图为准。
 > 主要差异：① 后端是**扁平的 `app/*.py`**，没有 `api/` 子包也没有 `util/` 子包（`server.py` 一个文件装全部路由）；
-> ② 没有 `serve_manager.py`（serve 未实现）、没有 `db.py`（SQLite 直连在 `jobs.py` / `library.py` 里）、
+> ② `serve` 实际是扁平的 `app/serve.py`（不是图中的 `serve_manager.py`）、没有 `db.py`（SQLite 直连在 `jobs.py` / `library.py` 里）、
 > 没有 `models.py` 的推荐包模块独立化（`manifest.py` + `modelplan.py` 承担）；
 > ③ `config.py` **不是 pydantic**，是手写 JSON 深合并；④ 前端没有 `app/` / `features/` / `i18n/` 分层，
 > 是 `src/pages` + `src/components` + `src/lib` + `src/stores`；⑤ `resources/models/manifest.json` 存在且已接入。
@@ -323,10 +323,10 @@ tela-gui/
 │  ├─ models.py                 # 模型清单、扫描、缺失、推荐包
 │  ├─ spec.py                   # 生成规格 dataclass + JSON Schema
 │  ├─ command.py                # Spec → argv
-│  ├─ validate.py               # 30 条规则
+│  ├─ validate.py               # 31 条规则
 │  ├─ runner.py                 # 子进程、Job Object、日志、进度、显存
 │  ├─ jobs.py                   # 队列、持久化、恢复
-│  ├─ serve_manager.py          # tela serve 生命周期
+│  ├─ serve.py                  # tela serve 生命周期（实际落地名）
 │  ├─ library.py                # 索引、缩略图、元数据
 │  ├─ media.py                  # ffprobe、Range、缩略图
 │  ├─ events.py                 # 事件总线 + SSE
@@ -536,7 +536,8 @@ tela-gui/
 > `engine.install.failed` / `engine.install.cancelled` / `engine.changed`、
 > `job.created` / `job.started` / `job.log` / `job.progress` / `job.finished` / `job.failed` / `job.cancelled` / `job.deleted`、
 > `model.download.state`。
-> **没有**：`job.queued`（用 `job.created`）、`download.progress`、`serve.state`、`queue.state`、`notice`。
+> **没有**：`job.queued`（用 `job.created`）、`download.progress`、`queue.state`、`notice`。
+> `serve.state` **已实现**（2026-12-15，`app/serve.py` 在状态变化时发布完整快照）。
 > `job.progress` 载荷是 `jobId` / `phase` / `pct` / `step` / `total` / `message` / `ts`（**没有 fps / etaS / window**）；
 > `job.finished` **没有** `peakVramMB`。
 
@@ -553,6 +554,7 @@ tela-gui/
 | `model.download.state` | id、state、error | 立即 |
 | `engine.state` | phase、version、pct、message、state | 按阶段 |
 | `engine.changed` | active、backup | 变更时 |
+| `serve.state` | 完整 `ServeManager.status()` 快照（state / pid / port / health / error） | 状态变化时 |
 
 **SSE 细节**
 
@@ -629,7 +631,7 @@ engines/tela/
 ```
 install(versionOrZip):
   0. 前置检查
-     ├─ 无运行中 job、无 serve（否则阻断并说明）
+     ├─ 无运行中 job、无运行中的 serve（否则阻断并说明）
      ├─ 磁盘可用 ≥ zip 大小 + 解压预估 + 现有备份大小
      └─ 版本号合法、未安装
   1. 获取 zip
@@ -669,7 +671,7 @@ install(versionOrZip):
 
 - `rollback()`：若 `backup` 为空 → 按钮禁用并说明原因。✅
 - 语义：**当前版本与备份版本互换**（active ↔ backup），因此回滚后仍可"再切回去"，且始终只有一个备份。✅
-- 回滚前同样要求无运行任务（`ENGINE_BUSY`）；回滚后提示"已切换到 0.4.33，可再次回滚"。✅（**serve 检查未实现**，因为没有 serve）
+- 回滚前同样要求无运行任务（`ENGINE_BUSY`）；回滚后提示"已切换到 0.4.33，可再次回滚"。✅（**serve 运行中拒绝切换 / 回滚 / 删除**，返回 `SERVE_BUSY`，因为引擎文件被服务进程占用）
 - `job.json` 记录创建时的引擎版本（`engineVersion`）。**未实现**：重跑时若 active 版本不同没有警告，也没有"切回旧版再跑"的快捷操作。
 
 #### 6.4.6 磁盘与保留策略
@@ -986,7 +988,7 @@ type Issue = {
 #### 6.8.1 队列与调度
 
 - 全局单 GPU 锁：同一时刻最多 1 个 `render` 任务（`JobRunner` 单 worker 线程串行消费）。✅
-- `serve` 运行时：新建本地渲染任务 → 警告"serve 正在占用显存"。**未实现**（serve 未接入，`V26_SERVE_RUNNING` 触发不到）。
+- `serve` 运行时：新建本地渲染任务 → 警告"serve 正在占用显存"。**已实现**（`V26_SERVE_RUNNING` 由 `ServeManager.is_running()` 驱动；工作台弹「停止 serve 并继续」，批量生成直接拒绝）。
 - 队列状态机：
 
 ```
@@ -1040,7 +1042,7 @@ assign_to_job_object(proc)        # 失败仅告警，降级为 taskkill
 
 | 来源 | 解析方式 | 展示 |
 |---|---|---|
-| `tela serve` | `GET /v1/videos/{id}` 的 `progress`（0–100） | **未实现**（serve 未接入） |
+| `tela serve` | `GET /v1/videos/{id}` 的 `progress`（0–100） | **应用不消费**（服务页只展示端点；没有在线任务面板） |
 | `tela render` 日志 | `app/jobprobe.py` 的正则：`step n/m`、`frame n/m`、`NN %`；无匹配时 `stage_of()` 映射成 `loading / encoding / decoding / saving` | 有匹配 → 阶段 + 百分比；无匹配 → 不确定进度条 + 已用时长 + 最近活动时间 |
 | 文件增长 | 监控输出文件大小 | **未实现** |
 
@@ -1092,7 +1094,9 @@ assign_to_job_object(proc)        # 失败仅告警，降级为 taskkill
 
 ### 6.9 服务管理器（`tela serve`）
 
-> **未实现**：整节都是设计目标。`serve_running` 在 `app/server.py` 里恒为 `False`，服务页是 `#/soon/serve` 占位。
+> **实现现状（2026-12-15，`0.9.0`）**：本节已落地为 `app/serve.py` 的 `ServeManager` 与
+> `#/serve` 页面。真实引擎 0.5.18 已实测启动 / `/health` / `/free` / 停止；I05 在线试调仍未做。
+> 与下文差异：就绪判定必须看 `ready === true`（引擎加载中也会回 200），`/free` 在加载中返回 500。
 
 - 启动参数：`serve --listen 127.0.0.1:<port>` + checkpoint/quant/LoRA/`--preload-codecs` + CRF/pix-fmt。
 - 启动流程：端口检测 → 拉取日志 → 轮询 `GET /health`（500ms 间隔，最长 120s）→ `ready`。
@@ -1563,8 +1567,9 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 
 #### 7.4.5 服务（P1）
 
-> **实现现状（2026-12-09）**：**整页未实现**。`#/soon/serve` 是占位页，只有一句说明与「后续里程碑」徽标。
-> 下面的线框与端点列表都是设计目标；`serve_running` 恒为 `False`，所以相关校验与互斥提示都不会触发。
+> **实现现状（2026-12-15）**：**整页已交付**（`#/serve`，`0.9.0`）。下面的线框按已实现页面校准：
+> 启动表单 / 状态卡 / 释放显存 / 端点表（带 curl 复制）/ 日志尾部 / 局域网二次确认都在；
+> **在线试调表单未做**。`serve_running` 来自 `ServeManager.is_running()`，V26 与互斥提示真正生效。
 
 ```
 ┌──────────────────────────────┬──────────────────────────────────────────────┐
@@ -1600,7 +1605,7 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 
 | 工具 | 形态 | 要点 | 里程碑 |
 |---|---|---|---|
-| RefMod 向导 | 全页三步向导（`#/tools/refmod`） | **已交付（2026-12-14）**：参考素材 → 概念/描述/保留度/尺寸 → 输出名与预检（路径、重名、预计体积/耗时）；右侧已有列表（重命名 / 回收站 / 定位）；规则 `V31`。**F05 批量创建与外部导入未做** | M5 ✅ |
+| RefMod 向导 | 全页三步向导（`#/tools/refmod`） | **已交付（2026-12-14；`0.10.0` 补 F05）**：参考素材 → 概念/描述/保留度/尺寸 → 输出名与预检（路径、重名、预计体积/耗时）；右侧已有列表（重命名 / 回收站 / 定位）；规则 `V31`；页头批量创建（一图一任务，上限 50）与外部导入（校验 `refmod_meta`，同名可覆盖） | M5 ✅ |
 | 故事板 | 全页编辑器 | **已交付（`0.6.0`，`#/tools/storyboard`）**：镜头卡片列表 + 横向时间轴；每镜 `prompt` / `frames` / `seconds` / `seed` / `prompt_neg`；三种时长模式（跟随全局 / 指定帧数 / 指定秒数）；导入导出 `storyboard.json`；整板一次渲染；规则 `V30`。**`prev` 串接未实现**——引擎 0.5.18 把 `prev` 当未知选项拒绝，各镜独立生成，界面明确标注不做首尾帧串接 | M5 ✅ |
 | 局部重绘 | 工作台模式 | canvas 与 mask 槽、遮罩微调（invert/grow/feather）、denoise、facefix、原音轨保留；对比视图 | **未做**（工具页置灰） |
 | 量化 | 向导 | 输入 INT8、格式（INT4/NVFP4）、Hessian/act-scales、LoRA 折叠、输出；适用性检查；长任务进度 | **M6**（未做） |
@@ -1670,7 +1675,7 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 1. 设置 → 引擎 → "检查更新"；或启动时后台检查发现新版本 → **设置项徽标 + 应用内 toast**（没有顶部铃铛）。
 2. 点击"查看说明"：右侧抽屉展示 release notes（消毒后的 Markdown）、版本号、发布日期、包大小、校验方式。
 3. 点击"更新"：
-   - 前置检查（无任务运行、磁盘充足）→ 不满足则说明并给出解决入口（**serve 未实现，没有该项检查**）。
+   - 前置检查（无运行/排队任务；无运行中的 serve；磁盘充足未检查）→ 不满足则说明并给出解决入口（serve 运行中返回 `SERVE_BUSY`）。
    - 阶段 1 下载：进度、速度、暂停/取消。**未实现**：剩余时间。
    - 阶段 2 校验：SHA256，显示期望与实际前缀；失败 → "重试 / 取消"（**换镜像未实现**）。
    - 阶段 3 解压 + 冒烟：显示子步骤（解压、`--version`）。
@@ -1692,7 +1697,7 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 
 - 若模型缺失：校验给出「去下载」入口，跳到资产页下载中心。**未实现**：把开始按钮直接变成"下载所需模型（12.4 GB）"并原地显示进度。
 - 若显存预估超预算：底部出现琥珀色提示条并给建议。**部分实现**：有预估胶囊与分级，**没有**一键"应用建议"。
-- 若 serve 正在运行：对话框三选一。**未实现**（serve 未接入，`serve_running` 恒为 `False`）。
+- 若 serve 正在运行：对话框三选一（停止并继续 / 取消 / 去服务页）。**已实现**（工作台 `ConfirmDialog`；批量生成直接拒绝）。
 
 #### 7.5.4 取消
 
@@ -1701,9 +1706,9 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 
 #### 7.5.5 批量
 
-> **实现现状**：只有 **seed 扫描**一种批量——工作台「批量」按钮 → 弹窗设「入队 N 个」「seed 步进 M」→
-> `POST /api/jobs/batch`（上限 50，整批共用一次校验，任一条阻断则整批拒绝）。
-> 下表的**多维笛卡尔积、去重、命名模板、失败策略、CSV 导出全部未实现**。
+> **实现现状（2026-12-12 起）**：批量矩阵已交付——`BatchModal` 支持 seed × 步数 × 采样器 × 尺寸 × CFG
+> 的笛卡尔积（上限 50），并带命名模板与逐 job 失败策略；队列导出 / 导入也已交付。
+> 计划中未做的只剩 CSV 导出。
 
 - 目标形态：队列 → "批量" → 选择基准 spec → 勾选维度 → 输入值列表 → 预览笛卡尔积（前 20 条 + 总数）→ 命名模板 → 生成任务。
 - 去重：相同 spec 哈希的任务自动跳过并提示。**未实现**
@@ -1912,7 +1917,7 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 ### 9.3 隐私
 
 - **无遥测、无统计上报、无账号体系**。
-- 网络请求仅发生在：检查/下载引擎、下载模型（Hugging Face 或其镜像，可走代理）。**serve、GUI 自更新都不存在**。
+- 网络请求仅发生在：检查/下载引擎、下载模型（Hugging Face 或其镜像，可走代理）、下载客户端更新、按需下载依赖。**`tela serve` 只在本机/内网被调用，应用不主动外连**。
 - 日志不记录提示词全文（提示词只落在 `job.json` / `assets\prompt.txt`，属于用户本地数据）；诊断包 `_redact()` 脱敏会话令牌。**未实现**：剔除路径中的用户名、可选包含提示词的开关。
 - 许可证与来源：模型权重不随应用分发。**未实现**：模型详情页的 Hugging Face 链接与许可提示（没有详情页）。
 
@@ -1926,7 +1931,7 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 |---|---|---|---|
 | 应用日志 | `logs/app-YYYY-MM-DD.log` | 纯文本（时间、级别、logger、消息） | **10 MB × 4** |
 | 任务日志 | `jobs/<id>/run.log` | 纯文本（时间戳 + stream + 行） | 单任务不轮转 |
-| serve 日志 | —— | **未实现**（没有 serve） | — |
+| serve 日志 | `logs/serve-<时间戳>-<端口>.log` | 子进程 stdout + stderr（UTF-8 容错） | 每次启动新文件；页面读尾部 |
 | 崩溃日志 | `%TEMP%\TelaDesktop-crash.log` | 异常栈 | 单文件覆盖写 |
 
 - 应用日志级别**不可在设置切换**（`--dev` 时更啰嗦）；**没有** JSONL 格式。
@@ -2118,16 +2123,17 @@ ffmpeg: PATH（或「未找到」）
 - RefMod 构建器 —— **已交付（2026-12-14）**：`#/tools/refmod` 全页三步向导 + 已有列表
   （重命名 / 回收站 / 定位）+ 规则 `V31` + 生成页挂载（strength / copies / 多选）。
   产物是 `<模型根>/refmods/<名字>.safetensors`，列表读引擎写入的 `refmod_meta`。
-  **未做**：F05 批量创建与外部导入向导、缩略图。
+  **F05 已交付（`0.10.0`）**：批量创建与外部导入向导；不做缩略图。
 - 局部重绘（遮罩导入/微调/绘制）、FaceFix —— 未做（只有参数；工具页置灰，标「后续」）
 - 对比视图 —— 收藏与标签编辑 ✅（2026-12-10），对比视图 ❌
 - 长视频分窗提示词：编辑器 ✅（按窗口逐段写，用 ` || ` 拼接）；**计划中、暂不开发**——
   把整段提示词自动切分到 N 个窗口（规则未定），**后续可考虑接本地 LLM 按每窗时长改写**
 - **不含量化**：`tela quantize` 是平台能力，归 M6（入口也在工具页，但不随 M5 交付）
 
-### M6 · 平台化（⏳ 未开始）
+### M6 · 平台化（🟡 部分交付）
 
-- serve 控制台 + 在线试调 —— 未做（`#/soon/serve` 占位）
+- serve 控制台 —— **已交付（2026-12-15，`0.9.0`）**：`#/serve`、`app/serve.py`、5 条 `/api/serve*`；
+  **在线试调未做**（端点卡只给 curl 复制）
 - quantize 向导 —— 未做（UI 挂在工具页，排期归本里程碑）
 - 诊断包 ✅、快捷键（3 条 ✅，其余 ❌）、i18n ❌、便携模式 ❌、性能打磨 —— 部分
 
@@ -2319,7 +2325,7 @@ data: {"jobId":"9f2c…","status":"succeeded","durationS":108.4}
 
 ### 附录 F · 待确认问题（剩余）
 
-> **已定项**：品牌名 `Tela Desktop`（安装标识 `TelaStudio`）、默认输出 `~/tela-output`、不内置示例素材、serve 局域网监听默认关闭（但 serve 本身未实现）。其余仍待定。
+> **已定项**：品牌名 `Tela Desktop`（安装标识 `TelaStudio`）、默认输出 `~/tela-output`、不内置示例素材、serve 局域网监听默认关闭（需设置显式开启 + 每次启动二次确认，已实现）。其余仍待定。
 
 | # | 问题 | 建议 | 现状 |
 |---|---|---|---|
@@ -2329,8 +2335,8 @@ data: {"jobId":"9f2c…","status":"succeeded","durationS":108.4}
 | 4 | 英文 UI 的优先级 | 首版中文，`en-US` 资源同步维护但可不翻译全部错误文案 | 仅有中文；`en-US` 置灰 P2 |
 | 5 | 默认输出目录 | 建议 `~/tela-output`（与 CLI 一致），首次向导可改 | ✅ |
 | 6 | 是否内置示例素材 | 涉及肖像/版权，建议不内置，仅提供配方与占位说明 | ✅ 不内置（也没有示例工程） |
-| 7 | serve 的局域网监听是否首版开放 | 建议仅高级+显式确认，默认关闭 | serve 未实现 |
-| 8 | GUI 自动更新 | 建议 P2；首版仅提示新版本 | 未实现（连提示都没有） |
+| 7 | serve 的局域网监听是否首版开放 | 建议仅高级+显式确认，默认关闭 | ✅ 默认关闭；设置显式开启 + 每次启动二次确认 |
+| 8 | GUI 自动更新 | 建议 P2；首版仅提示新版本 | ✅ 已实现（M7，`0.8.0`） |
 
 ---
 

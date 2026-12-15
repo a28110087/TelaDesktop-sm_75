@@ -606,7 +606,7 @@ export function EngineSettings({ bootstrap }: { bootstrap: Bootstrap }) {
         <CardFooter>
           <TriangleAlert size={14} className="warn-text" />
           <span className="muted small">
-            更新或切换前会自动检查是否有运行中的任务；服务控制台（M6）尚未接入。
+            更新或切换前会自动检查是否有运行中的任务；tela serve 运行时也会拒绝，请先在「服务」页停止。
           </span>
           <span className="spacer" />
           <span className="muted small">推荐保留至少 3 GB 可用磁盘</span>

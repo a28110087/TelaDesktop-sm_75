@@ -31,6 +31,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "mirror": "huggingface",
         "proxy": "",
     },
+    "serve": {
+        # Port the service console offers by default. The engine may be started
+        # on another port per run; this is only the form's initial value.
+        "port": 8765,
+        # LAN listening is opt-in and still requires a per-start confirmation.
+        "allowLan": False,
+    },
     "promptAssistant": {
         "provider": "off",
         "cloud": {
@@ -296,6 +303,18 @@ class SettingsStore:
     def notify_enabled(self) -> bool:
         """Whether finished jobs may raise a Windows notification (D10)."""
         return bool(self.section("ui").get("notify", True))
+
+    def serve_port(self) -> int:
+        """Default port for the ``tela serve`` console (UI form initial value)."""
+        try:
+            port = int(self.section("serve").get("port") or 8765)
+        except (TypeError, ValueError):
+            return 8765
+        return port if 1 <= port <= 65535 else 8765
+
+    def serve_allow_lan(self) -> bool:
+        """Whether the service console may bind a LAN address at all."""
+        return bool(self.section("serve").get("allowLan", False))
 
 
 def ensure_user_dirs(settings: SettingsStore) -> None:

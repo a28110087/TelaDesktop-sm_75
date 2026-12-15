@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { Command, FlaskConical, Layers, ListChecks, Play, TriangleAlert } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import type { BatchRequest, Bootstrap, Spec, SpecIssue } from "../lib/types";
-import { useCommandPreview, useModes, usePresets, useValidation } from "../lib/queries";
+import { useCommandPreview, useModes, usePresets, useServe, useValidation } from "../lib/queries";
 import {
   DEFAULT_MODE,
   MODE_EXAMPLE_ID,
@@ -17,7 +17,7 @@ import {
 import { queueHash } from "../lib/router";
 import { useWorkbench } from "../stores/workbench";
 import { toast } from "../stores/toasts";
-import { Badge, Button, Card, CardBody, Spinner, Tooltip, usePageMeta } from "../components/ui";
+import { Badge, Button, Card, CardBody, ConfirmDialog, Spinner, Tooltip, usePageMeta } from "../components/ui";
 import { ModePicker } from "../components/workbench/ModePicker";
 import { AssetSlots } from "../components/workbench/AssetSlots";
 import { PromptEditor } from "../components/workbench/PromptEditor";
@@ -50,6 +50,11 @@ export function GeneratePage({
   const markSaved = useWorkbench((state) => state.markSaved);
   const setSaving = useWorkbench((state) => state.setSaving);
   const queryClient = useQueryClient();
+  // `tela serve` owns the GPU while it runs; the workbench asks before stealing
+  // it back instead of letting the two engines fight over VRAM.
+  const serveQuery = useServe();
+  const serveRunning = Boolean(serveQuery.data?.serve.running);
+  const [serveConflictOpen, setServeConflictOpen] = useState(false);
 
   const [initError, setInitError] = useState("");
   const [issueOpen, setIssueOpen] = useState(false);
@@ -234,8 +239,12 @@ export function GeneratePage({
   }, [queryClient, spec?.mode, startNew]);
 
   // -- start a render --------------------------------------------------
-  const startJob = useCallback(async () => {
+  const startJob = useCallback(async (options?: { ignoreServe?: boolean }) => {
     if (!spec) return;
+    if (serveRunning && !options?.ignoreServe) {
+      setServeConflictOpen(true);
+      return;
+    }
     // Always validate the spec that is on screen right now. Relying on the
     // debounced verdict meant the first click did nothing after an edit (the
     // button still reflected the previous spec), which read as "needs two clicks".
@@ -267,7 +276,7 @@ export function GeneratePage({
         toast.error("无法开始生成", String(error));
       }
     }
-  }, [effectiveSummary, onNavigate, queryClient, spec, title]);
+  }, [effectiveSummary, onNavigate, queryClient, serveRunning, spec, title]);
 
   const startPending = useRef(false);
   const startOnce = useCallback(() => {
@@ -278,6 +287,19 @@ export function GeneratePage({
     });
   }, [startJob]);
 
+  const stopServeAndStart = useMutation({
+    mutationFn: () => api.stopServe(),
+    onSuccess: () => {
+      setServeConflictOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ["serve"] });
+      void queryClient.invalidateQueries({ queryKey: ["validate"] });
+      toast.info("tela serve 已停止", "继续入队本次渲染");
+      void startJob({ ignoreServe: true });
+    },
+    onError: (error) =>
+      toast.error("无法停止 tela serve", error instanceof ApiError ? error.message : String(error)),
+  });
+
   // -- batch seed sweep ------------------------------------------------
   const [batchOpen, setBatchOpen] = useState(false);
   const batchPending = useRef(false);
@@ -285,6 +307,10 @@ export function GeneratePage({
   const runBatch = useCallback(
     async (payload: Omit<BatchRequest, "spec">) => {
       if (!spec || batchPending.current) return;
+      if (serveRunning) {
+        toast.warn("tela serve 正在运行", "批量生成会与 serve 争抢显存；请先在服务页停止");
+        return;
+      }
       if ((effectiveSummary?.block ?? 0) > 0) {
         setIssueOpen(true);
         toast.warn("还有阻断项", "修掉阻断项后才能批量生成");
@@ -312,7 +338,7 @@ export function GeneratePage({
         batchPending.current = false;
       }
     },
-    [effectiveSummary, onNavigate, queryClient, spec, title],
+    [effectiveSummary, onNavigate, queryClient, serveRunning, spec, title],
   );
 
   // -- Ctrl+Enter starts the render ------------------------------------
@@ -484,6 +510,17 @@ export function GeneratePage({
       </p>
 
       <BatchModal open={batchOpen} onOpenChange={setBatchOpen} spec={spec} onRun={runBatch} pending={batchPending.current} />
+
+      <ConfirmDialog
+        open={serveConflictOpen}
+        onOpenChange={setServeConflictOpen}
+        title="tela serve 正在运行"
+        description="本地渲染和 serve 会争抢同一块显存。停止服务再入队本次任务？正在执行的 API 请求会中断。"
+        confirmLabel="停止 serve 并继续"
+        tone="danger"
+        loading={stopServeAndStart.isPending}
+        onConfirm={() => stopServeAndStart.mutate()}
+      />
 
       <IssueModal open={issueOpen} onOpenChange={setIssueOpen} issues={issues} onFix={fixIssue} onNavigate={onNavigate} />
       <CommandModal open={commandOpen} onOpenChange={setCommandOpen}>

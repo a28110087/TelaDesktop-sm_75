@@ -8,7 +8,7 @@
 4. `design.md` —— 架构、数据布局、引擎安装算法与 M0–M6 里程碑（约 112 KB，建议用 `grep` + 分段 `read`）。
 5. `features.md` —— 产品功能清单与 MVP 边界。
 
-当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手已交付、M7 客户端自更新已交付（`0.8.0`）**，版本 **`0.8.0`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付**，版本 **`0.10.0`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
 
 ---
 
@@ -17,24 +17,26 @@
 > 逐条交付记录、历史验证日志与每次构建的细节已归档到 `docs/history.md`。
 > 这里只保留「现在是怎样」和必须遵守的约束。
 
-- 应用版本：`0.8.0`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。本轮把客户端自更新发版为 `0.8.0`，前端、免安装目录版与 NSIS 安装包均已重打。
-- 已完成（M0–M4 + M5 故事板 + M5 RefMod + M6 提示词助手 + M7 客户端自更新；逐条细节见 `docs/history.md`）：
+- 应用版本：`0.10.0`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。本轮发布提示词库 C07 与 RefMod F05；`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
+- 已完成（M0–M4 + M5 故事板 + M5 RefMod + M6 提示词助手 + M6 平台化 · serve + M7 客户端自更新；逐条细节见 `docs/history.md`）：
   - **M0 外壳**：WebView2 桌面壳（失败降级到浏览器）、FastAPI 本地 API（会话 Cookie / Origin 白名单 / CSP / 单实例 / 日志 / SSE）、GPU 与 `tela doctor --json` 检测、设置与诊断包、PyInstaller onedir + NSIS 安装包。
   - **M1 建模与运行**：Spec 归一化与硬约束校验、`#/generate` 工作台（素材槽 / 六段式提示词 / 参数 / 校验 / 命令预览 / 草稿）、串行 JobRunner（子进程 + Job Object + 取消兜底）、`#/queue` 队列与失败诊断、`#/library` 作品库索引与一键复现。
   - **M2 资产与体验**：`#/assets` 模型扫描与缺失提示、引擎互斥（有任务运行时 409）、显存/耗时预估、批量 seed、任务通知、阻止休眠、记住上次页面、`.ps1`/`.bat` 命令导出。
   - **M3 下载中心**：清单驱动的模型下载（Range 续传 / 并发 2 / 暂停 / 镜像切换）、ComfyUI 目录只读复用、模型文件导入 / 删除（回收站）/ 移动 / 缓存清理。
   - **M4 模式与批量**：输出文件名模板（规则 29）、批量矩阵（seed × 步数 × 采样器 × 尺寸 × CFG，上限 50）、逐 job 失败策略、队列导入导出、配方库与 5 个内置示例、`#/presets` 页、按模式的空素材引导。
   - **M5 故事板（已交付，`0.6.0`，`0.6.1` 补 LoRA / 步数 / 画幅，`0.6.2` 补全局参考 / 语音模式 / 原生导出）**：`#/tools` 工具页 + `#/tools/storyboard/<id>` 全页编辑器（镜头卡片 / 时间轴 / 三种时长模式 / 可选全局参考 `--ref` / 语音模式默认 `generate` / 导入导出 `storyboard.json` / 整板一次渲染）、规则 **30**（`V30`）、`app/tools.py` 的 `StoryboardStore`（`config/storyboards/<id>.json`）、9 条 `/api/storyboards*` 端点。**不做镜间首尾帧串接**（引擎 0.5.18 不认 `prev`）。
-  - **M5 RefMod（已交付，`0.7.1`）**：`#/tools/refmod` 全页三步向导（参考素材 → 概念/描述/保留度/尺寸 → 输出名与预检）+ 已有列表（重命名 / 回收站 / 定位）；`app/refmods.py` 扫描 `<模型根>/refmods/*.safetensors` 并直接读引擎写进文件头的 `refmod_meta`（没有 `config/` 落盘）；`build_refmod_args()` / `build_spec_args()` 按 mode 分派；规则 **31**（`V31`，规则总数 30 → 31）；7 条 `/api/refmods*` 端点；生成页「RefMod」卡片支持多选 + strength 0–1 + copies 1–10。**F05 批量创建 / 外部导入向导未做**。
+  - **M5 RefMod（已交付，`0.7.1`；`0.10.0` 补 F05）**：`#/tools/refmod` 全页三步向导（参考素材 → 概念/描述/保留度/尺寸 → 输出名与预检）+ 已有列表（重命名 / 回收站 / 定位）；`app/refmods.py` 扫描 `<模型根>/refmods/*.safetensors` 并直接读引擎写进文件头的 `refmod_meta`（没有 `config/` 落盘）；`build_refmod_args()` / `build_spec_args()` 按 mode 分派；规则 **31**（`V31`，规则总数 30 → 31）；7 条 `/api/refmods*` 端点；生成页「RefMod」卡片支持多选 + strength 0–1 + copies 1–10。**F05 已交付**：批量创建（一图一任务，上限 50）与外部导入（校验 `refmod_meta`，默认拒绝同名、可覆盖）。
+  - **提示词库 C07（`0.10.0`）**：`app/promptlib.py` 的 `PromptLibrary`（`config/prompts/<id>.json`，标题/正文/标签，原子写与 64 KiB 上限）；工作台提示词卡片「提示词库」弹窗支持搜索 / 标签筛选 / 追加或替换插入 / 保存当前 / 导入导出 JSON；内置 6 条只读模板（H3 三字段、Ref2VA 六段式、角色参考、单镜、台词、负面提示词）；5 条 `/api/prompts*` 端点；内置 id 前缀 `builtin:` 只读。
   - **M6 提示词助手（`0.7.0`）**：`#/tools/prompt` 全页 + 工作台「AI 优化」弹窗；云端自定义 OpenAI 兼容端点 / 本地 llama.cpp 双通道（互斥）；`h3-prompt-writing` 技能打包；T2VA / I2VA / FL2VA / L2VA / Ref2VA；首次向导与设置页的 llama.cpp / FFmpeg 依赖检测与一键安装；本地 LLM 与渲染互斥。长视频分窗、故事板逐镜后置。
   - **M7 客户端自更新（`0.8.0`）**：`app/updater.py` 检查 `mailzwj/TelaDesktop` 的 GitHub Release（`TelaDesktop-Setup-<ver>.exe` + `digest`，30 分钟缓存），`app/updateservice.py` 单飞下载与 SSE；顶栏提醒、更新说明弹窗、一键下载 → 校验 → 重启并静默安装；`GET/POST /api/app/update*` 5 条端点；有渲染/排队任务或引擎更新时拒绝安装；源码 / 免安装目录版只提示手动下载。
-  - 仍未做：`tela serve` 控制台（`#/soon/serve`）、局部重绘 · FaceFix（工具页置灰）、RefMod 批量创建 / 外部导入（F05）、模型离线 zip 导入、提示词库。
-- 验证状态（最近一次，`0.8.0`，2026-12-15）：`pytest` **913 passed**（893 + 20 条客户端自更新）；`tsc --noEmit` 通过；Vite build 通过（`index-dEYe9xlX.js` 662.48 kB / `index-Nk4EgqLt.css` 81.26 kB）；`build.ps1 -SkipWeb` 通过（45.2 MB 应用 + 21.63 MB 安装包；冒烟 health 通过；exe FileVersion/ProductVersion 均为 `0.8.0`）。真实自更新闭环（0.8.0 → 下一版本）尚未实跑，发布前需用两个相邻 Release 验证「检查 → 下载 → 重启 → 静默安装 → 自动打开」。
-- 产物（最近一次打包：2026-12-15，**`0.8.0`**；未内置引擎；含客户端自更新）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（45.2 MB，FileVersion/ProductVersion 均为 `0.8.0`）。
-  - `dist\TelaDesktop-Setup-0.8.0.exe` —— NSIS 安装包（21.63 MB，22,682,482 字节，SHA256 `A930E358…8CEF7D`）。
-  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.8.0.exe` —— 工作区外的发布副本。
-  - 旧 `0.6.2` / `0.7.0` / `0.7.1` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
+  - **M6 平台化 · `tela serve` 控制台（`0.9.0`）**：`#/serve` 全页控制台；`app/serve.py` 的 `ServeManager` 拥有子进程（argv 列表 + `CREATE_NO_WINDOW` + Job Object），状态机 `stopped → starting → ready → degraded → stopping/failed`；启动前端口检测、`/health` 轮询到 `ready === true`、`/free` 显存回收差值、日志尾部、`serve.state` SSE；5 条 `/api/serve*` 端点 + `serve` 设置段（`port` / `allowLan`）；局域网监听需设置显式开启 + 每次启动二次确认；与本地渲染互斥（serve 运行时工作台弹「停止 serve 并继续」，启动 serve 时有运行/排队任务返回 `SERVE_RENDER_BUSY`）。**I05 在线试调未做**（端点卡只给 curl 复制）。
+  - 仍未做：局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入、`tela quantize` 向导、serve 在线试调、独立示例工程。
+- 验证状态（最近一次，`0.10.0`，2026-12-15）：`pytest` **931 passed**（929 + 2 条 C07/F05 测试）；`tsc --noEmit` 通过；Vite build 通过（`index-Bo261dCC.js` 697.90 kB / `index-s8VFV-tP.css` 85.11 kB）；`build.ps1 -SkipWeb` 通过（45.2 MB 应用 + 22,718,998 字节安装包；冒烟 health 通过；exe FileVersion/ProductVersion 均为 `0.10.0`）。真实引擎 `0.5.18` 已手工跑通 serve 启动 → `/health` ready → `/free` → 停止。真实自更新闭环（0.8.0 → 下一版本）仍未实跑，发布前需用两个相邻 Release 验证「检查 → 下载 → 重启 → 静默安装 → 自动打开」。
+- 产物（最近一次打包：2026-12-15，**`0.10.0`**；未内置引擎；含客户端自更新、serve、提示词库与 RefMod F05）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 45.2 MB，FileVersion/ProductVersion 均为 `0.10.0`）。
+  - `dist\TelaDesktop-Setup-0.10.0.exe` —— NSIS 安装包（22,718,998 字节，SHA256 `9A60D3DA…6D3716`）。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.10.0.exe` —— 工作区外的发布副本。
+  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 
@@ -91,12 +93,14 @@ app/                     Python 后端
   llm_common.py          LLM 共享类型（ChatResult / LlmError）
   prompt_h3.py           H3 模式矩阵、技能加载、拼装、后处理与校验
   prompts.py             提示词助手单飞编排（云端/本地、修复、SSE）
+  promptlib.py           提示词库：config/prompts/<id>.json 用户片段 + 代码内只读模板
   secrets.py             config/secrets.json（API Key，不进入设置/诊断）
   jobprobe.py            进度行解析（step/frame/百分比），解析不到就返回 None
   diagnose.py            退出码 / 日志特征 → 中文诊断
   engine.py              引擎发现/下载/校验/解压/落位/激活/回滚/删除/doctor
   updater.py             客户端自更新：GitHub Release 检查、安装包下载/校验、PowerShell 助手生成与启动
   updateservice.py       客户端自更新后台下载状态机 + SSE + 安装编排
+  serve.py               tela serve 生命周期：启动 / /health 轮询 / 释放显存 / 停止 / 日志 / 局域网策略
   services.py            后台安装线程、进度状态机、SSE 事件
   events.py              线程安全事件总线 + SSE 流（心跳/重放）
   config.py              JSON 设置、深合并、路径解析、引擎环境变量
@@ -109,13 +113,14 @@ app/                     Python 后端
 tests/                   pytest；假 tela.exe，不依赖 GPU/真实引擎
 web/                     React + TypeScript 前端
   src/App.tsx            QueryClient、首屏 bootstrap、路由分发、Onboarding
-  src/pages/             Overview / Generate（工作台）/ Queue（队列）/ Library（作品库）/ Assets（模型资产）/ Presets（配方库）/ Tools（工具页）/ Storyboard（故事板编辑器）/ RefMod（构建向导）/ Settings / Soon 占位
+  src/pages/             Overview / Generate（工作台）/ Queue（队列）/ Library（作品库）/ Assets（模型资产）/ Presets（配方库）/ Tools（工具页）/ Storyboard（故事板编辑器）/ RefMod（构建向导）/ Serve（tela serve 控制台）/ Settings
   src/pages/Presets.tsx  配方库页：内置示例 + 用户配方列表，加载 / 删除
   src/pages/Tools.tsx    工具页：故事板 / 提示词助手 / RefMod 卡片 + 最近故事板列表；局部重绘·FaceFix 禁用占位
   src/pages/Storyboard.tsx  故事板编辑器：镜头列表 + 时间轴 + 模型卡 + 全局参考，防抖预检与自动保存
-  src/pages/RefMod.tsx  RefMod 三步向导 + 已有列表 + 预检/命令预览
+  src/pages/RefMod.tsx  RefMod 三步向导 + 已有列表 + 预检/命令预览 + F05 批量创建 / 外部导入弹窗
   src/pages/PromptAssistant.tsx  工具中心提示词助手全页（#/tools/prompt）
-  src/components/prompt/  PromptAssistantPanel、PromptOptimizeDialog（工作台弹窗）
+  src/components/prompt/  PromptAssistantPanel、PromptOptimizeDialog、PromptLibraryDialog（工作台提示词库）
+  src/components/refmod/  RefModV05Dialogs（批量创建 / 导入外部 RefMod）
   src/components/storyboard/  ShotCard、ShotList、Timeline、StoryboardBar、ModelCard、AudioCard
   src/components/library/ 作品卡片、媒体预览（图片/视频/回退提示）
   src/components/        AppShell、Sidebar、TopBar、Toaster、AppUpdateDialog（客户端更新弹窗/关于卡片）、设置分区
@@ -156,8 +161,9 @@ README.md                用户向说明、开发/测试/打包、目录与数�
 - `#/tools/storyboard` 或 `#/tools/storyboard/<id>` → 故事板编辑器（不带 id 时打开最近编辑的故事板或新建）
 - `#/tools/refmod` → RefMod 构建向导（三步 + 已有列表 + 预检）
 - `#/tools/prompt` → 提示词助手全页（T2VA / I2VA / FL2VA / L2VA / Ref2VA）
+- `#/serve` → 本地服务控制台（`tela serve`：启停 / `/health` 状态 / 释放显存 / 端点表 / 局域网开关）
 - `#/settings` 或 `#/settings/<tab>` → 设置；tab 为 `general`、`paths`、`engine`、`tools`、`prompt`、`appearance`、`diagnostics`、`about`
-- `#/soon/<key>` → 尚未实现功能的占位页（只剩 `serve`）；**`#/soon/tools` 解析后重定向到 `#/tools`**，旧链接不落 404
+- `#/soon/<key>` → **兼容旧链接**，现在统一重定向到 `#/serve`；`#/soon/tools` 重定向到 `#/tools`，都不落 404
 - 其他 → 404 页
 
 快捷键 `Ctrl+1…8` 按 `NUMBERED_PAGES`（`router.ts`）的顺序跳转：总览 / 生成 / 队列 / 作品库 / 资产 / 配方 / **工具** / 设置。
@@ -393,7 +399,7 @@ engines/tela/
 
 - 使用 `web/src/lib/api.ts` 的 `request()`，不要直接写散落的 `fetch`；错误统一为 `ApiError`，界面展示 `message` + `detail`。
 - 服务端状态用 TanStack Query（`lib/queries.ts`）；UI 状态用 Zustand（`stores/ui.ts`）；实时安装状态用 `stores/live.ts`；工作台草稿状态用 `stores/workbench.ts`。
-- 新增页面先接入 `App.tsx` 的 `Route` 与 `Sidebar`；未实现的功能继续放 `SoonPage`，不要伪造已实现功能。
+- 新增页面先接入 `App.tsx` 的 `Route` 与 `Sidebar`；没有实现的入口要么置灰标注，要么放占位页，不要伪造已实现功能（`SoonPage` 已随 `#/serve` 交付删除，旧 `#/soon/*` 由路由重定向兼容）。
 - 路由是 hash 路由；不要引入 React Router，也不要依赖服务端 history fallback。
 - **Spec 是工作台唯一事实来源**：所有控件只改 `Spec`，校验与命令一律走 `/api/validate`、`/api/command/preview`；不要在 `web/src/lib/spec.ts` 里复制校验规则（`nearestGrid` / `nearest32` 只用于输入时的预览提示，权威值来自后端）。
 - 后端自动吸附的结果要**整体采纳**（`setSpec`），不要在前端二次改写；采纳会标记草稿 dirty 并由自动保存落盘。
@@ -466,8 +472,15 @@ pnpm build
   tela 渲染**（基础三字段/首行指令是否被引擎完整接受仍是发布前验收门）。17 GB 本地模型与
   tela 同时占用显存的真实 OOM 边界也未验证——代码侧只做了渲染前卸载与 `LLM_RENDER_BUSY`。
   `h3-prompt-writing` 资源在 `resources/skills/`，改技能时同步 `SOURCE.md` 的 sha256。
+- **`tela serve` 的验证边界（2026-12-15）**：真实引擎 `0.5.18` + `F:\Workspace\tela-models` 已实测
+  「启动 → `/health` 轮询到 `ready:true`（约 13–25 s）→ `/free` 回收约 11.3 GB → 停止」，
+  启动参数与 `/health` 字段（`ready` / `status` / `vram_free_mb` / `jobs_queued` / `abi_version`）
+  都按真机校准。**未验证**：`--listen 0.0.0.0` 的真实跨设备访问（只做了 argv 与策略单测）、
+  打包后 WebView 界面的完整点击流程、引擎加载中 `/free` 返回 500 时前端的提示（后端只保证
+  按钮在 `ready` 后才可用）。引擎**加载中也会回 HTTP 200**（`ready:false`），所以就绪判定必须
+  看 `ready === true`，不能只看状态码。
 - `settings.engine.keepZip` 已接通（设置页「安装成功后保留引擎包」开关）；环境变量 `TELA_KEEP_ENGINE_ZIP=1` 优先级更高，读取设置失败时按「删除」处理。
-- **`design.md` 是设计基线，不是实现快照**：里面凡与代码冲突处，以代码为准；冲突点已在文档对应位置加了「实现现状」注记（2026-12-09 统一过一轮）。仍然**没有**的：`ServeManager`（serve 未接入）、`resources/capabilities/flags.json`（能力靠解析 `--help`）、Vitest、Playwright、ESLint/Prettier、ruff、DPAPI、`nvidia-smi` 采样、ffmpeg 内置。**已经有的**：`downloader.py` / `downloads.py` / `manifest.py` / `modelplan.py`（M3）、SQLite 与 JobRunner（M1-C）、作品库索引（M1-D，只用标准库 `sqlite3`，未新增依赖）。
+- **`design.md` 是设计基线，不是实现快照**：里面凡与代码冲突处，以代码为准；冲突点已在文档对应位置加了「实现现状」注记（2026-12-09 统一过一轮，2026-12-15 补 serve）。仍然**没有**的：`resources/capabilities/flags.json`（能力靠解析 `--help`）、Vitest、Playwright、ESLint/Prettier、ruff、DPAPI、`nvidia-smi` 采样、ffmpeg 内置。**已经有的**：`app/serve.py` 的 `ServeManager`（M6 平台化）、`downloader.py` / `downloads.py` / `manifest.py` / `modelplan.py`（M3）、SQLite 与 JobRunner（M1-C）、作品库索引（M1-D，只用标准库 `sqlite3`，未新增依赖）。
 - M1-D 的作品库是**分页 + 加载更多**，不是虚拟滚动；`/api/files/thumb` 对图片走 GDI+，对视频用依赖探测到的 ffmpeg 抽帧（`app/thumbs.py`，1 s 处、短视频回退 0 s），检测不到 ffmpeg 时视频 / 音频返回 415，前端显示占位而不报错。
 - 作品库索引的**文件访问白名单只认索引行**（外加任务产物）：手工放进输出目录的文件必须先 `scan` 才可流式访问，否则 403。
 - `.ps1` / `.bat` 导出走 `POST /api/command/export`：工作台用当前 Spec 写脚本 + 同名 `.prompt.txt`，任务详情用 `job.json` 里保存的 argv（只把首项换成当前引擎可执行文件）。

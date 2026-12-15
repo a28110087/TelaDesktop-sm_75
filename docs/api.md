@@ -215,12 +215,12 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 ```json
 {
   "generation": true, "workbench": true, "queue": true,
-  "library": true, "models": true, "serve": false,
-  "engineManagement": true
+  "library": true, "models": true, "downloads": true,
+  "serve": true, "engineManagement": true
 }
 ```
 
-`serve` 恒为 `false`（本地服务页尚未交付）；`engineManagement` 在外部链接引擎
+`serve` 为 `true`（`#/serve` 控制台已交付）；`engineManagement` 在外部链接引擎
 （`--engine-dir`）时为 `false`。
 
 ---
@@ -351,6 +351,54 @@ tela 引擎更新完全独立。
   `UPDATE_HASH_MISMATCH`、`UPDATE_SIZE_MISMATCH`、`UPDATE_LAUNCH_FAILED`（502）；
   `UPDATE_BUSY`（409）；`UPDATE_NOT_AVAILABLE`、`UPDATE_NOT_READY`、
   `UPDATE_UNSUPPORTED`（400）。
+
+### 3.4 本地服务（`tela serve`）
+
+`app/serve.py` 的 `ServeManager` 拥有一个常驻子进程；控制台页面是 `#/serve`。
+进程随应用退出（先 `POST /free`，3 秒优雅后强杀）。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/serve` | `{ serve, options }`：当前状态 + 启动表单所需的模型 / preset / 局域网地址 |
+| POST | `/api/serve/start` | 启动：`{ checkpoint, preset, port, crf, pixFmt, preloadCodecs, quant, loras, extraArgs, lan, lanConfirmed }` |
+| POST | `/api/serve/stop` | 停止（先尝试 `/free` 再终止进程树） |
+| POST | `/api/serve/free` | `POST /free`，返回释放前后 `vram_free_mb` 与差值 |
+| GET | `/api/serve/log?lines=` | 子进程 stdout/stderr 的日志尾部 |
+
+`serve` 状态对象（节选）：
+
+```json
+{
+  "state": "ready",
+  "running": true, "ready": true,
+  "pid": 20884, "host": "127.0.0.1", "port": 8765,
+  "url": "http://127.0.0.1:8765", "lan": false, "lanUrls": [],
+  "startedAt": "2026-12-15T02:57:47Z", "uptimeS": 15.6,
+  "checkpoint": "…\\minimax_h3_…int4.safetensors",
+  "health": {"ready": true, "status": "ok", "vram_free_mb": 19665, "vram_total_mb": 32579},
+  "vram": {"freeMb": 19665.0, "totalMb": 32579.0, "usedMb": 12914.0},
+  "error": null, "logPath": "…\\logs\\serve-20261215-105747-8765.log"
+}
+```
+
+约定：
+
+- 状态机：`stopped` → `starting` → `ready` → `degraded` / `stopping` → `stopped`，
+  任一步失败进入 `failed`（`error` 带错误信封）。`degraded` = 进程还在但 `/health`
+  连续 3 次没有 `ready:true`。
+- **就绪判定必须看 `ready === true`**：tela 0.5.18 在加载权重期间就返回 HTTP 200，
+  但 body 是 `{"ready": false, "status": "loading"}`。
+- `start` 立即返回 `starting`（权重加载约 13–25 秒），前端轮询 / SSE 跟进。
+- 启动前检查：引擎存在、端口可用、`checkpoint` 与 `preset` 二选一、CRF 0–51、
+  `pixFmt` 仅 `yuv420p|yuv444p`、高级参数不能覆盖 `--listen` / `--models` 等受管 flag。
+- 有渲染任务运行或排队时启动返回 `409 SERVE_RENDER_BUSY`；serve 运行时工作台开始生成
+  会提示「停止 serve 并继续」，批量生成直接拒绝。
+- 局域网监听：`settings.serve.allowLan` 必须先为 `true`，且请求带 `lanConfirmed: true`，
+  否则 `403 SERVE_LAN_DISABLED` / `403 SERVE_LAN_CONFIRM`。默认只监听 `127.0.0.1`。
+- 错误码：`SERVE_BUSY` / `SERVE_NOT_RUNNING` / `SERVE_PORT_IN_USE` / `SERVE_RENDER_BUSY`
+  （409）；`SERVE_LAN_DISABLED` / `SERVE_LAN_CONFIRM`（403）；`SERVE_NO_ENGINE` /
+  `SERVE_UNSUPPORTED` / `SERVE_INVALID`（400）；`SERVE_START_FAILED` / `SERVE_OFFLINE` /
+  `SERVE_HTTP_FAILED` / `SERVE_EXITED` / `SERVE_BAD_RESPONSE`（502）；`SERVE_TIMEOUT`（504）。
 
 ---
 
@@ -547,6 +595,8 @@ RefMod 构建不是一次渲染：`mode: "refmod"` 的 spec 只带 `refs` 与 `r
 | GET | `/api/refmods/limits` | `{ limits, root }`：dtype 选项、concept / description 上限、最大帧数与秒数、扩展名 |
 | GET | `/api/refmods/{id}` | 单个 `{ refmod }`；`id` 是文件 stem（可带 `.safetensors`），不存在 → `404 REFMOD_NOT_FOUND` |
 | POST | `/api/refmods` | 构建入队 `{ spec, title?, overwrite? }` → `{ job, target }`；复用 `JobRunner`，任务 `mode=refmod`、argv 以 `refmod` 开头、不写 `prompt.txt` |
+| POST | `/api/refmods/batch` | 批量构建 `{ spec, items: [{ path, outName }], overwrite? }`（最多 50）：一图一个任务；重名 / 同名目标在入队前返回 `REFMOD_EXISTS`；成功 → `{ jobs, count, targets }` |
+| POST | `/api/refmods/import` | 导入外部 RefMod `{ paths: string[], overwrite? }`：只接受带 `refmod_meta` 头的 `.safetensors`，复制进主模型根 `refmods/`；同名默认 `409 REFMOD_EXISTS`，缺头 → `400 REFMOD_INVALID`；成功 → `{ imported, count, dir }` |
 | POST | `/api/refmods/preflight` | 只校验不入队 `{ spec, overwrite? }`，见下 |
 | POST | `/api/refmods/{id}/rename` | 重命名 `{ name }` → `{ refmod }`；同名 → `409 REFMOD_EXISTS`，非法名 → `400 REFMOD_NAME_INVALID` |
 | DELETE | `/api/refmods/{id}` | 移入回收站 `{ ok, id, path, recycle }`；只允许主模型根 |
@@ -576,6 +626,24 @@ RefMod 构建不是一次渲染：`mode: "refmod"` 的 spec 只带 `refs` 与 `r
   `--preview` 永远不会追加（引擎只在 `render` 下有它）。
 - `command.preview_command(..., models_root=…)`、`POST /api/command/export` 与 runner 都按 mode 分派；
   导出的脚本里 `-o` 是绝对路径，不写 prompt 文件。
+
+### 4.3 提示词库（C07）
+
+片段 / 整段提示词保存在 `config/prompts/<id>.json`；**内置模板在代码里**（`app/promptlib.py`，
+id 前缀 `builtin:`，只读）。记录形状：`{ id, title, tags, text, mode, builtin, createdAt, updatedAt }`。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/prompts` | `{ prompts, tags }`：内置模板在前，用户条目按更新时间倒序 |
+| POST | `/api/prompts` | 新建或更新 `{ id?, title, text, tags?, mode? }`；省略 `id` 时按标题生成唯一 id；正文上限 64 KiB |
+| DELETE | `/api/prompts/{id}` | 删除用户条目；内置 `builtin:*` → `409 PROMPT_LIBRARY_BUILTIN_READONLY` |
+| POST | `/api/prompts/import` | `{ path }`：读取导出的 JSON（`{ prompts: [...] }` 或数组），逐条新建；返回 `{ imported, count, skipped }` |
+| POST | `/api/prompts/export` | `{ path }`：把**用户条目**写成 `{ schema: 1, exportedAt, prompts }`；只接受 `.json` |
+
+- 标签最多 12 个、每个 ≤24 字符；标题 ≤120；正文 ≤64 KiB。
+- 错误码：`PROMPT_LIBRARY_INVALID` / `PROMPT_LIBRARY_TAGS` / `PROMPT_LIBRARY_TOO_LARGE` /
+  `PROMPT_LIBRARY_ID_INVALID`（400）；`PROMPT_LIBRARY_NOT_FOUND`（404）；
+  `PROMPT_LIBRARY_BUILTIN_READONLY`（409）。
 
 ---
 
@@ -770,6 +838,7 @@ RefMod 构建不是一次渲染：`mode: "refmod"` 的 spec 只带 `refs` 与 `r
 | `dep.install.cancelled` | 用户取消依赖安装 |
 | `dep.changed` | 依赖可用性变化 |
 | `llm.state` | 本地 llama-server 状态：`stopped` / `starting` / `ready` / `stopping` / `failed` |
+| `serve.state` | `tela serve` 状态快照（`state` / `pid` / `port` / `health` / `error`；状态变化时发） |
 | `prompt.state` | 提示词生成阶段（`requestId` / `phase` / `message` / `elapsedMs`，不含正文） |
 | `job.created` | 任务入队 |
 | `job.started` | 子进程启动（带 `pid`、`engineVersion`） |

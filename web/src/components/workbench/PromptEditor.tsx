@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { Braces, Columns3, FileText, Languages, Plus, Sparkles, TriangleAlert, Wand2, X } from "lucide-react";
+import { Braces, BookMarked, Columns3, FileText, Languages, Plus, Sparkles, TriangleAlert, Wand2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Spec, SpecIssue, WindowPlan } from "../../lib/types";
 import {
@@ -21,6 +21,7 @@ import {
 } from "../../lib/spec";
 import { Badge, Button, Tooltip } from "../ui";
 import { PromptOptimizeDialog } from "../prompt/PromptOptimizeDialog";
+import { PromptLibraryDialog } from "../prompt/PromptLibraryDialog";
 import { useWorkbench } from "../../stores/workbench";
 
 type Mode = "text" | "sections" | "beats";
@@ -41,6 +42,7 @@ export function PromptEditor({
   const [mode, setMode] = useState<Mode>("text");
   const [showNegative, setShowNegative] = useState(false);
   const [optimizeOpen, setOptimizeOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
 
   const text = spec.prompt.text;
   const detected = useMemo(() => detectFormat(text), [text]);
@@ -83,6 +85,10 @@ export function PromptEditor({
   const insertSkeleton = () => {
     setText(mergeH3Skeleton(text, format));
     setMode("sections");
+  };
+
+  const insertSnippet = (value: string, insertMode: "append" | "replace") => {
+    setText(insertMode === "replace" ? value : text.trim() ? `${text.trimEnd()}\n\n${value}` : value);
   };
 
   // 分窗槽位保留本地草稿，避免把某一段清空时后面的段整体前移、光标跳位。
@@ -155,6 +161,9 @@ export function PromptEditor({
         <span className="spacer" />
         <Button variant="secondary" size="sm" icon={<Sparkles size={13} />} onClick={() => setOptimizeOpen(true)}>
           AI 优化
+        </Button>
+        <Button variant="ghost" size="sm" icon={<BookMarked size={13} />} onClick={() => setLibraryOpen(true)}>
+          提示词库
         </Button>
         <Button variant="ghost" size="sm" icon={<Wand2 size={13} />} onClick={insertSkeleton}>
           插入{format === "ref2va" ? "六段" : "H3"}骨架
@@ -340,6 +349,12 @@ export function PromptEditor({
         </div>
       </div>
       </section>
+      <PromptLibraryDialog
+        open={libraryOpen}
+        onOpenChange={setLibraryOpen}
+        currentText={text}
+        onInsert={insertSnippet}
+      />
       <PromptOptimizeDialog
         open={optimizeOpen}
         spec={spec}

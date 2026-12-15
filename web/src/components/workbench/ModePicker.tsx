@@ -1,7 +1,7 @@
 import clsx from "clsx";
 import { Check, ImageIcon, Layers, Sparkles, Video } from "lucide-react";
 import type { SpecModeMeta } from "../../lib/types";
-import { Badge, Spinner } from "../ui";
+import { Spinner } from "../ui";
 
 // Grouping mirrors how often each mode is used, not the mode id order in
 // app/spec.py. Editing these ids means touching that tuple's docs too.
@@ -73,7 +73,6 @@ export function ModePicker({
                       <Video size={14} />
                     )}
                     <span className="mode-card-label">{meta.label}</span>
-                    {meta.p0 && <Badge tone="accent">P0</Badge>}
                     {active && !busy && <Check size={14} className="mode-card-check" />}
                   </span>
                   <span className="mode-card-desc">{meta.description}</span>

@@ -41,7 +41,7 @@ def test_router_file_is_present() -> None:
 
 def test_backend_routes_have_a_matching_frontend_route() -> None:
     segments = _router_segments()
-    assert {"generate", "queue", "library", "assets", "settings", "soon"} <= segments
+    assert {"generate", "queue", "library", "assets", "settings", "serve", "soon"} <= segments
 
     unknown: list[str] = []
     for origin, route in _backend_routes():
@@ -55,8 +55,8 @@ def test_backend_routes_have_a_matching_frontend_route() -> None:
     assert not unknown, "route targets with no frontend handler: " + ", ".join(unknown)
 
 
-def test_serve_route_targets_the_placeholder_page() -> None:
-    """``serve`` has no page yet; the fix must land on the M6 placeholder."""
+def test_serve_route_targets_the_service_console() -> None:
+    """The M6 placeholder was replaced; the fix must land on the real page."""
     routes = [route for _, route in _backend_routes()]
-    assert "#/soon/serve" in routes
-    assert "#/serve" not in routes
+    assert "#/serve" in routes
+    assert "#/soon/serve" not in routes
