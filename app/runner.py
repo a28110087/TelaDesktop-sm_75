@@ -42,6 +42,7 @@ from .diagnose import diagnose, engine_missing, engine_unavailable
 from .events import EventBus
 from .jobs import JobError, JobStore
 from .jobprobe import classify_line, parse_progress, stage_of
+from .preview import PreviewDecoder
 from .refmods import target_path as refmod_target_path
 from .spec import prepare_spec
 from .util import atomic_write_json, now_iso
@@ -130,6 +131,7 @@ class JobRunner:
         notifier: Callable[..., bool] | None = None,
         taskbar: Any | None = None,
         before_render_provider: Callable[[], None] | None = None,
+        preview_enabled_provider: Callable[[], bool] | None = None,
     ) -> None:
         self.store = store
         self.bus = bus
@@ -146,6 +148,10 @@ class JobRunner:
         self._notify_provider = notify_provider or (lambda: False)
         self._notifier = notifier or (lambda *_args, **_kwargs: False)
         self._before_render_provider = before_render_provider or (lambda: None)
+        # Sampling previews are optional: the engine always emits the HUD when
+        # ``--preview on`` is present, but decoding it into PNG is wasted work
+        # when the user has turned the feature off.
+        self._preview_enabled_provider = preview_enabled_provider or (lambda: True)
         # Optional ``taskbar.TaskbarProgress``-shaped object (start/update/finish);
         # every call is best-effort and must never disturb the render.
         self._taskbar = taskbar
@@ -698,6 +704,18 @@ class JobRunner:
         body = stored_argv[1:] if stored_argv else []
         body = self._preview_body(body)
         extra = list(engine.get("previewArgs") or []) if body[:1] == ["render"] else []
+        # A preview is only meaningful for a render body; ``refmod`` has no
+        # ``--preview`` flag.  Reading the setting per job means toggling it
+        # applies to the next render without a restart.
+        try:
+            preview_enabled = bool(self._preview_enabled_provider())
+        except Exception:  # noqa: BLE001 - a broken setting must not block a render
+            preview_enabled = False
+        preview_decoder = PreviewDecoder() if body[:1] == ["render"] and preview_enabled else None
+        preview_seq = 0
+        last_preview_step: int | None = None
+        last_preview_total: int | None = None
+        last_emitted_step: int | None = None
         # Force the HUD on: with a pipe (no TTY) ``auto`` prints no progress at
         # all, while ``on`` yields ``step n/m`` frames that jobprobe can read.
         # runner.handle_line strips the ANSI/block frames before logging.
@@ -799,8 +817,38 @@ class JobRunner:
             )
             self._taskbar_update(pct)
 
+        def emit_preview(*, force: bool = False, step: int | None = None, total: int | None = None) -> None:
+            """Decode the newest pending HUD frame and persist it for the UI."""
+            nonlocal preview_seq, last_preview_step, last_preview_total, last_emitted_step
+            if preview_decoder is None:
+                return
+            if step is not None:
+                last_preview_step = step
+            if total is not None:
+                last_preview_total = total
+            frame = preview_decoder.take(force=force)
+            if frame is None:
+                return
+            preview_seq += 1
+            try:
+                meta = self.store.set_preview(
+                    job_id,
+                    png=frame.png,
+                    width=frame.width,
+                    height=frame.height,
+                    step=last_preview_step,
+                    total=last_preview_total,
+                    seq=preview_seq,
+                )
+            except Exception:  # noqa: BLE001 - preview must never fail a render
+                log.warning("could not store sampling preview", exc_info=True)
+                return
+            last_emitted_step = last_preview_step
+            self.bus.publish("job.preview", {"jobId": job_id, **meta})
+
         def handle_line(line: str) -> None:
             nonlocal last_pct, last_progress_at, current_phase, last_phase_at
+            nonlocal last_preview_step, last_preview_total
             progress = parse_progress(line)
             if progress:
                 now = time.time()
@@ -812,6 +860,15 @@ class JobRunner:
                     last_pct = pct
                     current_phase = phase
                     publish_progress(phase, progress.get("step"), progress.get("total"), pct)
+                step = progress.get("step")
+                if step is not None:
+                    # The HUD draws the image *around* this line, so only take a
+                    # frame that is already closed by its blank line.  A step
+                    # line in the middle of a frame must not publish a crop.
+                    last_preview_step = step
+                    last_preview_total = progress.get("total")
+                    if step != last_emitted_step:
+                        emit_preview()
             else:
                 # No step/percentage token: still report the stage tela is in
                 # (loading / encode / decode / save) so elapsed-time mode has a
@@ -844,12 +901,28 @@ class JobRunner:
 
         for raw in process.stdout:
             # The HUD redraws with CR instead of LF, so split on both to keep
-            # progress lines from being glued together.
-            for chunk in raw.split("\r"):
+            # progress lines from being glued together.  Strip the trailing
+            # line ending first: splitting ``"row\r\n"`` would otherwise hand
+            # the preview decoder an empty chunk and flush a one-row frame.
+            for chunk in raw.rstrip("\r\n").split("\r"):
+                if preview_decoder is not None:
+                    preview_decoder.feed(chunk)
+                    # The blank line after a HUD frame is the completion signal.
+                    # Emit at most one preview per sampling step; the final one
+                    # is forced after the process exits.
+                    if (
+                        not chunk.strip()
+                        and last_preview_step is not None
+                        and last_preview_step != last_emitted_step
+                    ):
+                        emit_preview()
                 cleaned = _clean_output_line(chunk)
                 if cleaned:
                     handle_line(cleaned)
 
+        if preview_decoder is not None:
+            preview_decoder.tick(force=True)
+            emit_preview(force=True)
         flush(force=True)
         try:
             exit_code = process.wait(timeout=10)

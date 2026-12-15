@@ -12,6 +12,45 @@
 
 ---
 
+## 0.10 任务详情采样预览（2026-12-15，`0.10.1`）
+
+> 应用版本 `0.10.0` → `0.10.1`：任务详情新增 tela HUD 解码出的低清采样预览，
+> 并把预览控件改为水平居中。接口见 `docs/api.md` §6 / §9，使用说明见 `docs/usage.md`「任务队列」。
+
+### 0.10.1 交付
+
+- `app/preview.py`（新）：解析 tela 的 ANSI truecolor 半块 HUD，过滤加载条与窄进度条，
+  只保留最新完整帧，使用标准库 `zlib` / `struct` 编码 PNG；解析失败只返回空结果，不影响渲染。
+- `app/runner.py`：`render` 任务按采样步解码预览，写入 `<jobDir>/preview.png`，发布
+  `job.preview`（`seq` / `step` / `total` / `width` / `height` / `at`）；HUD 仍不进入 `run.log`。
+- `app/jobs.py`：新增 `preview_path()` / `set_preview()` 与详情里的 `preview` 元数据。
+- `app/server.py`：新增 `GET /api/jobs/{id}/preview`（`image/png`、`no-store`）；能力含
+  `--preview-scale` 时按设置追加 scale 3（标准）/ 4（高清）。
+- 前端：任务详情预览卡（运行中显示，失败/取消显示最后一帧，成功后隐藏）、
+  `job.preview` SSE 局部 patch、设置页「任务详情显示采样预览」与清晰度选择；
+  预览图与说明改为纵向、水平居中。
+- 版本 `0.10.1` 同步四处（`app/__init__.py` / `web/package.json` / `build.ps1` / `installer.nsi`）；
+  `build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已恢复。
+
+### 0.10.2 验证
+
+- `pytest` **943 passed**（931 + 12 条采样预览测试）。
+- `tsc --noEmit` 通过；Vite build 通过（`index-DE6Lk1Dx.js` 701.48 kB /
+  `index-YlSV8sKL.css` 85.73 kB）。
+- `build.ps1 -SkipWeb` 通过：45.3 MB 应用 + 22,730,619 字节安装包，冒烟 health 通过，
+  exe FileVersion/ProductVersion 均为 `0.10.1`。
+- 真实 tela `0.5.18` + RTX 5090：320×320 / 5 帧 / 2 步经 JobRunner 实测，按采样步产出
+  90×90 预览，最终预览落盘，`run.log` 无 HUD。
+
+### 0.10.3 产物
+
+- `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（`0.10.1`）。
+- `dist\TelaDesktop-Setup-0.10.1.exe` —— NSIS 安装包（22,730,619 字节，
+  SHA256 `83AB6124…D44B0D`）。
+- `F:\TelaStudio-发布\TelaDesktop-Setup-0.10.1.exe`。
+
+---
+
 ## 0.9 提示词库 C07 与 RefMod F05（2026-12-15，`0.10.0`）
 
 > 应用版本 `0.9.0` → `0.10.0`：工作台补上可复用的提示词片段库；RefMod 补上批量创建与外部导入。

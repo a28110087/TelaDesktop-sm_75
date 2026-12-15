@@ -172,6 +172,35 @@ export function GeneralSettings({ bootstrap }: { bootstrap: Bootstrap }) {
                 onCheckedChange={(value) => save.mutate({ ui: { notify: value } })}
               />
             </div>
+            <div className="setting-row is-static">
+              <div className="setting-row-text">
+                <span className="setting-label">任务详情显示采样预览</span>
+                <span className="setting-desc">
+                  从 tela 的终端 HUD 解码低清降噪缩略图；不是最终画质。关闭后只保留进度，长任务数据量更小。
+                </span>
+              </div>
+              <Switch
+                checked={settings.ui.samplingPreview !== false}
+                onCheckedChange={(value) => save.mutate({ ui: { samplingPreview: value } })}
+              />
+            </div>
+            <div className="setting-row is-static">
+              <div className="setting-row-text">
+                <span className="setting-label">采样预览清晰度</span>
+                <span className="setting-desc">
+                  标准约 90×90，高清约 120×120；高清会让渲染期间的终端输出更大。
+                </span>
+              </div>
+              <Select
+                value={settings.ui.samplingPreviewQuality ?? "standard"}
+                onChange={(event) => save.mutate({ ui: { samplingPreviewQuality: event.target.value } })}
+                style={{ width: 150 }}
+                disabled={settings.ui.samplingPreview === false}
+              >
+                <option value="standard">标准</option>
+                <option value="high">高清</option>
+              </Select>
+            </div>
           </div>
         </CardBody>
       </Card>

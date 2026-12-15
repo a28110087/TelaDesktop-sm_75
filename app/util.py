@@ -107,6 +107,30 @@ def atomic_write_text(path: Path, text: str, *, encoding: str = "utf-8") -> None
     _atomic_write(Path(path), text, encoding=encoding)
 
 
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Binary sibling of :func:`atomic_write_text` (preview PNGs)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_bytes(data)
+        last: OSError | None = None
+        for attempt in range(12):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError as exc:  # Windows: target briefly locked
+                last = exc
+                time.sleep(0.01 * (attempt + 1))
+        assert last is not None
+        raise last
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def sha256_file(path: Path, *, chunk: int = 1 << 20, progress: Callable[[int], None] | None = None) -> str:
     import hashlib
 

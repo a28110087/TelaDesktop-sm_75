@@ -782,6 +782,7 @@ class AppContext:
             notifier=notify.notify,
             taskbar=taskbar.TaskbarProgress(),
             before_render_provider=self._before_render,
+            preview_enabled_provider=settings.sampling_preview_enabled,
         )
         self.prompts.render_busy = self._render_busy
         # M3 download centre: resumable model downloads against the configured
@@ -819,6 +820,15 @@ class AppContext:
                     caps = None
             if caps and "--preview" in (caps.get("flags") or []):
                 preview_args = ["--preview", "on"]
+                # ``--preview-scale`` is newer than ``--preview``; only append
+                # it when the engine advertises it.  A disabled preview still
+                # uses the smallest scale because the HUD is what carries the
+                # ``step n/m`` progress lines today.
+                if "--preview-scale" in (caps.get("flags") or []):
+                    try:
+                        preview_args += ["--preview-scale", self.settings.preview_scale()]
+                    except Exception:  # noqa: BLE001 - settings read must not block renders
+                        preview_args += ["--preview-scale", "3"]
         return {
             "exePath": exe,
             "version": version,
@@ -2852,6 +2862,25 @@ def create_app(ctx: AppContext) -> FastAPI:
     @app.get("/api/jobs/{job_id}")
     async def jobs_get(job_id: str) -> dict[str, Any]:
         return {"job": await run_in_threadpool(ctx.jobs.get, job_id)}
+
+    @app.get("/api/jobs/{job_id}/preview")
+    async def jobs_preview(job_id: str) -> FileResponse:
+        """Latest low-resolution sampling preview, as a PNG.
+
+        The image is written atomically by the runner; this route only checks
+        that the job exists (so a deleted job cannot leak a stale file) and
+        serves the one path derived from the job id.  There is no arbitrary
+        ``path`` parameter here on purpose.
+        """
+        await run_in_threadpool(ctx.jobs.get, job_id)
+        target = ctx.jobs.preview_path(job_id)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="该任务还没有采样预览")
+        return FileResponse(
+            target,
+            media_type="image/png",
+            headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+        )
 
     @app.get("/api/jobs/{job_id}/logs")
     async def jobs_logs(job_id: str, after: int = 0, limit: int = 500) -> dict[str, Any]:

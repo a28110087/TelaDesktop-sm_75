@@ -338,6 +338,9 @@ export const api = {
       `/api/jobs?${new URLSearchParams({ ...(status ? { status } : {}), limit: String(limit) })}`,
     ),
   job: (id: string) => request<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}`),
+  /** Latest sampling preview; ``v`` busts WebView2's image cache per frame. */
+  jobPreviewUrl: (id: string, seq = 0) =>
+    `/api/jobs/${encodeURIComponent(id)}/preview${seq > 0 ? `?v=${seq}` : ""}`,
   createJob: (spec: Spec, title = "") =>
     request<{ job: Job }>("/api/jobs", { method: "POST", body: JSON.stringify({ spec, title }) }),
   cancelJob: (id: string) =>

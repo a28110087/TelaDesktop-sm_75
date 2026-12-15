@@ -12,7 +12,7 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手**时把简短�
 `#/tools` 有故事板编辑器、提示词助手与 RefMod 构建器（含批量创建 / 外部导入），工作台提示词卡片
 有可搜索的片段库；服务页 `#/serve` 可启动 / 停止 `tela serve`、查看 `/health`、释放显存并浏览端点。
 
-- 当前版本：`0.10.0`
+- 当前版本：`0.10.1`（0.10.0 交付提示词库 C07 / RefMod F05；0.10.1 补任务详情采样预览并居中）
 - 平台：Windows 10/11 x64（仅 NVIDIA RTX 30/40/50 系，`sm_86` / `sm_89` / `sm_120` / `sm_121`）
 - 形态：单实例桌面进程，WebView2 窗口 + 本地 FastAPI，SPA 与 API 同源
 
@@ -184,6 +184,7 @@ app/                 FastAPI 后端、引擎管理、任务运行器、窗口/�
   downloads.py       下载中心服务：并发 2 的队列、暂停 / 继续 / 取消、SSE 事件
   engine.py          引擎发现/下载/校验/解压/落位/激活/回滚/删除/doctor
   runner.py          串行 JobRunner：子进程 + Job Object、日志流、进度、取消
+  preview.py         ANSI 半块 HUD → PNG 的采样预览解码（标准库 zlib，无新依赖）
   jobs.py            任务索引（SQLite）+ job.json 快照 + run.log + 启动恢复
   library.py         作品库索引、元数据旁车、收藏标签、一键复现 spec
   thumbs.py          GDI+ / ffmpeg 缩略图渲染 + 按 path/mtime/size 的磁盘缓存
@@ -345,6 +346,7 @@ downloads\           模型下载的 .part / .part.json / .state.json（不进�
 | --- | --- |
 | ✅ | 串行队列（GPU 独占）、入队即校验、取消整棵进程树、重试为新任务 |
 | ✅ | 进度解析 `step n/m` / `frame n/m` / `NN %`，解析不到只显示阶段与已运行时长，不伪造百分比 |
+| ✅ | 任务详情采样预览：解码 tela 的 ANSI 半块 HUD，按采样步显示 90×90 / 120×120 低清 PNG（设置可关闭；不是最终画质） |
 | ✅ | 日志流（ANSI / OSC 与控制帧去噪）、过滤、搜索、暂停滚动、复制 |
 | ✅ | 失败诊断：11 类常见错误映射为中文可行动建议 |
 | ✅ | 崩溃恢复：`running` 但进程已消失的任务标记为 `interrupted` |

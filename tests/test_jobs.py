@@ -97,6 +97,38 @@ def test_get_roundtrip(tmp_path: Path) -> None:
     assert loaded["spec"]["mode"] == "i2v"
     assert loaded["error"] is None
     assert loaded["progress"] is None
+    assert loaded["preview"] is None
+
+
+def test_set_preview_writes_png_and_metadata(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    created = store.create(_spec(), title="t", argv=["render"], display="d")
+    png = b"\x89PNG\r\n\x1a\nfake"
+    meta = store.set_preview(
+        created["id"],
+        png=png,
+        width=32,
+        height=16,
+        seq=2,
+        step=3,
+        total=10,
+    )
+
+    assert meta["seq"] == 2
+    assert meta["step"] == 3
+    assert meta["total"] == 10
+    assert meta["width"] == 32
+    assert meta["height"] == 16
+    assert store.preview_path(created["id"]).read_bytes() == png
+    assert store.get(created["id"])["preview"] == meta
+
+
+def test_delete_removes_preview(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    created = store.create(_spec(), title="t", argv=["render"], display="d")
+    store.set_preview(created["id"], png=b"png", width=1, height=1, seq=1)
+    store.delete(created["id"])
+    assert not store.preview_path(created["id"]).exists()
 
 
 def test_list_filters_and_orders(tmp_path: Path) -> None:

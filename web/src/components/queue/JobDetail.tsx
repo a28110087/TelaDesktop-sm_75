@@ -1,7 +1,8 @@
 import clsx from "clsx";
-import { Clock, Cpu, FileText, Gauge } from "lucide-react";
+import { Clock, Cpu, FileText, Gauge, ScanEye } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Job } from "../../lib/types";
+import { api } from "../../lib/api";
 import { Badge, Button, KeyValue, Progress } from "../ui";
 import { dateTime } from "../../lib/format";
 import { STATUS_LABEL, STATUS_TONE, formatDuration, statusIcon } from "./JobList";
@@ -53,6 +54,57 @@ function Elapsed({ startedAt }: { startedAt: string | null }) {
   if (!Number.isFinite(started)) return null;
   const seconds = Math.max(0, (now - started) / 1000);
   return <span className="mono small">已运行 {formatDuration(seconds)}</span>;
+}
+
+/**
+ * Latest low-resolution sampling preview.
+ *
+ * The image comes from tela's terminal HUD, so it is intentionally presented
+ * as a thumbnail with an explicit "not the final frame" label.  It is hidden
+ * after success because the real artifact card below is then authoritative.
+ */
+function PreviewCard({ job }: { job: Job }) {
+  const preview = job.preview;
+  if (!preview) return null;
+  if (job.status !== "running" && job.status !== "failed" && job.status !== "cancelled") return null;
+  const step =
+    typeof preview.step === "number" && typeof preview.total === "number"
+      ? `第 ${preview.step} / ${preview.total} 步`
+      : "采样预览";
+  return (
+    <section className="wb-card job-preview-card">
+      <header className="wb-card-head">
+        <ScanEye size={15} />
+        <h3>采样预览</h3>
+        <Badge tone="info">低清</Badge>
+        <span className="spacer" />
+        <span className="muted small">{step}</span>
+      </header>
+      <div className="wb-card-body job-preview-body">
+        <div className="job-preview-frame">
+          <img
+            src={api.jobPreviewUrl(job.id, preview.seq)}
+            alt="采样过程预览"
+            width={preview.width || undefined}
+            height={preview.height || undefined}
+            loading="eager"
+            decoding="async"
+          />
+        </div>
+        <div className="job-preview-meta">
+          <p className="muted small">
+            {job.status === "failed" || job.status === "cancelled"
+              ? "任务结束前的最后一帧，不是最终产物。"
+              : "来自终端 HUD 的低清降噪预览，不是最终画质。"}
+          </p>
+          <p className="muted small mono">
+            {preview.width && preview.height ? `${preview.width}×${preview.height}` : "等待首帧"}
+            {preview.at ? ` · ${dateTime(preview.at)}` : ""}
+          </p>
+        </div>
+      </div>
+    </section>
+  );
 }
 
 export function JobDetail({
@@ -119,6 +171,8 @@ export function JobDetail({
           </p>
         </div>
       )}
+
+      <PreviewCard job={job} />
 
       {job.error && (
         <ErrorCard error={job.error} exitCode={job.exitCode} rawTail={logs.slice(-30).map((item) => item.line).join("\n")} />

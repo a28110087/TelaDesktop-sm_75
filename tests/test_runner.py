@@ -33,6 +33,8 @@ FAKE_ENGINE = textwrap.dedent(
         mode = "crash"
     elif "--hud" in args:
         mode = "hud"
+    elif "--preview" in args:
+        mode = "preview"
     elif "--stages" in args:
         mode = "stages"
     elif "--shots-codepage" in args:
@@ -68,6 +70,27 @@ FAKE_ENGINE = textwrap.dedent(
         if out_path:
             Path(out_path).parent.mkdir(parents=True, exist_ok=True)
             Path(out_path).write_bytes(b"fake-mp4")
+        sys.exit(0)
+
+    if mode == "preview":
+        # Eight half-block rows at a 32px width, then a blank line and a plain
+        # step line.  The runner must decode the rows, publish job.preview and
+        # still keep the block glyphs out of run.log.
+        for step in range(1, 3):
+            for row in range(8):
+                print(
+                    f"\\x1b[38;2;{20 + row};{30 + row};{40 + row}m"
+                    + "▀" * 32
+                    + f"  preview row {row}\\x1b[0m",
+                    flush=True,
+                )
+            print("", flush=True)
+            print(f"step {step}/2", flush=True)
+            time.sleep(0.05)
+        if out_path:
+            Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(out_path).write_bytes(b"fake-mp4")
+        print("render complete", flush=True)
         sys.exit(0)
 
     if mode == "stages":
@@ -626,6 +649,48 @@ def test_hud_frames_drive_progress_without_flooding_the_log(tmp_path: Path, fake
     # ANSI sequences and animated block frames never reach run.log.
     assert "\x1b" not in log
     assert "▀" not in log
+
+
+def test_preview_frames_are_decoded_and_kept_out_of_the_log(
+    tmp_path: Path, fake_engine: Path
+) -> None:
+    runner, store, events, _out = _runner(tmp_path, fake_engine)
+    job = runner.submit(_spec(tmp_path), title="preview", extra_args=["--preview"])
+    done = _wait(store, job["id"])
+    _wait_event(events, "job.finished")
+    preview_event = _wait_event(events, "job.preview")
+
+    assert done["status"] == "succeeded", done
+    preview = done["preview"]
+    assert preview is not None
+    assert preview["seq"] >= 1
+    assert preview["step"] in {1, 2}
+    assert preview["total"] == 2
+    assert preview["width"] == 32
+    assert preview["height"] == 16
+    png = store.preview_path(job["id"]).read_bytes()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    assert preview_event["seq"] >= 1
+    assert preview_event["width"] == preview["width"]
+
+    log = store.tail_log_text(job["id"], lines=100)
+    assert "\x1b" not in log
+    assert "▀" not in log
+    assert "step 2/2" in log
+
+
+def test_preview_can_be_disabled(tmp_path: Path, fake_engine: Path) -> None:
+    """The setting only disables decoding; the render itself stays untouched."""
+    runner, store, events, _out = _runner(tmp_path, fake_engine)
+    runner._preview_enabled_provider = lambda: False
+    job = runner.submit(_spec(tmp_path), title="preview-off", extra_args=["--preview"])
+    done = _wait(store, job["id"])
+    _wait_event(events, "job.finished")
+
+    assert done["status"] == "succeeded", done
+    assert done["preview"] is None
+    assert not store.preview_path(job["id"]).exists()
+    assert not any(name == "job.preview" for name, _payload in events)
 
 
 # -- system notification / taskbar (A6) -----------------------------------

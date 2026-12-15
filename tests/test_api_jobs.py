@@ -113,6 +113,28 @@ def test_job_not_found(client_env) -> None:
     assert client.get("/api/jobs/20261207-000000-deadbeef").status_code == 404
 
 
+def test_job_preview_endpoint_serves_only_the_stored_frame(client_env) -> None:
+    client, ctx, tmp_path = client_env
+    job = client.post("/api/jobs", json={"spec": _runnable_spec(tmp_path)}).json()["job"]
+
+    missing = client.get(f"/api/jobs/{job['id']}/preview")
+    assert missing.status_code == 404
+
+    png = b"\x89PNG\r\n\x1a\npreview"
+    ctx.jobs.set_preview(job["id"], png=png, width=32, height=16, seq=1, step=1, total=2)
+    response = client.get(f"/api/jobs/{job['id']}/preview")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    assert "no-store" in response.headers.get("cache-control", "")
+    assert response.content == png
+
+    # The detail payload carries the metadata so a reload can build the URL.
+    detail = client.get(f"/api/jobs/{job['id']}").json()["job"]
+    assert detail["preview"]["seq"] == 1
+    assert detail["preview"]["step"] == 1
+    assert detail["preview"]["width"] == 32
+
+
 def test_cancel_queued_job(client_env) -> None:
     client, _ctx, tmp_path = client_env
     job = client.post("/api/jobs", json={"spec": _runnable_spec(tmp_path)}).json()["job"]

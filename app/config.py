@@ -80,6 +80,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         # Show a Windows notification when a job finishes while the window is
         # not focused. The in-app toast covers the focused case.
         "notify": True,
+        # Decode tela's terminal HUD into a low-resolution sampling preview in
+        # the job detail.  The HUD is emitted anyway for step progress; this
+        # only controls whether the runner spends CPU turning it into PNG.
+        "samplingPreview": True,
+        # ``standard`` keeps the terminal preview at 90x90 (scale 3);
+        # ``high`` uses the engine maximum (scale 4, about 120x120).
+        "samplingPreviewQuality": "standard",
     },
     "library": {
         # Write a `<name>.json` sidecar next to every indexed artefact (E05).
@@ -303,6 +310,25 @@ class SettingsStore:
     def notify_enabled(self) -> bool:
         """Whether finished jobs may raise a Windows notification (D10)."""
         return bool(self.section("ui").get("notify", True))
+
+    def sampling_preview_enabled(self) -> bool:
+        """Whether the runner should decode tela's HUD into a preview PNG."""
+        return bool(self.section("ui").get("samplingPreview", True))
+
+    def sampling_preview_quality(self) -> str:
+        """``standard`` (scale 3) or ``high`` (scale 4); unknown falls back."""
+        value = str(self.section("ui").get("samplingPreviewQuality") or "").strip().lower()
+        return "high" if value == "high" else "standard"
+
+    def preview_scale(self) -> str:
+        """Value for ``--preview-scale``.
+
+        Even when previews are disabled the HUD must stay on: it is what carries
+        ``step n/m``.  The smallest scale keeps that progress stream cheap.
+        """
+        if not self.sampling_preview_enabled():
+            return "0.5"
+        return "4" if self.sampling_preview_quality() == "high" else "3"
 
     def serve_port(self) -> int:
         """Default port for the ``tela serve`` console (UI form initial value)."""

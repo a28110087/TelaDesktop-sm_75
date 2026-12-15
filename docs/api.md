@@ -726,8 +726,9 @@ id 前缀 `builtin:`，只读）。记录形状：`{ id, title, tags, text, mode
 | GET | `/api/jobs?status=&limit=` | 队列列表；`status` 取 `queued` / `running` / `succeeded` / `failed` / `cancelled` / `interrupted` |
 | POST | `/api/jobs` | 校验通过后入队 `{ spec, title }`，返回 `{ job }` |
 | POST | `/api/jobs/batch` | 批量入队 `{ spec, title, count ≤ 50, seed, seedStep, steps[], samplers[], sizes[], cfgs[], failurePolicy, nameTemplate }`：seed 轴 + 四个可选轴做笛卡尔积，返回 `{ jobs, count, policy }` |
-| GET | `/api/jobs/{id}` | 任务详情（含 spec、argv、进度、诊断、产物；素材或输出路径非 ASCII 时另有 `aliases`） |
+| GET | `/api/jobs/{id}` | 任务详情（含 spec、argv、进度、诊断、产物、最新 `preview` 元数据；素材或输出路径非 ASCII 时另有 `aliases`） |
 | GET | `/api/jobs/{id}/logs?after=&limit=` | 增量日志分页；未知任务返回 404 而不是空日志 |
+| GET | `/api/jobs/{id}/preview` | 最新采样预览 PNG（`image/png`，`Cache-Control: no-store`）；尚无预览或未知任务返回 404。只接受任务 id，没有任意 `path` 参数 |
 | POST | `/api/jobs/{id}/cancel` | 取消排队中或运行中的任务（终止整棵进程树） |
 | POST | `/api/jobs/{id}/retry` | 复制为新任务重跑，不覆盖原记录 |
 | POST | `/api/jobs/{id}/reveal` | 在资源管理器中定位第一个产物 |
@@ -751,6 +752,13 @@ id 前缀 `builtin:`，只读）。记录形状：`{ id, title, tags, text, mode
   未知值 → `400 JOB_POLICY_INVALID`。
 - `nameTemplate` 写入 `spec.output.nameTemplate`，入队时由 `default_output_path()` 渲染成最终文件名（见 §4 规则 29）。
 - `POST /api/queue/import` 的坏 spec 是**单条跳过**：该条进 `skipped`，其余照常入队，不整批失败。
+- **采样预览**：`render` 任务运行中，runner 把 tela 的 ANSI 半块 HUD 解码成一张低清 PNG，
+  每个采样步最多写一次 `<jobDir>/preview.png`，并在任务详情里带
+  `preview: { seq, step, total, width, height, at }`。它是降噪缩略图，不是最终画质；
+  `GET /api/jobs/{id}/preview` 只服务这张由任务 id 推导出的文件。
+  设置 `ui.samplingPreview` 关闭后不再解码（引擎仍带 `--preview on --preview-scale 0.5` 以保留进度），
+  `ui.samplingPreviewQuality` 取 `standard`（scale 3，约 90×90）或 `high`（scale 4，约 120×120）。
+  `--preview` / `--preview-scale` 仍是 runner 运行时追加，不出现在命令预览或导出的脚本里。
 - 导出端点用 `JobStore.list()`（不带 spec）拿列表，再逐条 `get()` 回填 spec；两次读取之间被删掉的任务直接不导出。
 - **非 ASCII 素材 / 输出路径**（`app/pathalias.py`）：入队时把参考素材、首尾帧、`--audio`、
   画布 / 遮罩与 `-o` 改写成任务私有 ASCII 工作区的路径（同卷硬链接、跨卷复制），
@@ -844,6 +852,7 @@ id 前缀 `builtin:`，只读）。记录形状：`{ id, title, tags, text, mode
 | `job.started` | 子进程启动（带 `pid`、`engineVersion`） |
 | `job.log` | 日志批次（100ms 合并推送） |
 | `job.progress` | 进度（250ms 或百分点变化 ≥1 才推） |
+| `job.preview` | 采样预览更新（`seq` / `step` / `total` / `width` / `height` / `at`；每个采样步最多一帧；图片本身走 `GET /api/jobs/{id}/preview`） |
 | `job.finished` | 成功，带 `artifacts` 与耗时 |
 | `job.failed` | 失败，带中文诊断 `error` |
 | `job.cancelled` | 取消完成 |

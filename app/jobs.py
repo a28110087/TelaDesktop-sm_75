@@ -29,7 +29,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Iterator
 
-from .util import atomic_write_json, now_iso, read_json
+from .util import atomic_write_bytes, atomic_write_json, now_iso, read_json
 
 JOB_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 MAX_PID = 2**31 - 1
@@ -171,6 +171,10 @@ class JobStore:
     def _log_path(self, job_id: str) -> Path:
         return self.job_dir(job_id) / "run.log"
 
+    def preview_path(self, job_id: str) -> Path:
+        """Latest decoded sampling preview for a job (PNG, overwritten)."""
+        return self.job_dir(job_id) / "preview.png"
+
     # -- create / read ---------------------------------------------------
     def create(
         self,
@@ -219,6 +223,7 @@ class JobStore:
             "artifacts": [],
             "error": None,
             "progress": None,
+            "preview": None,
         }
         atomic_write_json(self._snapshot_path(job_id), snapshot)
         self._log_path(job_id).touch(exist_ok=True)
@@ -403,6 +408,40 @@ class JobStore:
             },
         )
 
+    def set_preview(
+        self,
+        job_id: str,
+        *,
+        png: bytes,
+        width: int,
+        height: int,
+        seq: int,
+        step: int | None = None,
+        total: int | None = None,
+    ) -> dict[str, Any]:
+        """Store the latest low-res sampling preview and its step metadata.
+
+        The PNG is overwritten in place (one frame per job, not a history);
+        ``job.json`` gets a small metadata block so a page reload can build the
+        image URL without waiting for an SSE event.
+        """
+        job_id = _sanitize_id(job_id)
+        if not png:
+            raise JobError("空的预览图", "JOB_PREVIEW_INVALID")
+        if not self._snapshot_path(job_id).is_file():
+            raise JobError(f"任务不存在：{job_id}", "JOB_NOT_FOUND")
+        atomic_write_bytes(self.preview_path(job_id), png)
+        meta = {
+            "seq": max(1, int(seq)),
+            "step": step,
+            "total": total,
+            "width": max(1, int(width)),
+            "height": max(1, int(height)),
+            "at": now_iso(),
+        }
+        self._patch(job_id, {"preview": meta})
+        return meta
+
     def finish(
         self,
         job_id: str,
@@ -581,6 +620,7 @@ class JobStore:
             "artifacts": snapshot.get("artifacts") or [],
             "error": snapshot.get("error"),
             "progress": snapshot.get("progress"),
+            "preview": snapshot.get("preview"),
         }
         if include_spec:
             data["spec"] = snapshot.get("spec") or {}
@@ -613,6 +653,7 @@ class JobStore:
             "artifacts": [],
             "error": error,
             "progress": None,
+            "preview": None,
         }
 
 

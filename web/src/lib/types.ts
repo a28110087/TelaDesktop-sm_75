@@ -259,7 +259,7 @@ export interface SettingsFile {
   };
   download: { mirror: string; proxy: string };
   serve: { port: number; allowLan: boolean };
-  ui: { theme: string; language: string; onboarded?: boolean; startPage?: string; reduceMotion?: boolean; logFontSize?: number; checkOnStart?: boolean; checkAppUpdate?: boolean; preventSleep?: boolean; notify?: boolean };
+  ui: { theme: string; language: string; onboarded?: boolean; startPage?: string; reduceMotion?: boolean; logFontSize?: number; checkOnStart?: boolean; checkAppUpdate?: boolean; preventSleep?: boolean; notify?: boolean; samplingPreview?: boolean; samplingPreviewQuality?: string };
   library: { sidecar: boolean };
 }
 
@@ -1022,6 +1022,16 @@ export interface JobProgress {
   activityAt: string | null;
 }
 
+/** Latest low-resolution sampling preview decoded from tela's terminal HUD. */
+export interface JobPreview {
+  seq: number;
+  step: number | null;
+  total: number | null;
+  width: number;
+  height: number;
+  at: string | null;
+}
+
 export interface Job {
   id: string;
   status: JobStatus;
@@ -1039,6 +1049,7 @@ export interface Job {
   artifacts: JobArtifact[];
   error: JobError | null;
   progress: JobProgress | null;
+  preview: JobPreview | null;
   spec?: Spec;
   argv?: string[];
   display?: string;

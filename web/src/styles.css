@@ -5019,6 +5019,51 @@ html[data-reduce-motion="true"] *::after {
   border-radius: var(--radius);
 }
 
+.job-preview-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.job-preview-frame {
+  flex: 0 0 240px;
+  width: 240px;
+  height: 240px;
+  margin-inline: auto;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+}
+
+.job-preview-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.job-preview-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  text-align: center;
+}
+
+@media (max-width: 760px) {
+  .job-preview-frame {
+    flex-basis: auto;
+    width: min(240px, 100%);
+    height: min(240px, 60vw);
+  }
+}
+
 .job-kv-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));

@@ -8,7 +8,7 @@
 4. `design.md` —— 架构、数据布局、引擎安装算法与 M0–M6 里程碑（约 112 KB，建议用 `grep` + 分段 `read`）。
 5. `features.md` —— 产品功能清单与 MVP 边界。
 
-当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付**，版本 **`0.10.0`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）**，版本 **`0.10.1`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
 
 ---
 
@@ -17,7 +17,7 @@
 > 逐条交付记录、历史验证日志与每次构建的细节已归档到 `docs/history.md`。
 > 这里只保留「现在是怎样」和必须遵守的约束。
 
-- 应用版本：`0.10.0`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。本轮发布提示词库 C07 与 RefMod F05；`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
+- 应用版本：`0.10.1`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
 - 已完成（M0–M4 + M5 故事板 + M5 RefMod + M6 提示词助手 + M6 平台化 · serve + M7 客户端自更新；逐条细节见 `docs/history.md`）：
   - **M0 外壳**：WebView2 桌面壳（失败降级到浏览器）、FastAPI 本地 API（会话 Cookie / Origin 白名单 / CSP / 单实例 / 日志 / SSE）、GPU 与 `tela doctor --json` 检测、设置与诊断包、PyInstaller onedir + NSIS 安装包。
   - **M1 建模与运行**：Spec 归一化与硬约束校验、`#/generate` 工作台（素材槽 / 六段式提示词 / 参数 / 校验 / 命令预览 / 草稿）、串行 JobRunner（子进程 + Job Object + 取消兜底）、`#/queue` 队列与失败诊断、`#/library` 作品库索引与一键复现。
@@ -31,12 +31,12 @@
   - **M7 客户端自更新（`0.8.0`）**：`app/updater.py` 检查 `mailzwj/TelaDesktop` 的 GitHub Release（`TelaDesktop-Setup-<ver>.exe` + `digest`，30 分钟缓存），`app/updateservice.py` 单飞下载与 SSE；顶栏提醒、更新说明弹窗、一键下载 → 校验 → 重启并静默安装；`GET/POST /api/app/update*` 5 条端点；有渲染/排队任务或引擎更新时拒绝安装；源码 / 免安装目录版只提示手动下载。
   - **M6 平台化 · `tela serve` 控制台（`0.9.0`）**：`#/serve` 全页控制台；`app/serve.py` 的 `ServeManager` 拥有子进程（argv 列表 + `CREATE_NO_WINDOW` + Job Object），状态机 `stopped → starting → ready → degraded → stopping/failed`；启动前端口检测、`/health` 轮询到 `ready === true`、`/free` 显存回收差值、日志尾部、`serve.state` SSE；5 条 `/api/serve*` 端点 + `serve` 设置段（`port` / `allowLan`）；局域网监听需设置显式开启 + 每次启动二次确认；与本地渲染互斥（serve 运行时工作台弹「停止 serve 并继续」，启动 serve 时有运行/排队任务返回 `SERVE_RENDER_BUSY`）。**I05 在线试调未做**（端点卡只给 curl 复制）。
   - 仍未做：局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入、`tela quantize` 向导、serve 在线试调、独立示例工程。
-- 验证状态（最近一次，`0.10.0`，2026-12-15）：`pytest` **931 passed**（929 + 2 条 C07/F05 测试）；`tsc --noEmit` 通过；Vite build 通过（`index-Bo261dCC.js` 697.90 kB / `index-s8VFV-tP.css` 85.11 kB）；`build.ps1 -SkipWeb` 通过（45.2 MB 应用 + 22,718,998 字节安装包；冒烟 health 通过；exe FileVersion/ProductVersion 均为 `0.10.0`）。真实引擎 `0.5.18` 已手工跑通 serve 启动 → `/health` ready → `/free` → 停止。真实自更新闭环（0.8.0 → 下一版本）仍未实跑，发布前需用两个相邻 Release 验证「检查 → 下载 → 重启 → 静默安装 → 自动打开」。
-- 产物（最近一次打包：2026-12-15，**`0.10.0`**；未内置引擎；含客户端自更新、serve、提示词库与 RefMod F05）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 45.2 MB，FileVersion/ProductVersion 均为 `0.10.0`）。
-  - `dist\TelaDesktop-Setup-0.10.0.exe` —— NSIS 安装包（22,718,998 字节，SHA256 `9A60D3DA…6D3716`）。
-  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.10.0.exe` —— 工作区外的发布副本。
-  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
+- 验证状态（最近一次，`0.10.1`，2026-12-15）：`pytest` **943 passed**（931 + 12 条采样预览测试）；`tsc --noEmit` 通过；Vite build 通过（`index-DE6Lk1Dx.js` 701.48 kB / `index-YlSV8sKL.css` 85.73 kB）；`build.ps1 -SkipWeb` 通过（45.3 MB 应用 + 22,730,619 字节安装包；冒烟 health 通过；exe FileVersion/ProductVersion 均为 `0.10.1`）。真实引擎 `0.5.18` 已手工跑通 serve 启动 → `/health` ready → `/free` → 停止。真实自更新闭环（0.8.0 → 下一版本）仍未实跑，发布前需用两个相邻 Release 验证「检查 → 下载 → 重启 → 静默安装 → 自动打开」。
+- 产物（最近一次打包：2026-12-15，**`0.10.1`**；未内置引擎；含客户端自更新、serve、提示词库、RefMod F05 与任务详情采样预览）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 45.3 MB，FileVersion/ProductVersion 均为 `0.10.1`）。
+  - `dist\TelaDesktop-Setup-0.10.1.exe` —— NSIS 安装包（22,730,619 字节，SHA256 `83AB6124…D44B0D`）。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.10.1.exe` —— 工作区外的发布副本。
+  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 
@@ -84,6 +84,7 @@ app/                     Python 后端
   library.py             作品库索引（SQLite）、元数据旁车、收藏标签、一键复现 spec
   thumbs.py              GDI+ / ffmpeg 缩略图渲染 + 按 path/mtime/size 的磁盘缓存
   runner.py              串行 JobRunner：子进程 + Job Object、日志流、进度、取消
+  preview.py             tela ANSI 半块 HUD → PNG 的采样预览解码（标准库 zlib）
   winjob.py              Windows Job Object 包装（runner 与 llama-server 共用）
   deps.py                运行时依赖：llama.cpp / FFmpeg 检测、安装、卸载
   depservice.py          依赖安装后台线程 + 进度状态机
@@ -330,8 +331,10 @@ engines/tela/
 - **新连接**（没有 `Last-Event-ID` / `since`）只回放最近一条 `engine.state`，不要重放历史通知；否则每次打开窗口会重复弹出旧的“更新完成”提示。
 - **断线重连**带 `Last-Event-ID` 时补发该 id 之后的事件。
 - 安装事件：`engine.install.started`、`engine.state`、`engine.install.finished`、`engine.install.failed`、`engine.install.cancelled`、`engine.changed`。
-- 任务事件：`job.created`、`job.started`、`job.log`、`job.progress`、`job.finished`、`job.failed`、`job.cancelled`。
+- 任务事件：`job.created`、`job.started`、`job.log`、`job.progress`、`job.preview`、`job.finished`、`job.failed`、`job.cancelled`。
   日志按 100ms 批量合并推送，进度 250ms 或百分点变化 ≥1 才推；**不要在循环里逐行 publish**，否则 SSE 会被高频日志淹没。
+  `job.preview` 每采样步最多一帧，只带 `seq` / `step` / `total` / `width` / `height` / `at`；图片走
+  `GET /api/jobs/{id}/preview`（`image/png`，`no-store`），不要把 base64 塞进 SSE。
 - 前端 `useServerEvents()` 负责把 SSE 映射到 Zustand live store 与 TanStack Query 失效；不要在多个组件里重复创建 EventSource。
 
 ### 5.7 设置与用户数据
@@ -539,7 +542,7 @@ pnpm build
 - 阻止休眠与记住上次页面已实现（均默认关闭）：前者用 `SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)`，只挡住系统睡眠、不挡显示器熄灭；后者把页面级 hash 存 `localStorage["tela.lastPage"]`，不带任务/作品 id。
 - **真实出片已验证（tela 0.4.27 + `F:\Workspace\tela-models`）**：t2v / 320×320 / 73 帧 / euler 4 步 / `--quant dit=w4a8` 通过真实 AppContext + JobRunner 顺利出片（H.264 / yuv420p / 24fps / 3.04s），产物入库、一键复现、导出 `.ps1` 在应用外独立执行也全部通过。脚本见 `.tmp/real-e2e/real_render.py`、`verify_followup.py`（生成物，不入库）。§12-2（不支持硬件的启动阻断）仍因只有 RTX 5090 无法验证；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级已由 `tests/test_validate.py`、`tests/test_server.py`、`tests/test_estimate.py` 覆盖。
 - **不支持 GPU 的三道闸门要一起改**（issue #1）：① `app/server.py` 的 `_assert_gpu_supported()` 在 `/api/engine/install` 里先于选源拒绝（`ENGINE_GPU_UNSUPPORTED` → 400），`_status_for()` 里有显式分支；② `estimate_job(..., gpu_supported=)` 在 `readiness.level == "block"` 时把 `level` 降为 `block` 并追加「架构不在支持范围」的 note，避免显存够用就报绿色 `ok`；③ `V01_GPU_ARCH` **不带 `field`**——工作台没有 GPU 控件，指向 `engine.version` 会让「定位字段」查一个不存在的选择器，只保留 `openSettings` 的 route。前端 `EngineSettings.tsx` 用 `bootstrap.hardware.readiness.supported` 禁用「一键安装 / 导入 zip / 更新」，`Onboarding.tsx` 在引擎步骤给 danger 提示。三者共用同一个 readiness 判定，不要各写一套。
-- 真实 tela 进度已校准：管道（非 TTY）下 `--preview auto` 不输出任何进度，`--preview on` 输出 ANSI HUD 的 `step n/m`。runner 现在强制 `--preview on`（仅当引擎能力含该 flag），并负责剥控制码、按 `\r` 切行、丢弃 HUD 帧。`done n/m` 完成行**刻意不解析**：它按「分窗口」计数，不是最终进度。
+- 真实 tela 进度已校准：管道（非 TTY）下 `--preview auto` 不输出任何进度，`--preview on` 输出 ANSI HUD 的 `step n/m`。runner 现在强制 `--preview on`（仅当引擎能力含该 flag），并负责剥控制码、按 `\r` 切行、丢弃 HUD 帧；这些像素只用于任务详情的低清采样预览（`app/preview.py` + `GET /api/jobs/{id}/preview`），不进入 `run.log`。`done n/m` 完成行**刻意不解析**：它按「分窗口」计数，不是最终进度。
 - 真实渲染里 step 计数来得晚：一次 73 帧 / 4 步的作业约 18 s，前 ~14 s 全在编码提示词与加载权重，**只有阶段可显示**。不要为了「有百分比」去伪造编码进度。
 - `tela doctor --json` 的 `models.dir` 可能与应用注入的 `TELA_MODELS` 不同（真机扫到了 ComfyUI 目录）。判断模型是否就绪一律以 `ModelCatalog` 扫描注入根的结果为准；doctor 的模型行只作补充展示。
 - **`doctor()` 返回的 `models` 是映射后的 camelCase**（`textEncoder` / `videoVaeDec` / `videoVaeEnc` / `imageVae`），不是引擎原生的 snake_case。要拿它做判断时别再写 `video_vae_dec`——那会永远读成 `None`，`V22_MODEL_NAME_MISMATCH` 就会在健康的模型根上误报（这条已经踩过一次）。

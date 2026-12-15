@@ -1026,6 +1026,10 @@ assign_to_job_object(proc)        # 失败仅告警，降级为 taskkill
 > 以及非空时才注入的 `HTTP_PROXY` / `HTTPS_PROXY`。
 
 - **实现现状**：runner 在引擎能力含 `--preview` 时**显式追加 `--preview on`**。真机 `tela 0.4.27` 实测：管道（非 TTY）下 `auto` 不输出任何进度，只有 `on` 才给 `step n/m` HUD。不传 `--preview off` 的顾虑（可能与未来版本行为冲突）仍然成立，所以只用 `on`，不用 `off`。
+- **实现现状（采样预览）**：能力含 `--preview-scale` 时按设置追加 `3`（标准）或 `4`（高清），
+  `app/preview.py` 把 ANSI truecolor 半块行解码成 PNG，按采样步写入 `<jobDir>/preview.png` 并发布
+  `job.preview`；`GET /api/jobs/{id}/preview` 只服务该任务的文件。像素流不会进入 `run.log`，
+  解析失败或设置关闭时只是没有预览，不影响渲染。分辨率约 90×90 / 120×120，属降噪缩略图。
 - 输出按字节读取 → `utf-8` 解码（`errors="replace"`）→ 去 ANSI → 按 `\r` / `\n` 切行（支持进度行回车刷新）。
 - 日志同时写 `run.log`（带时间戳与 stream 标记）与环形缓冲。
 

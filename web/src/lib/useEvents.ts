@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { QueryClient, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
-import type { Job, JobProgress } from "./types";
+import type { Job, JobPreview, JobProgress } from "./types";
 import { toast } from "../stores/toasts";
 import { useLiveStore } from "../stores/live";
 
@@ -24,6 +24,10 @@ interface JobEventPayload {
   total?: number | null;
   phase?: string | null;
   activityAt?: string | null;
+  seq?: number;
+  width?: number;
+  height?: number;
+  at?: string | null;
   error?: { code?: string; message?: string; detail?: string; hint?: string } | null;
   durationS?: number | null;
 }
@@ -138,6 +142,32 @@ function patchJobProgressQueries(queryClient: QueryClient, payload: JobEventPayl
       if (job.id !== jobId) return job;
       changed = true;
       return apply(job) as Job;
+    });
+    return changed ? { ...current, jobs } : current;
+  });
+}
+
+/** Patch only the preview block; ``job.preview`` is not a status transition. */
+function patchJobPreviewQueries(queryClient: QueryClient, payload: JobEventPayload): void {
+  const jobId = payload.jobId;
+  if (!jobId || typeof payload.seq !== "number") return;
+  const preview: JobPreview = {
+    seq: payload.seq,
+    step: typeof payload.step === "number" ? payload.step : null,
+    total: typeof payload.total === "number" ? payload.total : null,
+    width: typeof payload.width === "number" ? payload.width : 0,
+    height: typeof payload.height === "number" ? payload.height : 0,
+    at: typeof payload.at === "string" ? payload.at : null,
+  };
+  const apply = (job: Job | undefined): Job | undefined => (job ? { ...job, preview } : job);
+  queryClient.setQueryData<Job>(["job", jobId], apply);
+  queryClient.setQueriesData<{ jobs: Job[] }>({ queryKey: ["jobs"] }, (current) => {
+    if (!current?.jobs) return current;
+    let changed = false;
+    const jobs = current.jobs.map((job) => {
+      if (job.id !== jobId) return job;
+      changed = true;
+      return { ...job, preview };
     });
     return changed ? { ...current, jobs } : current;
   });
@@ -313,6 +343,12 @@ export function useServerEvents(): void {
       } catch {
         /* ignore malformed event */
       }
+      if (name === "job.preview") {
+        // A preview frame is not a status transition: patch the image metadata
+        // only, without refetching the job or re-rendering the queue.
+        patchJobPreviewQueries(queryClient, payload);
+        return;
+      }
       applyJobEvent(name, payload as Record<string, unknown>);
       // Terminal states are worth an in-app notification; logs/progress are not.
       const jobTitle =
@@ -365,7 +401,16 @@ export function useServerEvents(): void {
       }
     };
 
-    const jobEvents = ["job.created", "job.started", "job.log", "job.progress", "job.finished", "job.failed", "job.cancelled"];
+    const jobEvents = [
+      "job.created",
+      "job.started",
+      "job.log",
+      "job.progress",
+      "job.preview",
+      "job.finished",
+      "job.failed",
+      "job.cancelled",
+    ];
     const listeners = jobEvents.map((name) => [name, jobHandler(name)] as const);
 
     source.addEventListener("engine.state", onState as EventListener);
