@@ -61,7 +61,8 @@
 - `TelaDesktop-Setup-0.10.1.exe` —— NSIS 安装包
   - 大小：22,730,619 字节（21.7 MB）
   - SHA256：`83AB6124629372E97710C55996661F1494CF69CB30EEB81BEA6952B90AD44B0D`
-- 免安装目录版：`TelaDesktop\TelaDesktop.exe`（目录 45.3 MB）
+
+> Release 只上传安装包；免安装目录版仅作为本地构建产物，不随 Release 发布。
 
 发布副本：`F:\TelaStudio-发布\TelaDesktop-Setup-0.10.1.exe`（与构建产物哈希一致）。
 
