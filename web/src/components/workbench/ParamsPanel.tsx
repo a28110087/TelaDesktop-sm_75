@@ -12,6 +12,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Trash2,
+  TriangleAlert,
   Zap,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -52,6 +53,30 @@ const QUANT_OPTIONS: Record<(typeof QUANT_PARTS)[number], string[]> = {
 };
 // `text=w4a16` is new in 0.5.22; older engines reject it as an unknown type.
 const W4A16_MIN_ENGINE = "0.5.22";
+// `--latent-upscaler` is accepted from 0.5.20 but deliberately absent from
+// `tela render --help`, so the flag set cannot be used as the capability gate.
+const LATENT_MIN_ENGINE = "0.5.20";
+const LATENT_SCALES = [2, 3, 4] as const;
+const LATENT_WEIGHTS_URL =
+  "https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler/tree/main/minimax_h3_latent_upscaler_3d_conv_v1";
+const LATENT_BLOCKED_MODES = new Set([
+  "dub",
+  "refmod",
+  "quantize",
+  "replay",
+  "storyboard",
+  "long-video",
+]);
+type LatentUpscale = NonNullable<Spec["latentUpscale"]>;
+const EMPTY_LATENT: LatentUpscale = {
+  enabled: false,
+  model: "",
+  stage1Steps: 0,
+  scale: 2,
+  targetWidth: 0,
+  targetHeight: 0,
+  splitSigma: null,
+};
 const SAMPLERS = ["lcm", "euler", "piflow"];
 const PIX_FMTS = ["yuv420p", "yuv444p", "rgb24"];
 const AUDIO_MODES = [
@@ -99,6 +124,12 @@ export function ParamsPanel({
   const supportsSlg = !caps || (caps.flags ?? []).includes("--slg");
   const supportsDials = !caps || (caps.flags ?? []).includes("--dial");
   const supportsExtend = !caps || (caps.flags ?? []).includes("--extend");
+  const supportsLatent =
+    !caps ||
+    caps.latentUpscaler === true ||
+    (caps.latentUpscaler === undefined &&
+      compareVersion(caps.version, LATENT_MIN_ENGINE) >= 0);
+  const latentModeOk = !LATENT_BLOCKED_MODES.has(spec.mode) && !spec.mode.startsWith("image");
   const dialOptions = modelsQuery.data?.models.dials ?? [];
   // "加速与显存" starts expanded: it holds the knobs users reach for first
   // (vram-budget, cuda-graph, ref-cache) plus audio and long-video window
@@ -127,6 +158,17 @@ export function ParamsPanel({
       : previewGeometry;
   const width = actualSize?.width;
   const height = actualSize?.height;
+  const latent = spec.latentUpscale ?? EMPTY_LATENT;
+  const latentStage2 = (spec.sampling.steps || 0) - latent.stage1Steps;
+  const latentTarget =
+    latent.targetWidth > 0 && latent.targetHeight > 0
+      ? { width: latent.targetWidth, height: latent.targetHeight }
+      : width && height
+        ? {
+            width: Math.max(32, Math.round((width * latent.scale) / 32) * 32),
+            height: Math.max(32, Math.round((height * latent.scale) / 32) * 32),
+          }
+        : null;
 
   const mpOptions = useMemo(() => {
     const values: number[] = [...MEGAPIXEL_PRESETS];
@@ -294,6 +336,33 @@ export function ParamsPanel({
   const checkpointOptions = useMemo(() => toOptions(diffusion, primaryRoot), [diffusion, primaryRoot]);
   const loraOptions = useMemo(() => toOptions(loras, primaryRoot), [loras, primaryRoot]);
   const vaeOptions = useMemo(() => toOptions(vaes, primaryRoot), [vaes, primaryRoot]);
+  const latentModels = modelsQuery.data?.models.roles.latent_upscaler ?? [];
+  const latentOptions = useMemo(() => toOptions(latentModels, primaryRoot), [latentModels, primaryRoot]);
+  const setLatent = (key: keyof LatentUpscale, value: unknown) =>
+    patch((draft) => {
+      draft.latentUpscale = {
+        ...(draft.latentUpscale ?? EMPTY_LATENT),
+        [key]: value,
+      } as LatentUpscale;
+    });
+
+  const toggleLatent = (enabled: boolean) =>
+    patch((draft) => {
+      const current = draft.latentUpscale ?? EMPTY_LATENT;
+      const steps = Math.max(1, draft.sampling.steps || 1);
+      const defaultStage1 = Math.max(1, steps - Math.max(1, Math.round(steps * 0.25)));
+      draft.latentUpscale = {
+        ...current,
+        enabled,
+        model: current.model || latentOptions[0]?.value || "",
+        stage1Steps:
+          current.stage1Steps > 0
+            ? current.stage1Steps
+            : enabled
+              ? defaultStage1
+              : 0,
+      };
+    });
   const refmodOptions = useMemo(
     () =>
       (refmodsQuery.data?.refmods ?? []).map((item) => ({
@@ -848,6 +917,159 @@ export function ParamsPanel({
           </label>
         </div>
       </section>
+
+      {spec.latentUpscale?.enabled && (!supportsLatent || !latentModeOk) && (
+        <section className="wb-card">
+          <div className="wb-card-body">
+            <div className="asset-empty">
+              <TriangleAlert size={16} />
+              <span>
+                {!supportsLatent
+                  ? "当前引擎不支持 --latent-upscaler（需 0.5.20+）。已保留的两段式设置会阻断入队。"
+                  : `${spec.mode} 模式不支持两段式潜空间放大。已保留的设置会阻断入队。`}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<Trash2 size={13} />}
+                onClick={() =>
+                  patch((draft) => {
+                    draft.latentUpscale = {
+                      ...(draft.latentUpscale ?? EMPTY_LATENT),
+                      enabled: false,
+                      stage1Steps: 0,
+                    };
+                  })
+                }
+              >
+                关闭 SelfLift
+              </Button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {supportsLatent && latentModeOk && (
+        <section className="wb-card">
+          <header className="wb-card-head">
+            <Layers size={15} />
+            <h3>SelfLift 潜空间放大</h3>
+            <span className="muted small">两段式 · 省时间不省显存</span>
+          </header>
+          <div className="wb-card-body">
+            <div data-field="latentUpscale.enabled">
+              <Switch
+                checked={latent.enabled}
+                onCheckedChange={toggleLatent}
+                label="启用 --latent-upscaler"
+                description="首段在 output 尺寸采样，提升 latent 后到目标尺寸收尾。"
+              />
+            </div>
+            {latent.enabled && (
+              <>
+                <label className="field" data-field="latentUpscale.model">
+                  <span className="field-label">潜空间放大模型</span>
+                  <Select value={latent.model} onChange={(event) => setLatent("model", event.target.value)}>
+                    <option value="">
+                      {latentOptions.length === 0
+                        ? "（未找到 latent_upscale_models 里的模型）"
+                        : "（选择 latent_upscale_models 里的模型）"}
+                    </option>
+                    {latentOptions.map((item) => (
+                      <option key={item.value} value={item.value}>
+                        {item.label}
+                      </option>
+                    ))}
+                    {latent.model && !latentOptions.some((item) => item.value === latent.model) && (
+                      <option value={latent.model}>{latent.model}（当前）</option>
+                    )}
+                  </Select>
+                </label>
+                <span className="field-hint">
+                  放在 &lt;模型根&gt;/latent_upscale_models/；
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => void api.openExternal(LATENT_WEIGHTS_URL)}
+                  >
+                    下载 BF16 权重（691 MB）
+                  </button>
+                </span>
+                <div className="form-grid-2">
+                  <label className="field" data-field="latentUpscale.stage1Steps">
+                    <span className="field-label">首段步数（S1）</span>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={Math.max(1, spec.sampling.steps - 1)}
+                      value={latent.stage1Steps}
+                      onChange={(event) => setLatent("stage1Steps", num(event.target.value, 0))}
+                    />
+                    <span className="field-hint">第二段 = 总步数 − S1 = {latentStage2} 步。</span>
+                  </label>
+                  <label className="field" data-field="latentUpscale.scale">
+                    <span className="field-label">目标倍率</span>
+                    <Select value={String(latent.scale)} onChange={(event) => setLatent("scale", Number(event.target.value))}>
+                      {LATENT_SCALES.includes(latent.scale as (typeof LATENT_SCALES)[number]) ? null : (
+                        <option value={String(latent.scale)}>{latent.scale}×（当前）</option>
+                      )}
+                      {LATENT_SCALES.map((scale) => (
+                        <option key={scale} value={String(scale)}>
+                          {scale}×
+                        </option>
+                      ))}
+                    </Select>
+                  </label>
+                </div>
+                <div className="form-grid-2">
+                  <label className="field" data-field="latentUpscale.targetWidth">
+                    <span className="field-label">目标宽（可空）</span>
+                    <Input
+                      type="number"
+                      min={32}
+                      step={32}
+                      value={latent.targetWidth || ""}
+                      placeholder="自动"
+                      onChange={(event) => setLatent("targetWidth", num(event.target.value, 0))}
+                    />
+                  </label>
+                  <label className="field" data-field="latentUpscale.targetHeight">
+                    <span className="field-label">目标高（可空）</span>
+                    <Input
+                      type="number"
+                      min={32}
+                      step={32}
+                      value={latent.targetHeight || ""}
+                      placeholder="自动"
+                      onChange={(event) => setLatent("targetHeight", num(event.target.value, 0))}
+                    />
+                  </label>
+                </div>
+                <span className="field-hint">
+                  首段 {width ?? "—"}×{height ?? "—"} → 成片{" "}
+                  {latentTarget ? `${latentTarget.width}×${latentTarget.height}` : "—"}；总步数{" "}
+                  {spec.sampling.steps}（S1 必须小于总步数）。
+                </span>
+                {(latent.stage1Steps <= 0 || latentStage2 <= 0) && (
+                  <span className="field-hint">
+                    {latent.stage1Steps <= 0
+                      ? "首段步数必须至少为 1，入队会被规则 33 阻断。"
+                      : "当前 S1 不小于总步数，入队会被规则 33 阻断。"}
+                  </span>
+                )}
+                {latent.splitSigma !== null && (
+                  <span className="field-hint">
+                    已恢复 split={latent.splitSigma}（覆盖引擎默认的分段 sigma）；
+                    <button type="button" className="link-btn" onClick={() => setLatent("splitSigma", null)}>
+                      清除
+                    </button>
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+        </section>
+      )}
 
       <section className="wb-card">
         <header className="wb-card-head">
