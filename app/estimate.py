@@ -57,29 +57,63 @@ def estimate_job(
     height = _int(out.get("height"), 704)
     steps = _int(sampling.get("steps"), 25)
     megapixels = max(0.05, (width * height) / 1_000_000)
+    up = spec.get("latentUpscale") or {}
+    model = str(up.get("model") or "").strip()
+    raw_stage1 = _int(up.get("stage1Steps"), 0)
+    # Mirror ``format_latent_upscaler``: an enabled flag alone does not mean argv
+    # gets a selflift token, so only claim the split when the command is valid.
+    # ``raw_steps`` matches what argv sees (no estimator default): a zero step
+    # count makes the token vanish, so the estimate must not claim one either.
+    raw_steps = _int(sampling.get("steps"), 0)
+    latent_on = bool(up.get("enabled")) and bool(model) and 0 < raw_stage1 < raw_steps
+    stage1 = raw_stage1 if latent_on else steps
+    target_mp = megapixels
+    target_w = width
+    target_h = height
+    if latent_on:
+        from .command import effective_output_size  # local import avoids module-cycle surprises
+
+        try:
+            tw, th = effective_output_size(spec)
+        except (OverflowError, TypeError, ValueError):
+            tw, th = 0, 0
+        if tw > 0 and th > 0:
+            target_w, target_h = tw, th
+            target_mp = max(0.05, (tw * th) / 1_000_000)
 
     precision = str(quant.get("dit") or "").strip().lower()
     weight_gb = _DIT_WEIGHT_GB.get(precision, _DEFAULT_WEIGHT_GB)
 
     # Activations grow with pixels; video keeps a latent window resident instead
-    # of the whole clip, so the frame term saturates hard.
+    # of the whole clip, so the frame term saturates hard. Peak is at the
+    # stage-2 target.
     if frames <= 1:
-        activation_gb = 1.4 * megapixels
+        activation_gb = 1.4 * target_mp
     else:
         window = min(frames, 17)
-        activation_gb = (1.4 + 0.8 * (window / 17)) * megapixels
+        activation_gb = (1.4 + 0.8 * (window / 17)) * target_mp
 
     overhead_gb = 1.3  # CUDA context, decoders, fragmentation
-    vram_gb = weight_gb + activation_gb + overhead_gb
+    # ~691 MB 3D-conv checkpoint, rounded up.
+    upscaler_gb = 0.7 if latent_on else 0.0
+    vram_gb = weight_gb + activation_gb + upscaler_gb + overhead_gb
 
-    seconds = _SECONDS_PER_STEP_FRAME_MP * steps * max(1, frames) * megapixels
+    stage2 = max(0, steps - stage1)
+    sampling_mp = stage1 * megapixels + stage2 * target_mp
+    seconds = _SECONDS_PER_STEP_FRAME_MP * max(1, frames) * sampling_mp
     if frames > 1:
         # Decode/encode pass at the end is not proportional to step count.
-        seconds += 0.35 * frames * megapixels
+        seconds += 0.35 * frames * target_mp
     else:
         seconds += 2.0
 
     notes: list[str] = []
+    if latent_on:
+        notes.append(
+            f"SelfLift 两段式：首段 {stage1} 步 @ {width}x{height}，"
+            f"目标 {stage2} 步 @ {target_w}x{target_h}"
+        )
+        notes.append("SelfLift 省时间不省显存，峰值按目标分辨率估算")
     if precision not in _DIT_WEIGHT_GB:
         notes.append("未知量化档位，按 bf16 与 INT4 之间估算")
     if vram_limit_mb and vram_limit_mb > 0:
@@ -110,6 +144,9 @@ def estimate_job(
             "megapixels": round(megapixels, 2),
             "steps": steps,
             "precision": precision or "unknown",
+            "latentUpscale": latent_on,
+            "stage1Steps": stage1,
+            "targetMegapixels": round(target_mp, 2),
         },
     }
 

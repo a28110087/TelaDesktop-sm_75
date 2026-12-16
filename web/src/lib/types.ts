@@ -818,7 +818,15 @@ export interface SpecEstimate {
   seconds: number;
   level: "ok" | "tight" | "block";
   notes: string[];
-  basis: { frames: number; megapixels: number; steps: number; precision: string };
+  basis: {
+    frames: number;
+    megapixels: number;
+    steps: number;
+    precision: string;
+    latentUpscale: boolean;
+    stage1Steps: number;
+    targetMegapixels: number;
+  };
 }
 
 /**
