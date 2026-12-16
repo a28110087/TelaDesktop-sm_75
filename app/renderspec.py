@@ -208,6 +208,66 @@ def _parse_lora(token: str) -> dict[str, Any] | None:
     return lora
 
 
+def _empty_latent_upscale() -> dict[str, Any]:
+    return {
+        "enabled": False,
+        "model": "",
+        "stage1Steps": 0,
+        "scale": 2.0,
+        "targetWidth": 0,
+        "targetHeight": 0,
+        "splitSigma": None,
+    }
+
+
+def _parse_latent_upscaler(token: str) -> dict[str, Any] | None:
+    """Parse ``<model>:<S1>+<S2>[:size=WxH|:x<scale>][:split=<sigma>]``.
+
+    The model may contain ``:`` (Windows drive), so the split marker is located
+    from the right instead of with ``split(":")[0]``.
+    """
+    text = str(token or "").strip()
+    if not text or text.lower() in {"off", "none"}:
+        return None
+    match = re.fullmatch(r"(.*):(\d+)\+(\d+)((?::[^:]*)*)", text)
+    if not match:
+        return None
+    model = match.group(1).strip()
+    if not model:
+        return None
+    stage1 = int(match.group(2))
+    stage2 = int(match.group(3))
+    rest = match.group(4)
+    scale = 2.0
+    target_w = 0
+    target_h = 0
+    split_sigma = None
+    for part in rest.split(":")[1:]:
+        key, _, value = part.partition("=")
+        if key == "size":
+            size_match = re.fullmatch(r"(\d+)[xX](\d+)", value)
+            if size_match:
+                target_w = int(size_match.group(1))
+                target_h = int(size_match.group(2))
+        elif key.startswith("x") and key[1:].replace(".", "", 1).isdigit():
+            scale = float(key[1:])
+        elif key == "split":
+            try:
+                split_sigma = float(value)
+            except ValueError:
+                split_sigma = None
+    return {
+        "enabled": True,
+        "model": model,
+        "stage1Steps": stage1,
+        "scale": scale,
+        "targetWidth": target_w,
+        "targetHeight": target_h,
+        "splitSigma": split_sigma,
+        "_stage2": stage2,
+    }
+
+
 def to_app_spec(raw: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Map a tela RenderSpec onto the app's editable Spec shape."""
     if isinstance(raw.get("prompt"), dict) and raw.get("mode"):
@@ -257,6 +317,26 @@ def to_app_spec(raw: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any
             quant[part] = value
     audio_token = _pick(options, "audio")
     audio_mode = audio_token if audio_token in _REF_MODES else ("file" if audio_token else "none")
+    latent_token = _pick(options, "latent-upscaler")
+    latent = _parse_latent_upscaler(latent_token)
+    latent_stage2 = 0
+    if latent:
+        latent_stage2 = int(latent.pop("_stage2", 0))
+    if (
+        latent_token
+        and latent is None
+        and str(latent_token).strip().lower() not in {"off", "none"}
+    ):
+        issues.append(
+            _issue(
+                "RENDERSPEC_LATENT_UPSCALE_UNSUPPORTED",
+                "warn",
+                "RenderSpec 里的 --latent-upscaler 不是两段式格式，已忽略",
+            )
+        )
+    steps_value = _pick(options, "steps")
+    if not steps_value and latent:
+        steps_value = str(latent["stage1Steps"] + latent_stage2)
     spec: dict[str, Any] = {
         "mode": mode,
         "engine": {"version": str(raw.get("tela_version") or "")},
@@ -286,7 +366,7 @@ def to_app_spec(raw: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any
         },
         "sampling": {
             "sampler": _pick(options, "sampler"),
-            "steps": _pick(options, "steps"),
+            "steps": steps_value,
             "cfg": raw.get("cfg"),
             "shift": _pick(options, "shift"),
             "knots": _pick(options, "knots"),
@@ -295,6 +375,7 @@ def to_app_spec(raw: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any
         "audio": {"mode": audio_mode, "path": "" if audio_mode in _REF_MODES else audio_token},
         "refmod": {},
         "storyboard": {"source": "inline", "filePath": "", "shots": []},
+        "latentUpscale": latent or _empty_latent_upscale(),
         "advanced": {"extraArgs": []},
     }
     if audio_mode == "file":

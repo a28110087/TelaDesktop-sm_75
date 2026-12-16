@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 
 from app import renderspec
+from app.command import format_latent_upscaler
+from app.spec import prepare_spec
 
 
 def _png_with_tela(payload: str) -> bytes:
@@ -111,3 +113,98 @@ def test_extract_reports_missing_metadata(tmp_path: Path) -> None:
     raw, issues = renderspec.extract(target)
     assert raw is None
     assert issues[0]["code"] == "RENDERSPEC_MISSING"
+
+
+def test_to_app_spec_maps_latent_upscaler() -> None:
+    raw = {
+        "prompt": "a cat",
+        "frames": 73,
+        "width": 960,
+        "height": 544,
+        "options": [
+            "steps=8",
+            "latent-upscaler=F:\\models\\latent_upscale_models\\up.safetensors:6+2:size=1920x1088",
+        ],
+    }
+    spec, issues = renderspec.to_app_spec(raw)
+
+    assert not issues
+    assert spec["latentUpscale"] == {
+        "enabled": True,
+        "model": "F:\\models\\latent_upscale_models\\up.safetensors",
+        "stage1Steps": 6,
+        "scale": 2.0,
+        "targetWidth": 1920,
+        "targetHeight": 1088,
+        "splitSigma": None,
+    }
+
+
+def test_to_app_spec_ignores_a_non_split_latent_upscaler() -> None:
+    raw = {
+        "prompt": "a cat",
+        "frames": 73,
+        "width": 960,
+        "height": 544,
+        "options": ["latent-upscaler=upscale-only.safetensors:x2"],
+    }
+    spec, issues = renderspec.to_app_spec(raw)
+
+    assert spec["latentUpscale"]["enabled"] is False
+    assert any(issue["code"] == "RENDERSPEC_LATENT_UPSCALE_UNSUPPORTED" for issue in issues)
+
+
+@pytest.mark.parametrize("token", ["off", "none"])
+def test_to_app_spec_treats_an_explicit_disable_as_clean(token: str) -> None:
+    raw = {
+        "prompt": "a cat",
+        "frames": 73,
+        "width": 960,
+        "height": 544,
+        "options": [f"latent-upscaler={token}"],
+    }
+    spec, issues = renderspec.to_app_spec(raw)
+
+    assert issues == []
+    assert spec["latentUpscale"]["enabled"] is False
+
+
+def test_to_app_spec_derives_steps_from_the_latent_upscaler() -> None:
+    raw = {
+        "prompt": "a cat",
+        "frames": 73,
+        "width": 960,
+        "height": 544,
+        "options": ["latent-upscaler=up.safetensors:6+2:x2"],
+    }
+    spec, issues = renderspec.to_app_spec(raw)
+
+    assert not issues
+    assert spec["sampling"]["steps"] == "8"
+    prepared, _prep_issues = prepare_spec(spec)
+    assert format_latent_upscaler(prepared) == "up.safetensors:6+2:x2"
+
+
+def test_parse_latent_upscaler_uses_the_rightmost_split_marker() -> None:
+    token = "D:\\models\\v:6+2\\up.safetensors:6+2:x2"
+    parsed = renderspec._parse_latent_upscaler(token)
+
+    assert parsed is not None
+    assert parsed["model"] == "D:\\models\\v:6+2\\up.safetensors"
+    assert parsed["stage1Steps"] == 6
+    assert parsed["_stage2"] == 2
+
+
+def test_parse_latent_upscaler_accepts_an_uppercase_size() -> None:
+    parsed = renderspec._parse_latent_upscaler("up.safetensors:6+2:size=1920X1088")
+
+    assert parsed is not None
+    assert (parsed["targetWidth"], parsed["targetHeight"]) == (1920, 1088)
+
+
+def test_parse_latent_upscaler_reads_a_fractional_scale_and_split() -> None:
+    parsed = renderspec._parse_latent_upscaler("up.safetensors:6+2:x2.5:split=0.35")
+
+    assert parsed is not None
+    assert parsed["scale"] == 2.5
+    assert parsed["splitSigma"] == 0.35
