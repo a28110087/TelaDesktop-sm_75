@@ -16,6 +16,33 @@
 
 ---
 
+## SelfLift 潜空间放大接入（2026-12-16，内部构建，未发布）
+
+> 基于 tela 0.5.22 的 `--latent-upscaler` 两段式；应用规则数 32 → 33（新增 `V33_LATENT_*`）。
+> 接入方式见 `docs/superpowers/plans/2026-12-16-selflift-latent-upscaler.md`。
+
+- **Spec / argv**：`spec.latentUpscale` 新增 `enabled/model/stage1Steps/scale/targetWidth/targetHeight/splitSigma`；
+  `sampling.steps` 仍是总步数，第二段 = 总步数 − `stage1Steps`；`format_latent_upscaler()` 输出
+  `<model>:<S1>+<S2>[:size=WxH|:x<scale>][:split=<sigma>]`，默认关闭时 argv 逐字节不变。
+- **能力 / 模型**：`capabilities.latentUpscaler` 按引擎版本 `>= 0.5.20`，不依赖 `--help`
+  （该 flag 有意不在 help 里）；模型根新增 `latent_upscale_models/` 角色「潜空间放大器」。
+- **校验**：`V33` 覆盖旧引擎、不兼容模式、`S1`/knots（knots 数量 = 总步数 + 1）、模型缺失/相对路径、
+  目标尺寸（32 倍数、大于首段）、window/denoise/dwd/remake/extend/dub/canvas/mask/facefix/
+  像素 `--upscaler`/`--spectral` 互斥，以及 guidance/slg 的未验证告警。
+- **估算 / 回放 / UI**：估算按两段分辨率加权并加 0.7 GB upscaler 权重；RenderSpec 回填
+  `latent-upscaler`（缺 `steps=` 时用 `S1+S2` 推导）；工作台新增卡片，隐藏态保留「关闭 SelfLift」
+  警告；`{size}` 使用有效成片尺寸。
+- **验证**：`pytest` **1067 passed**；`tsc --noEmit` / `pnpm build` 通过。
+  真机 `tela 0.5.22`（RTX 5090）**256x256 5 帧 1+1**：`latent_upscaler src=256x256 dst=512x512
+  t=2 ms=565.0`，`exit=0`，总耗时 17.3 s；成品 RenderSpec 的 options 同时含
+  `steps=2` 与 `latent-upscaler=...:1+1:x2`，应用回填后再生成 token 一致。
+  权重 `minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors`（690,592,992 字节，
+  SHA256 `4F57821F5837F32F7142B67D815606DBD7550F194E5C769F7D6C3F83B146A5E6`）。
+  **未完成**：73 帧 8 步 A/B 因桌面浏览器占用约 30 GiB 显存（仅 1.1 GiB 空闲）被引擎预检拒绝，
+  属于环境限制；故事板 / 长视频 / 配音 / 静图暂未开放 SelfLift。
+
+---
+
 ## 0.16 内部构建：backlog Task 1–5（最终并入 `0.11.0`）
 
 > `0.11.2` → `0.12.0`：交付后续 backlog 的 Task 1（`:prompt` 参考）、Task 2
