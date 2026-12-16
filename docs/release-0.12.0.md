@@ -12,9 +12,6 @@
 | --- | --- | --- |
 | `TelaDesktop-Setup-0.12.0.exe` | 22,830,138 B | `B06B7B07FD56B0EF99C2CB2228926992EF1561886A2AD51A16A22D0E3E437B69` |
 
-免安装目录版：`dist\TelaDesktop\TelaDesktop.exe`（目录约 45.4 MB，
-FileVersion / ProductVersion 均为 `0.12.0`）。
-
 ## 本版亮点
 
 - **SelfLift 两段式**：工作台新增独立卡片，可配模型、首段步数 `S1`、目标倍率
