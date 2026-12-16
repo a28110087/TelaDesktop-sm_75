@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -132,6 +133,8 @@ class LlamaServer:
         self._port = 0
         self._token = ""
         self._model: LlmModel | None = None
+        self._mmproj_loaded = False
+        self._mmproj_path: Path | None = None
         self._log_path: Path | None = None
         self._log_file: Any = None
         self._started_at: float | None = None
@@ -151,23 +154,38 @@ class LlamaServer:
             model = self._model
             port = self._port
             error = self._error
+            mmproj_loaded = self._mmproj_loaded
+            mmproj_path = self._mmproj_path
         config = self.settings.section("promptAssistant").get("local") or {}
         models = self.list_models()
         model_path = str(config.get("modelPath") or "")
+        selected_path = model_path or (
+            str(model.path) if model else (models[0]["path"] if models else "")
+        )
+        selected = next(
+            (item for item in models if item.get("path") == selected_path),
+            models[0] if models else None,
+        )
+        use_mmproj = bool(config.get("useMmproj"))
+        mmproj_available = bool(selected and selected.get("mmproj"))
         return {
             "state": state,
             "installed": bool(models) and self._binary() is not None,
-            "model": model_path or (str(model.path) if model else (models[0]["path"] if models else "")),
+            "model": selected_path,
             "modelLabel": model.name if model else (Path(models[0]["path"]).stem if models else ""),
             "quant": model.quant if model else (models[0]["quant"] if models else ""),
             "sizeBytes": model.size_bytes if model else (models[0]["sizeBytes"] if models else 0),
             "models": models,
-            "ctxSize": int(config.get("ctxSize") or 16384),
-            "actualCtx": int(config.get("ctxSize") or 16384),
+            "ctxSize": int(config.get("ctxSize") or 32768),
+            "actualCtx": int(config.get("ctxSize") or 32768),
             "gpuLayers": int(config.get("gpuLayers") or 99),
             "port": port,
             "pid": getattr(process, "pid", None) if process else None,
             "logPath": str(self._log_path) if self._log_path else "",
+            "visionReady": bool(state == "ready" and mmproj_loaded),
+            "mmproj": str(mmproj_path) if mmproj_path else "",
+            "useMmproj": use_mmproj,
+            "mmprojAvailable": mmproj_available,
             "error": error,
         }
 
@@ -230,6 +248,8 @@ class LlamaServer:
             self._token = ""
             self._started_at = None
             self._state = "stopped"
+            self._mmproj_loaded = False
+            self._mmproj_path = None
             log_file = self._log_file
             self._log_file = None
         if log_file is not None:
@@ -250,12 +270,13 @@ class LlamaServer:
 
     def chat(
         self,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         *,
         temperature: float = 0.6,
         max_tokens: int = 4096,
         timeout: float = 300,
         cancel: Any | None = None,
+        enable_thinking: bool | None = None,
     ) -> ChatResult:
         self.ensure_ready(timeout)
         with self._lock:
@@ -264,23 +285,92 @@ class LlamaServer:
             model = self._model
         if not port or not token:
             raise LlmError("LLM_START_FAILED", "本地 llama-server 未就绪")
-        import httpx
-        import json
-
+        local = self.settings.section("promptAssistant").get("local") or {}
+        thinking = (
+            bool(local.get("enableThinking", False))
+            if enable_thinking is None
+            else bool(enable_thinking)
+        )
+        body: dict[str, Any] = {
+            "model": "tela-prompt",
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": False,
+        }
         start = time.perf_counter()
+        detail = ""
+        # A reasoning model can spend the whole output budget in
+        # ``reasoning_content`` and return an empty ``content``. Retry once with
+        # thinking explicitly disabled before surfacing the opaque empty answer.
+        for attempt in range(2):
+            request_body = dict(body)
+            request_body["chat_template_kwargs"] = {
+                "enable_thinking": thinking if attempt == 0 else False
+            }
+            data = self._post_chat(port, token, request_body, timeout, cancel)
+            try:
+                choice = (data.get("choices") or [])[0]
+                message = choice.get("message") or {}
+                finish_reason = str(choice.get("finish_reason") or "")
+                usage_raw = data.get("usage") or {}
+                usage = {
+                    "promptTokens": int(usage_raw.get("prompt_tokens") or 0),
+                    "completionTokens": int(usage_raw.get("completion_tokens") or 0),
+                }
+                content = message.get("content")
+                reasoning = message.get("reasoning_content") or message.get("reasoning") or ""
+                if not isinstance(reasoning, str):
+                    reasoning = str(reasoning)
+            except (KeyError, IndexError, TypeError, ValueError) as exc:
+                raise LlmError("LLM_BAD_RESPONSE", "本地模型返回格式异常", str(exc)) from exc
+            if isinstance(content, str) and content.strip():
+                self._last_used = self._clock()
+                return ChatResult(
+                    content=content.strip(),
+                    model=model.name if model else "local",
+                    finish_reason=finish_reason,
+                    elapsed_ms=int((time.perf_counter() - start) * 1000),
+                    usage=usage,
+                    provider="local",
+                )
+            detail = (
+                f"finish_reason={finish_reason or 'unknown'}, "
+                f"prompt_tokens={usage['promptTokens']}, "
+                f"completion_tokens={usage['completionTokens']}, "
+                f"reasoning_chars={len(reasoning)}, "
+                f"content_chars={len(content) if isinstance(content, str) else 0}, "
+                f"retried_with_thinking_off={'yes' if attempt else 'no'}"
+            )
+            should_retry = attempt == 0 and (
+                thinking or bool(reasoning) or finish_reason == "length"
+            )
+            if should_retry:
+                log.warning(
+                    "local model returned empty content; retrying with thinking off (%s)",
+                    detail,
+                )
+                continue
+            break
+        raise LlmError("LLM_BAD_RESPONSE", "本地模型没有返回最终答案", detail)
+
+    def _post_chat(
+        self,
+        port: int,
+        token: str,
+        body: dict[str, Any],
+        timeout: float,
+        cancel: Any | None,
+    ) -> dict[str, Any]:
+        import httpx
+
         try:
             with httpx.Client(timeout=timeout) as client:
                 with client.stream(
                     "POST",
                     f"http://127.0.0.1:{port}/v1/chat/completions",
                     headers={"Authorization": f"Bearer {token}"},
-                    json={
-                        "model": "tela-prompt",
-                        "messages": messages,
-                        "temperature": temperature,
-                        "max_tokens": max_tokens,
-                        "stream": False,
-                    },
+                    json=body,
                 ) as response:
                     if response.status_code == 401:
                         raise LlmError("LLM_AUTH_FAILED", "本地 llama-server 拒绝了请求")
@@ -299,28 +389,13 @@ class LlamaServer:
             raise
         except Exception as exc:  # noqa: BLE001
             raise LlmError("LLM_OFFLINE", "无法连接本地 llama-server", str(exc)) from exc
-
         try:
             data = json.loads(b"".join(chunks).decode("utf-8", "replace"))
-            choice = (data.get("choices") or [])[0]
-            content = choice["message"]["content"]
-        except (KeyError, IndexError, TypeError, ValueError) as exc:
+        except (TypeError, ValueError) as exc:
             raise LlmError("LLM_BAD_RESPONSE", "本地模型返回格式异常", str(exc)) from exc
-        if not isinstance(content, str) or not content.strip():
-            raise LlmError("LLM_BAD_RESPONSE", "本地模型返回了空内容")
-        self._last_used = self._clock()
-        usage_raw = data.get("usage") or {}
-        return ChatResult(
-            content=content.strip(),
-            model=model.name if model else "local",
-            finish_reason=str(choice.get("finish_reason") or ""),
-            elapsed_ms=int((time.perf_counter() - start) * 1000),
-            usage={
-                "promptTokens": int(usage_raw.get("prompt_tokens") or 0),
-                "completionTokens": int(usage_raw.get("completion_tokens") or 0),
-            },
-            provider="local",
-        )
+        if not isinstance(data, dict):
+            raise LlmError("LLM_BAD_RESPONSE", "本地模型返回格式异常", type(data).__name__)
+        return data
 
     def shutdown(self) -> None:
         try:
@@ -367,7 +442,7 @@ class LlamaServer:
             token = os.urandom(16).hex()
             log_path = self._log_dir / f"llama-server-{port}.log"
             log_path.parent.mkdir(parents=True, exist_ok=True)
-            ctx = int(config.get("ctxSize") or 16384)
+            ctx = int(config.get("ctxSize") or 32768)
             layers = int(config.get("gpuLayers") or 99)
             argv = [
                 str(binary),
@@ -395,6 +470,7 @@ class LlamaServer:
             extra = config.get("extraArgs") or []
             if isinstance(extra, list):
                 argv.extend(str(item) for item in extra)
+            mmproj = model.mmproj if config.get("useMmproj") and model.mmproj else None
 
             env = os.environ.copy()
             env["PATH"] = os.pathsep.join(
@@ -419,6 +495,8 @@ class LlamaServer:
                 self._port = port
                 self._token = token
                 self._model = model
+                self._mmproj_loaded = mmproj is not None
+                self._mmproj_path = mmproj
                 self._log_path = log_path
                 self._log_file = log_file
                 self._started_at = self._clock()

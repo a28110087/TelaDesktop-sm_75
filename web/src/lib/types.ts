@@ -244,11 +244,19 @@ export interface SettingsFile {
       modelPath: string;
       mmprojPath: string;
       ctxSize: number;
+      enableThinking: boolean;
       gpuLayers: number;
       idleMinutes: number;
       unloadBeforeRender: boolean;
       useMmproj: boolean;
       extraArgs: string[];
+    };
+    vision: {
+      enabled: boolean;
+      model: string;
+      videoFrames: number;
+      maxImageEdge: number;
+      timeoutS: number;
     };
     defaults: {
       durationSeconds: number;
@@ -1177,6 +1185,13 @@ export interface LibraryScan {
 export type PromptAction = "draft" | "rewrite" | "polish" | "translate";
 export type H3Mode = "T2VA" | "I2VA" | "FL2VA" | "L2VA" | "Ref2VA";
 
+export interface PromptAssetBrief {
+  label: string;
+  kind?: string;
+  name?: string;
+  text: string;
+}
+
 export interface PromptRequestOptions {
   durationSeconds?: number;
   shots?: number;
@@ -1185,6 +1200,8 @@ export interface PromptRequestOptions {
   existingPrompt?: string;
   /** Standalone tool override; when set the backend uses it directly. */
   target?: H3Mode;
+  /** Reference-asset observations, already edited by the user. */
+  assetBriefs?: PromptAssetBrief[];
 }
 
 export interface PromptOptimizeRequest {
@@ -1192,6 +1209,32 @@ export interface PromptOptimizeRequest {
   brief: string;
   action: PromptAction;
   options?: PromptRequestOptions;
+}
+
+export interface AssetUnderstandRequest {
+  spec: Spec;
+  label: string;
+  note?: string;
+  force?: boolean;
+}
+
+export interface AssetUnderstanding {
+  label: string;
+  kind: "image" | "video" | "audio";
+  name: string;
+  path: string;
+  text: string;
+  cached: boolean;
+  frames: number;
+  model: string;
+  warnings: string[];
+  meta?: {
+    provider?: string;
+    elapsedMs?: number;
+    usage?: Record<string, number>;
+    facts?: Record<string, unknown>;
+    [key: string]: unknown;
+  };
 }
 
 export interface PromptSectionResult {
@@ -1214,6 +1257,8 @@ export interface PromptOptimizeResult {
     usage?: { promptTokens?: number; completionTokens?: number };
     finishReason: string;
     repaired: boolean;
+    assetsUsed?: number;
+    assetBriefsTruncated?: boolean;
   };
 }
 
@@ -1239,6 +1284,10 @@ export interface LlmLocalStatus {
   port?: number;
   pid?: number;
   logPath?: string;
+  visionReady?: boolean;
+  mmproj?: string;
+  useMmproj?: boolean;
+  mmprojAvailable?: boolean;
   error?: { code: string; message: string; detail: string } | null;
 }
 
@@ -1249,4 +1298,10 @@ export interface LlmStatus {
   renderBusy: boolean;
   canOptimize: boolean;
   reason: string;
+  vision: {
+    enabled: boolean;
+    ready: boolean;
+    reason: string;
+    model: string;
+  };
 }

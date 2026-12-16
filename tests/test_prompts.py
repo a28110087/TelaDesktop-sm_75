@@ -73,6 +73,18 @@ def test_optimize_t2va_returns_base_prompt(tmp_path: Path) -> None:
     assert result["meta"]["provider"] == "cloud"
 
 
+def test_local_output_budget_is_16k_and_clamped_by_ctx(tmp_path: Path) -> None:
+    service = _service(tmp_path, FakeCloud([]))
+    messages = [{"role": "user", "content": "x" * 1000}]
+    assert service._local_max_tokens(messages, {"ctxSize": 32768}) == 16384
+    assert service._local_max_tokens(messages, {"ctxSize": 8192}) < 8192
+    with pytest.raises(LlmError) as excinfo:
+        service._local_max_tokens(
+            [{"role": "user", "content": "x" * 4000}], {"ctxSize": 2048}
+        )
+    assert excinfo.value.code == "LLM_CONTEXT_TOO_SMALL"
+
+
 def test_optimize_i2va_prepends_instruction(tmp_path: Path) -> None:
     cloud = FakeCloud([BASE_TEXT])
     result = _service(tmp_path, cloud).optimize(
@@ -140,6 +152,19 @@ def test_invalid_action_is_rejected(tmp_path: Path) -> None:
             {"mode": "t2v", "output": {"frames": 121}}, "A cat", "nope"
         )
     assert excinfo.value.code == "PROMPT_ACTION_INVALID"
+
+
+def test_keyframe_targets_require_their_frames(tmp_path: Path) -> None:
+    cloud = FakeCloud([BASE_TEXT])
+    service = _service(tmp_path, cloud)
+    with pytest.raises(LlmError) as excinfo:
+        service.optimize(
+            {"mode": "t2v", "output": {"frames": 121}},
+            "A cat",
+            "draft",
+            options={"target": "FL2VA"},
+        )
+    assert excinfo.value.code == "PROMPT_KEYFRAME_MISSING"
 
 
 def test_single_flight_rejects_second_request(tmp_path: Path) -> None:

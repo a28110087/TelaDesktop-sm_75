@@ -116,6 +116,16 @@ def jobs_dir() -> Path:
     return data_root() / "jobs"
 
 
+def cache_dir() -> Path:
+    """Derived data that can be regenerated (currently asset understanding)."""
+    return data_root() / "cache"
+
+
+def asset_cache_dir() -> Path:
+    """Cached reference-asset descriptions, keyed by file mtime/size/model."""
+    return cache_dir() / "asset-understanding"
+
+
 def downloads_dir() -> Path:
     """Model download scratch: ``.part`` files and per-model download state.
 

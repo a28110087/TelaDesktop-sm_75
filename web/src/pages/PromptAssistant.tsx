@@ -18,7 +18,7 @@ export function PromptAssistantPage({ onNavigate }: { onNavigate: (hash: string)
               </h2>
               <p className="muted small">
                 支持 T2VA / I2VA / FL2VA / L2VA / Ref2VA；云端走自定义 OpenAI 兼容端点，
-                本地走 llama.cpp。生成只在你点击“生成”时发生。
+                本地走 llama.cpp。参考素材可先做素材理解，生成只在你点击“生成”时发生。
               </p>
             </div>
             <Button variant="ghost" icon={<ArrowLeft size={14} />} onClick={() => onNavigate("#/tools")}>

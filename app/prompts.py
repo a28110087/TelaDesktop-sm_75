@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import logging
+import os
 import secrets as _secrets
 import threading
 import time
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
 
+from . import assetvision, paths
 from .config import SettingsStore
 from .events import EventBus
 from .llm_cloud import CloudProvider
@@ -15,10 +18,13 @@ from .llm_common import ChatResult, LlmError
 from .prompt_h3 import (
     MAX_REPAIR_ATTEMPTS,
     build_messages,
+    estimate_tokens,
     finalize,
     fits_context,
+    format_asset_briefs,
     labels_for,
     load_skill,
+    sanitize_asset_briefs,
     target_for,
 )
 from .secrets import SecretStore
@@ -27,6 +33,10 @@ from .spec import prepare_spec
 log = logging.getLogger(__name__)
 
 ACTIONS = frozenset({"draft", "rewrite", "polish", "translate"})
+
+# Local prompt compilation gets a much larger output budget than cloud defaults
+# because H3 Ref2VA six-section answers (and occasional reasoning) are long.
+LOCAL_MAX_TOKENS = 16384
 
 
 class PromptService:
@@ -38,12 +48,14 @@ class PromptService:
         *,
         cloud: CloudProvider | None = None,
         local: Any | None = None,
+        cache_dir: Path | None = None,
     ) -> None:
         self.settings = settings
         self.secrets = secrets
         self.bus = bus
         self.cloud = cloud or CloudProvider(settings, secrets)
         self.local = local
+        self.cache_dir = cache_dir or paths.asset_cache_dir()
         self._lock = threading.Lock()
         self._cancel = threading.Event()
         self._active_id = ""
@@ -72,6 +84,42 @@ class PromptService:
         if provider == "local" and render_busy:
             can = False
             reason = "渲染任务进行中，本地模型暂不可用"
+        vision = config.get("vision") or {}
+        vision_enabled = bool(vision.get("enabled", True))
+        vision_model = str(vision.get("model") or "").strip()
+        vision_ready = False
+        vision_reason = ""
+        if not vision_enabled:
+            vision_reason = "素材理解已关闭"
+        elif provider == "off":
+            vision_reason = "提示词助手未启用"
+        elif provider == "cloud":
+            vision_ready = can
+            if not vision_ready:
+                vision_reason = reason or "云端端点或模型未配置"
+        elif provider == "local":
+            local_vision = bool(local_status.get("visionReady"))
+            if (
+                not local_vision
+                and local_status.get("state") != "ready"
+                and local_status.get("useMmproj")
+                and local_status.get("mmprojAvailable")
+            ):
+                # The server may simply be stopped; ``local.chat`` starts it with
+                # mmproj, so do not disable the button just because it is cold.
+                local_vision = True
+            vision_ready = can and local_vision
+            if not vision_ready:
+                if render_busy:
+                    vision_reason = reason or "渲染任务进行中，本地模型暂不可用"
+                elif local_status.get("state") == "ready" and not local_status.get("visionReady"):
+                    vision_reason = "本地模型未加载 mmproj；开启后重启本地模型"
+                elif not (
+                    local_status.get("useMmproj") and local_status.get("mmprojAvailable")
+                ):
+                    vision_reason = reason or "本地模型未启用 mmproj"
+                else:
+                    vision_reason = reason or "本地模型暂不可用"
         return {
             "provider": provider,
             "cloud": self.cloud.public(),
@@ -79,6 +127,17 @@ class PromptService:
             "renderBusy": render_busy,
             "canOptimize": can,
             "reason": reason,
+            "vision": {
+                "enabled": vision_enabled,
+                "ready": vision_ready,
+                "reason": vision_reason,
+                "model": vision_model
+                or (
+                    self._cloud_model()
+                    if provider == "cloud"
+                    else str(local_status.get("modelLabel") or "")
+                ),
+            },
         }
 
     # -- cancellation ---------------------------------------------------
@@ -155,10 +214,26 @@ class PromptService:
                 "当前模式不支持 H3 提示词生成",
                 "请使用 T2VA / I2VA / FL2VA / L2VA / Ref2VA 对应的模式",
             )
+        first = bool(prepared.get("firstFrame"))
+        last = bool(prepared.get("lastFrame"))
+        if target == "I2VA" and not first:
+            raise LlmError("PROMPT_KEYFRAME_MISSING", "I2VA 需要首帧图片", "请先添加首帧")
+        if target == "L2VA" and not last:
+            raise LlmError("PROMPT_KEYFRAME_MISSING", "L2VA 需要尾帧图片", "请先添加尾帧")
+        if target == "FL2VA" and not (first and last):
+            raise LlmError(
+                "PROMPT_KEYFRAME_MISSING",
+                "FL2VA 需要首帧与尾帧图片",
+                "请补齐首帧和尾帧，或改用 I2VA / L2VA",
+            )
         frames = int((prepared.get("output") or {}).get("frames") or 0)
         seconds = float(options.get("durationSeconds") or (frames / 24 if frames else 5))
         shots = max(1, int(options.get("shots") or 1))
         labels = labels_for(prepared, target)
+        asset_briefs, briefs_truncated = sanitize_asset_briefs(
+            options.get("assetBriefs"), labels
+        )
+        asset_text = format_asset_briefs(asset_briefs)
 
         config = self.settings.section("promptAssistant")
         provider = str(config.get("provider") or "off")
@@ -173,7 +248,9 @@ class PromptService:
             if not self.cloud.configured():
                 raise LlmError("LLM_NOT_CONFIGURED", "尚未配置云端模型", "请在设置中填写 Base URL 与模型名")
 
-        compact = self._should_compact(config, provider, target, brief, options)
+        compact = self._should_compact(
+            config, provider, target, brief, options, extra=asset_text
+        )
         messages = build_messages(
             target,
             prepared,
@@ -184,6 +261,7 @@ class PromptService:
             compact=compact,
             existing=str(options.get("existingPrompt") or ""),
             labels=labels,
+            asset_briefs=asset_briefs,
         )
         self._phase(request_id, "generating", "生成提示词…", started)
         result = self._chat(provider, messages, config, started)
@@ -227,13 +305,328 @@ class PromptService:
         meta = result.as_meta()
         meta["elapsedMs"] = elapsed
         meta["repaired"] = repaired
+        meta["assetsUsed"] = len(asset_briefs)
+        meta["assetBriefsTruncated"] = briefs_truncated
         self._phase(request_id, "done", "生成完成", started)
         return {"requestId": request_id, "prompt": prompt, "meta": meta}
+
+    # -- asset understanding -------------------------------------------
+    def understand_asset(
+        self,
+        spec: dict[str, Any],
+        label: str,
+        *,
+        note: str = "",
+        force: bool = False,
+        ffmpeg: str | Path | None = None,
+        allowed: Callable[[str], bool] | None = None,
+        render_busy: bool = False,
+    ) -> dict[str, Any]:
+        """Describe one reference asset from the current draft.
+
+        The caller (the HTTP layer) owns the media allow-list; this method keeps
+        the same single-flight lock as ``optimize`` because both use one local
+        llama-server and should never overlap.
+        """
+        if not self._lock.acquire(blocking=False):
+            raise LlmError("LLM_BUSY", "已有一个提示词生成请求在进行", "请等待完成或取消")
+        request_id = f"a-{_secrets.token_hex(4)}"
+        self._active_id = request_id
+        self._cancel = threading.Event()
+        started = time.perf_counter()
+        try:
+            return self._understand_asset(
+                spec,
+                label,
+                note=note,
+                force=force,
+                ffmpeg=ffmpeg,
+                allowed=allowed,
+                render_busy=render_busy,
+                started=started,
+            )
+        finally:
+            self._active_id = ""
+            self._lock.release()
+
+    def _understand_asset(
+        self,
+        spec: dict[str, Any],
+        label: str,
+        *,
+        note: str,
+        force: bool,
+        ffmpeg: str | Path | None,
+        allowed: Callable[[str], bool] | None,
+        render_busy: bool,
+        started: float,
+    ) -> dict[str, Any]:
+        prepared, _ = prepare_spec(spec or {})
+        target = target_for(str(prepared.get("mode") or ""), prepared)
+        if target is None:
+            raise LlmError(
+                "PROMPT_MODE_UNSUPPORTED",
+                "当前模式不支持素材理解",
+                "请使用 T2VA / I2VA / FL2VA / L2VA / Ref2VA 对应的模式",
+            )
+        assets = assetvision.reference_assets(prepared, target)
+        asset = assetvision.find_asset(assets, label)
+        if asset is None:
+            raise LlmError(
+                "ASSET_LABEL_UNKNOWN",
+                "当前草稿没有这个参考素材",
+                str(label or ""),
+            )
+        path = Path(asset.get("path") or "")
+        if allowed is not None and not allowed(str(path)):
+            raise LlmError(
+                "ASSET_PATH_FORBIDDEN",
+                "该素材不在允许的范围内",
+                "请在工作台重新选择该素材后再试",
+            )
+        if not path.is_file():
+            raise LlmError("ASSET_NOT_FOUND", "素材文件不存在", str(path))
+
+        config = self.settings.section("promptAssistant")
+        provider = str(config.get("provider") or "off")
+        if provider == "off":
+            raise LlmError("LLM_DISABLED", "提示词助手未启用", "请在设置 → 提示词助手启用")
+        vision = config.get("vision") or {}
+        if not bool(vision.get("enabled", True)):
+            raise LlmError(
+                "ASSET_VISION_UNAVAILABLE",
+                "素材理解已关闭",
+                "请在设置 → 提示词助手开启素材理解",
+            )
+        if provider == "local":
+            if render_busy:
+                raise LlmError(
+                    "LLM_RENDER_BUSY",
+                    "渲染任务进行中，本地模型暂不可用",
+                    "可切换到云端或等待渲染结束",
+                )
+            if self.local is None:
+                raise LlmError("LLM_NOT_INSTALLED", "未配置本地 llama.cpp")
+            local_status = self.local.status()
+            if local_status.get("visionReady"):
+                pass
+            elif local_status.get("state") == "ready":
+                raise LlmError(
+                    "ASSET_VISION_UNAVAILABLE",
+                    "本地模型未加载 mmproj",
+                    "请在设置 → 提示词助手开启「加载 mmproj」，然后重启本地模型",
+                )
+            elif not (
+                local_status.get("useMmproj") and local_status.get("mmprojAvailable")
+            ):
+                raise LlmError(
+                    "ASSET_VISION_UNAVAILABLE",
+                    "本地模型未启用 mmproj",
+                    "请在设置 → 提示词助手开启「加载 mmproj」；素材理解会用 mmproj 启动本地模型",
+                )
+            # Otherwise the server is stopped/failed but configured for vision:
+            # local.chat() will start it with --mmproj via ensure_ready().
+        elif not self.cloud.configured():
+            raise LlmError(
+                "LLM_NOT_CONFIGURED",
+                "尚未配置云端模型",
+                "请在设置中填写 Base URL 与模型名",
+            )
+
+        note = " ".join(str(note or "").split())[:1000]
+        if asset["kind"] == "audio":
+            info = assetvision.probe_audio_info(path, ffprobe=_ffprobe_for(ffmpeg))
+            text, warnings = assetvision.audio_description(asset, info, note)
+            return {
+                "asset": {
+                    "label": asset["label"],
+                    "kind": asset["kind"],
+                    "name": asset["name"],
+                    "path": str(path),
+                    "text": text,
+                    "cached": False,
+                    "frames": 0,
+                    "model": "",
+                    "warnings": warnings,
+                    "meta": {
+                        "provider": "none",
+                        "elapsedMs": int((time.perf_counter() - started) * 1000),
+                        "audio": info,
+                    },
+                }
+            }
+
+        max_edge = assetvision.clamp_image_edge(vision.get("maxImageEdge"))
+        video_frames = assetvision.clamp_video_frames(vision.get("videoFrames"))
+        model_label = self._vision_model_label(provider, vision, local_status=None)
+        try:
+            key = assetvision.cache_key(
+                path,
+                kind=asset["kind"],
+                model=model_label,
+                max_edge=max_edge,
+                video_frames=video_frames,
+            )
+        except OSError as exc:
+            raise LlmError("ASSET_NOT_FOUND", "无法读取素材文件", str(exc)) from exc
+        if not force:
+            cached = assetvision.load_cached(self.cache_dir, key)
+            if cached:
+                return {
+                    "asset": {
+                        "label": asset["label"],
+                        "kind": asset["kind"],
+                        "name": asset["name"],
+                        "path": str(path),
+                        "text": str(cached.get("text") or ""),
+                        "cached": True,
+                        "frames": int(cached.get("frames") or 0),
+                        "model": str(cached.get("model") or model_label),
+                        "warnings": list(cached.get("warnings") or []),
+                        "meta": {
+                            "provider": str(cached.get("provider") or ""),
+                            "elapsedMs": 0,
+                            "facts": cached.get("facts") or {},
+                        },
+                    }
+                }
+
+        prepared_asset = assetvision.prepare_asset(
+            asset,
+            ffmpeg=ffmpeg,
+            ffprobe=_ffprobe_for(ffmpeg),
+            max_edge=max_edge,
+            video_frames=video_frames,
+        )
+        messages = assetvision.build_understanding_messages(
+            asset, prepared_asset.images, note
+        )
+        max_tokens = (
+            assetvision.VISION_MAX_TOKENS
+            if asset["kind"] == "video"
+            else 1000
+        )
+        result = self._chat_vision(provider, messages, vision, max_tokens=max_tokens)
+        parsed = assetvision.parse_understanding(result.content)
+        warnings = list(prepared_asset.warnings)
+        if (not parsed["json_valid"] or not parsed["summary"]) and (
+            result.finish_reason == "length"
+            or result.content.lstrip().startswith("{")
+        ):
+            compact_messages = assetvision.build_understanding_messages(
+                asset, prepared_asset.images, note, compact=True
+            )
+            retry_result = self._chat_vision(
+                provider,
+                compact_messages,
+                vision,
+                max_tokens=assetvision.VISION_RETRY_MAX_TOKENS,
+            )
+            retry_parsed = assetvision.parse_understanding(retry_result.content)
+            if retry_parsed["summary"]:
+                parsed = retry_parsed
+                result = retry_result
+                warnings.append("首次返回的 JSON 被截断，已用精简格式重试")
+                if not retry_parsed["json_valid"]:
+                    warnings.append("模型返回的 JSON 仍不完整，已提取可读描述")
+        if not parsed["summary"]:
+            raise LlmError(
+                "ASSET_UNDERSTANDING_EMPTY",
+                "模型返回的素材描述不完整",
+                "请重试；视频素材可在设置里减少抽帧数",
+            )
+        elapsed = int((time.perf_counter() - started) * 1000)
+        assetvision.save_cached(
+            self.cache_dir,
+            key,
+            {
+                "path": str(path),
+                "kind": asset["kind"],
+                "model": result.model or model_label,
+                "text": parsed["summary"],
+                "facts": parsed["facts"],
+                "frames": len(prepared_asset.images),
+                "warnings": warnings,
+                "provider": result.provider,
+            },
+        )
+        meta = result.as_meta()
+        meta["elapsedMs"] = elapsed
+        meta["facts"] = parsed["facts"]
+        meta["asset"] = prepared_asset.meta
+        return {
+            "asset": {
+                "label": asset["label"],
+                "kind": asset["kind"],
+                "name": asset["name"],
+                "path": str(path),
+                "text": parsed["summary"],
+                "cached": False,
+                "frames": len(prepared_asset.images),
+                "model": result.model or model_label,
+                "warnings": warnings,
+                "meta": meta,
+            }
+        }
+
+    def _vision_model_label(
+        self,
+        provider: str,
+        vision: dict[str, Any],
+        *,
+        local_status: dict[str, Any] | None,
+    ) -> str:
+        override = str(vision.get("model") or "").strip()
+        if override:
+            return override
+        if provider == "cloud":
+            return self._cloud_model()
+        if local_status is None and self.local is not None:
+            local_status = self.local.status()
+        return str((local_status or {}).get("modelLabel") or "")
+
+    def _cloud_model(self) -> str:
+        """Read the configured cloud model without assuming a provider shape."""
+        try:
+            return str(self.cloud.model())
+        except Exception:  # noqa: BLE001 - fake providers in tests may be minimal
+            try:
+                return str(self.cloud.public().get("model") or "")
+            except Exception:  # noqa: BLE001
+                return ""
+
+    def _chat_vision(
+        self,
+        provider: str,
+        messages: list[dict[str, Any]],
+        vision: dict[str, Any],
+        *,
+        max_tokens: int = assetvision.VISION_MAX_TOKENS,
+    ) -> ChatResult:
+        if provider == "cloud":
+            return self.cloud.chat(
+                messages,
+                model=str(vision.get("model") or "").strip() or None,
+                temperature=0.2,
+                max_tokens=int(max_tokens),
+                timeout=float(vision.get("timeoutS") or 120),
+                cancel=self._cancel,
+            )
+        if self.local is None:
+            raise LlmError("LLM_NOT_INSTALLED", "未配置本地 llama.cpp")
+        return self.local.chat(
+            messages,
+            temperature=0.2,
+            max_tokens=int(max_tokens),
+            timeout=300,
+            cancel=self._cancel,
+            enable_thinking=False,
+        )
 
     def _chat(
         self,
         provider: str,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         config: dict[str, Any],
         started: float,
     ) -> ChatResult:
@@ -252,10 +645,30 @@ class PromptService:
         return self.local.chat(
             messages,
             temperature=0.6,
-            max_tokens=4096,
+            max_tokens=self._local_max_tokens(messages, local),
             timeout=300,
             cancel=self._cancel,
         )
+
+    def _local_max_tokens(
+        self,
+        messages: list[dict[str, Any]],
+        config: dict[str, Any],
+    ) -> int:
+        """Leave room for the prompt inside ``ctx`` and cap at 16K."""
+        ctx = int(config.get("ctxSize") or 32768)
+        prompt_tokens = sum(
+            estimate_tokens(str(message.get("content") or ""))
+            for message in messages
+        )
+        available = ctx - prompt_tokens - 512
+        if available < 1024:
+            raise LlmError(
+                "LLM_CONTEXT_TOO_SMALL",
+                "本地模型上下文不足以生成提示词",
+                f"ctx={ctx}, prompt≈{prompt_tokens}, reserve=512",
+            )
+        return min(LOCAL_MAX_TOKENS, available)
 
     def _should_compact(
         self,
@@ -264,16 +677,24 @@ class PromptService:
         target: str,
         brief: str,
         options: dict[str, Any],
+        *,
+        extra: str = "",
     ) -> bool:
         guide = load_skill(target, compact=False)
+        budget_text = brief + ("\n" + extra if extra else "")
         max_tokens = int((config.get("cloud") or {}).get("maxTokens") or 4096)
         if provider == "cloud":
             full = (config.get("defaults") or {}).get("fullGuide", True)
             return not bool(full) or not fits_context(
-                system=guide, brief=brief, max_tokens=max_tokens, ctx=64_000
+                system=guide, brief=budget_text, max_tokens=max_tokens, ctx=64_000
             )
-        ctx = int((config.get("local") or {}).get("ctxSize") or 16384)
-        return not fits_context(system=guide, brief=brief, max_tokens=max_tokens, ctx=ctx)
+        ctx = int((config.get("local") or {}).get("ctxSize") or 32768)
+        return not fits_context(
+            system=guide,
+            brief=budget_text,
+            max_tokens=LOCAL_MAX_TOKENS,
+            ctx=ctx,
+        )
 
     def _phase(self, request_id: str, phase: str, message: str, started: float) -> None:
         self.bus.publish(
@@ -285,3 +706,11 @@ class PromptService:
                 "elapsedMs": int((time.perf_counter() - started) * 1000),
             },
         )
+
+
+def _ffprobe_for(ffmpeg: str | Path | None) -> Path | None:
+    """Use the ffprobe shipped next to the resolved ffmpeg when possible."""
+    if not ffmpeg:
+        return None
+    candidate = Path(ffmpeg).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
+    return candidate if candidate.is_file() else None

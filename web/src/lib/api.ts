@@ -2,6 +2,8 @@ import type {
   ApiErrorBody,
   AppUpdateEnvelope,
   AssetProbe,
+  AssetUnderstanding,
+  AssetUnderstandRequest,
   BatchRequest,
   BatchResult,
   Bootstrap,
@@ -201,6 +203,11 @@ export const api = {
     request<{ cancelled: boolean }>("/api/prompt/optimize/cancel", {
       method: "POST",
       body: JSON.stringify({ requestId }),
+    }),
+  understandAsset: (payload: AssetUnderstandRequest) =>
+    request<{ asset: AssetUnderstanding }>("/api/prompt/assets/understand", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   settings: () => request<SettingsPublic>("/api/settings"),
   saveSettings: (patch: Record<string, unknown>) =>

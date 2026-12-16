@@ -51,12 +51,25 @@ DEFAULT_SETTINGS: dict[str, Any] = {
             "binaryPath": "",
             "modelPath": "",
             "mmprojPath": "",
-            "ctxSize": 16384,
+            "ctxSize": 32768,
+            # Thinking/reasoning models can spend the whole output budget before
+            # emitting a final answer. Prompt compilation wants the answer, so
+            # this is opt-in and off by default.
+            "enableThinking": False,
             "gpuLayers": 99,
             "idleMinutes": 10,
             "unloadBeforeRender": True,
             "useMmproj": False,
             "extraArgs": [],
+        },
+        "vision": {
+            # Reference-asset understanding. Cloud needs an image-capable model;
+            # local needs llama-server started with --mmproj.
+            "enabled": True,
+            "model": "",
+            "videoFrames": 6,
+            "maxImageEdge": 1280,
+            "timeoutS": 120,
         },
         "defaults": {
             "durationSeconds": 5,

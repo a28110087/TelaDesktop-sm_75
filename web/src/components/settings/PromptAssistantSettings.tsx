@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Cloud, Cpu, KeyRound, Power, RefreshCw, Save, Sparkles, Square } from "lucide-react";
+import { Cloud, Cpu, Eye, KeyRound, Power, RefreshCw, Save, Sparkles, Square } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import { useLlmStatus } from "../../lib/queries";
@@ -28,7 +28,19 @@ export function PromptAssistantSettings({ bootstrap }: { bootstrap: Bootstrap })
   const [idleMinutes, setIdleMinutes] = useState(String(config.local.idleMinutes));
   const [unload, setUnload] = useState(config.local.unloadBeforeRender);
   const [useMmproj, setUseMmproj] = useState(config.local.useMmproj);
+  const [enableThinking, setEnableThinking] = useState(config.local.enableThinking ?? false);
   const [fullGuide, setFullGuide] = useState(config.defaults.fullGuide);
+  const visionConfig = config.vision ?? {
+    enabled: true,
+    model: "",
+    videoFrames: 6,
+    maxImageEdge: 1280,
+    timeoutS: 120,
+  };
+  const [visionEnabled, setVisionEnabled] = useState(visionConfig.enabled);
+  const [visionModel, setVisionModel] = useState(visionConfig.model);
+  const [videoFrames, setVideoFrames] = useState(String(visionConfig.videoFrames));
+  const [maxImageEdge, setMaxImageEdge] = useState(String(visionConfig.maxImageEdge));
 
   useEffect(() => {
     setProvider(config.provider);
@@ -112,13 +124,28 @@ export function PromptAssistantSettings({ bootstrap }: { bootstrap: Bootstrap })
         },
         local: {
           modelPath: modelPath.trim(),
-          ctxSize: Number(ctxSize) || 16384,
+          ctxSize: Number(ctxSize) || 32768,
+          enableThinking,
           gpuLayers: Number(gpuLayers) || 99,
           idleMinutes: Number(idleMinutes) || 10,
           unloadBeforeRender: unload,
           useMmproj,
         },
         defaults: { fullGuide },
+      },
+    });
+  };
+
+  const saveVision = () => {
+    save.mutate({
+      promptAssistant: {
+        vision: {
+          enabled: visionEnabled,
+          model: visionModel.trim(),
+          videoFrames: Math.max(5, Math.min(10, Number(videoFrames) || 6)),
+          maxImageEdge: Math.max(512, Math.min(2048, Number(maxImageEdge) || 1280)),
+          timeoutS: visionConfig.timeoutS || 120,
+        },
       },
     });
   };
@@ -275,7 +302,16 @@ export function PromptAssistantSettings({ bootstrap }: { bootstrap: Bootstrap })
             <div className="form-grid-2">
               <label className="field">
                 <span className="field-label">上下文 ctx</span>
-                <input className="input" type="number" value={ctxSize} onChange={(event) => setCtxSize(event.target.value)} />
+                <input
+                  className="input"
+                  type="number"
+                  min={4096}
+                  max={131072}
+                  step={1024}
+                  value={ctxSize}
+                  onChange={(event) => setCtxSize(event.target.value)}
+                />
+                <span className="field-hint">默认 32768；素材理解与完整指南需要更大上下文。</span>
               </label>
               <label className="field">
                 <span className="field-label">GPU 层数</span>
@@ -297,9 +333,22 @@ export function PromptAssistantSettings({ bootstrap }: { bootstrap: Bootstrap })
               <label className="setting-row is-static">
                 <span className="setting-row-text">
                   <span className="setting-label">加载 mmproj</span>
-                  <span className="setting-desc">提示词任务通常不需要；开启会多占显存。</span>
+                  <span className="setting-desc">素材理解需要；开启会多占显存，修改后重启本地模型。</span>
                 </span>
                 <input type="checkbox" checked={useMmproj} onChange={(event) => setUseMmproj(event.target.checked)} />
+              </label>
+              <label className="setting-row is-static">
+                <span className="setting-row-text">
+                  <span className="setting-label">启用思考模式</span>
+                  <span className="setting-desc">
+                    默认关闭。Qwen3.5 等思考模型可能把输出 token 全用在推理上，导致最终提示词为空。
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={enableThinking}
+                  onChange={(event) => setEnableThinking(event.target.checked)}
+                />
               </label>
             </div>
             <div className="row gap-2">
@@ -336,6 +385,87 @@ export function PromptAssistantSettings({ bootstrap }: { bootstrap: Bootstrap })
           </CardBody>
         </Card>
       )}
+
+      <Card>
+        <CardHeader
+          title="素材理解"
+          subtitle="参考图 / 视频转成提示词可用的事实描述"
+          icon={<Eye size={18} />}
+        />
+        <CardBody>
+          <label className="setting-row is-static">
+            <span className="setting-row-text">
+              <span className="setting-label">启用素材理解</span>
+              <span className="setting-desc">
+                提示词助手可读取参考素材并生成可编辑描述；音频只取元数据，不自动转写。
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={visionEnabled}
+              onChange={(event) => setVisionEnabled(event.target.checked)}
+            />
+          </label>
+          {provider === "cloud" && (
+            <label className="field">
+              <span className="field-label">视觉理解模型（可选）</span>
+              <input
+                className="input mono"
+                value={visionModel}
+                placeholder="留空复用上面的模型"
+                onChange={(event) => setVisionModel(event.target.value)}
+              />
+              <span className="field-hint">
+                当前模型不支持图片输入时，在这里填一个多模态模型名；Base URL 与 Key 共用。
+              </span>
+            </label>
+          )}
+          <div className="form-grid-2">
+            <label className="field">
+              <span className="field-label">视频抽帧数</span>
+              <input
+                className="input"
+                type="number"
+                min={5}
+                max={10}
+                value={videoFrames}
+                onChange={(event) => setVideoFrames(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">图片最大边</span>
+              <input
+                className="input"
+                type="number"
+                min={512}
+                max={2048}
+                step={64}
+                value={maxImageEdge}
+                onChange={(event) => setMaxImageEdge(event.target.value)}
+              />
+            </label>
+          </div>
+          <span className="field-hint">
+            图片统一转成 JPEG/PNG 后发送；视频抽 5–10 帧；音频只读取时长/采样率，不发送内容。
+          </span>
+          {provider === "local" && (
+            <span className="field-hint">
+              本地模式需要在上方开启「加载 mmproj」；修改后请重启本地模型。
+            </span>
+          )}
+          <div className="row gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<Save size={13} />}
+              onClick={saveVision}
+              loading={save.isPending}
+            >
+              保存素材理解设置
+            </Button>
+          </div>
+        </CardBody>
+      </Card>
 
       <Card>
         <CardHeader title="默认值" subtitle="工作台未覆盖时使用" icon={<Sparkles size={18} />} />

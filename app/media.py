@@ -133,9 +133,9 @@ def _jpeg_size(fh) -> tuple[int, int] | None:
     return None
 
 
-def probe_video(path: Path) -> dict[str, Any]:
+def probe_video(path: Path, *, ffprobe: str | None = None) -> dict[str, Any]:
     """Best-effort width/height/duration via ffprobe; empty when unavailable."""
-    ffprobe = shutil.which("ffprobe")
+    ffprobe = ffprobe or shutil.which("ffprobe")
     if not ffprobe:
         return {}
     code, out = run_capture(

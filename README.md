@@ -4,15 +4,15 @@ Tela Desktop 是 [tela](https://github.com/sfumato-ai/tela) 推理引擎的 Wind
 它把 tela 的命令行能力翻译成一套本地 GUI：硬件检测、引擎安装与回滚、生成工作台、任务队列、
 模型资产与下载中心、作品库与诊断，全部跑在本机，**没有遥测、不上传任何用户数据**
 （联网只发生在：检查/下载 tela 引擎、从 Hugging Face 或其镜像下载模型权重、按需下载
-llama.cpp / FFmpeg，以及**你主动使用云端提示词助手**时把简短描述发到你配置的端点；
-本地 llama.cpp 模式完全离线）。
+llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解**时把简短描述、参考图片或
+视频抽帧发到你配置的端点；本地 llama.cpp 模式完全离线）。
 
 目前已接通的 CLI 能力是 `render`（含 `render --shots` 的故事板整板渲染）、`refmod`、`doctor`
 与 `serve`（本地服务控制台）。`quantize` 还没有 GUI（Spec 层能生成合法 argv）。工具页
 `#/tools` 有故事板编辑器、提示词助手与 RefMod 构建器（含批量创建 / 外部导入），工作台提示词卡片
 有可搜索的片段库；服务页 `#/serve` 可启动 / 停止 `tela serve`、查看 `/health`、释放显存并浏览端点。
 
-- 当前版本：`0.10.2`（0.10.0 交付提示词库 C07 / RefMod F05；0.10.1 补任务详情采样预览并居中；0.10.2 新增素材槽「从作品库选」）
+- 当前版本：`0.10.2`（0.10.0 交付提示词库 C07 / RefMod F05；0.10.1 补任务详情采样预览并居中；0.10.2 新增素材槽「从作品库选」与提示词助手「素材理解」）
 - 平台：Windows 10/11 x64（仅 NVIDIA RTX 30/40/50 系，`sm_86` / `sm_89` / `sm_120` / `sm_121`）
 - 形态：单实例桌面进程，WebView2 窗口 + 本地 FastAPI，SPA 与 API 同源
 
@@ -331,7 +331,7 @@ downloads\           模型下载的 .part / .part.json / .state.json（不进�
 | ✅ | 队列导入导出（schema 1，≤50 条，坏 spec 单条跳过） |
 | ✅ | 配方与示例：保存 / 加载 / 删除配方，5 个只读内置示例一键载入 |
 | ✅ | 故事板编辑器（`#/tools`）：多镜卡片 + 时间轴、每镜时长三选一、可选全局参考（`--ref`）、语音生成模式（默认 generate）、`V30` 校验、导入导出 `storyboard.json`、整板一次渲染 |
-| ✅ | 提示词助手：工作台「AI 优化」弹窗与工具中心 `#/tools/prompt`；云端自定义 OpenAI 兼容端点或本地 llama.cpp，生成 T2VA / I2VA / FL2VA / L2VA / Ref2VA 的 H3 提示词 |
+| ✅ | 提示词助手：工作台「AI 优化」弹窗与工具中心 `#/tools/prompt`；云端自定义 OpenAI 兼容端点或本地 llama.cpp，生成 T2VA / I2VA / FL2VA / L2VA / Ref2VA 的 H3 提示词；参考素材可先做「素材理解」（图片转码 / 视频 5–10 帧 / 音频元数据 + 手写），结果作为 `subject_definitions` 与首尾帧描述的输入 |
 | ✅ | 提示词库：工作台提示词卡「提示词库」，保存片段 / 整段、标签与搜索、追加或替换插入、导入导出 JSON，内置 6 条只读模板 |
 | ✅ | 运行时依赖：首次向导与设置页检测 llama.cpp / FFmpeg，全局已装直接复用，未装可一键安装到应用目录 |
 | ✅ | RefMod：`#/tools/refmod` 三步构建向导（参考 → 概念/保留度 → 预检），已有列表支持重命名 / 回收站 / 定位；生成页可挂载多个 RefMod（strength / copies） |

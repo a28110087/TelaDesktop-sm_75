@@ -12,6 +12,89 @@
 
 ---
 
+## 0.12 提示词助手素材理解（2026-12-16，`0.10.2` 增量）
+
+> 应用版本保持 `0.10.2`，不新增 Release 产物。提示词助手新增「素材理解」：
+> 参考图 / 视频先转成事实描述，再作为 `subject_definitions` / 首尾帧描述的输入；
+> 工具页底部素材区统一为「添加素材 / 从作品库选」。接口见 `docs/api.md` §3.2，
+> 使用说明见 `docs/usage.md`「提示词助手」。
+
+### 0.12.1 交付
+
+- `app/assetvision.py`（新）：参考素材收集与格式适配。
+  - `reference_assets()` 按引擎编号顺序返回 `<Picture N>` / `<Video N>` / `<Audio N>` 与首尾帧。
+  - 图片：PNG / JPEG 直传（≤1280px、≤2MB），WebP / BMP / GIF / TIFF 用 ffmpeg 转 JPEG
+    （GIF 取首帧），无 ffmpeg 时退回 GDI+ PNG；最大边 1280（可设 512–2048）。
+  - 视频：ffprobe 取时长，ffmpeg 均匀抽 5–10 帧（默认 6），带时间戳；无 ffmpeg 返回
+    `ASSET_FFMPEG_MISSING`。
+  - 音频：只取时长 / 采样率 / 声道，不调用视觉模型，保留手写描述。
+  - 理解结果按 `路径 + mtime + size + 模型 + 提示词版本` 缓存到
+    `<数据目录>/cache/asset-understanding/`。
+- `app/prompts.py`：`PromptService.understand_asset()`（单飞锁、云端/本地路由、
+  mmproj 检查、缓存、音频分支）；`optimize()` 接收并清洗 `options.assetBriefs`。
+- `app/prompt_h3.py`：`sanitize_asset_briefs()`（标签白名单、12 条 / 1200 字 / 6000 字上限）、
+  `format_asset_briefs()` 注入 `REFERENCE ASSET UNDERSTANDING` 数据块；Ref2VA 的
+  `subject_definitions` 缺标签警告。
+- `app/server.py`：`POST /api/prompt/assets/understand`；路径白名单沿用媒体预览保护；
+  新增 `ASSET_*` 错误码与 403 分流。
+- `app/llm_cloud.py` / `app/llm_local.py`：云端可传独立视觉模型；本地状态暴露
+  `visionReady` / `mmproj`。
+- `app/config.py` / `app/paths.py` / `app/media.py`：`promptAssistant.vision` 默认值、
+  素材缓存目录、`probe_video(ffprobe=...)`。
+- 前端：`PromptAssistantPanel` 新增素材理解卡片（逐项/全部、可编辑、生成时使用开关）；
+  工具页复用 `AssetSlots`（新增可选 `frames` 参数，I2VA/L2VA 只显示对应帧）；
+  `PromptAssistantSettings` 新增素材理解设置；`types.ts` / `api.ts` / `styles.css` 同步。
+- `tests/test_assetvision.py`（新）与 `tests/test_prompts.py` / `tests/test_api_prompt.py`
+  增补：标签顺序、抽帧、格式转换、音频、缓存、注入、路径 403、关键帧缺失等。
+- `docs/api.md` / `docs/usage.md` / `features.md` / `AGENTS.md` 同步。
+
+### 0.12.2 验证
+
+- `pytest` **968 passed**。
+- `tsc --noEmit` 通过；Vite build 通过（`index-DAUP0Eva.js` 722.29 kB /
+  `index-B8hpDGxr.css` 91.15 kB）。
+- 真实 ffmpeg 8.0.1 手工验证：BMP / TIFF / WebP → JPEG、2 秒视频抽 6 帧、
+  WAV 元数据读取均正常。
+- `build.ps1` 完整流水线通过：应用目录 45.3 MB；安装包 22,766,379 字节，
+  SHA256 `812E275758D8D23CB5F88400E3E678572915D122C7E3B005A14E9A2945163759`；
+  exe 与安装包的 FileVersion/ProductVersion 均为 `0.10.2`；`--smoke-test` health 通过。
+- 未用真实视觉端点验证：云端视觉模型与本地 mmproj 的图片输入只做了消息形状与错误路径
+  的单测/mock；首次真实调用仍需人工确认。
+
+### 0.12.3 已知边界
+
+- 音频不做 ASR；HEIC / AVIF / PSD / EXR 不在素材白名单。
+- 素材理解结果缓存自动结果；手改只在当前面板会话生效。
+- 工具页素材与素材理解是页面会话状态，不写入工作台草稿；「应用」仍只写提示词。
+
+### 0.12.4 界面与视频理解修复（同日）
+
+- 工作台「AI 优化」弹窗改为三步步骤条：
+  1. 素材理解：逐项理解/手写、可跳过；全部就绪或跳过后进入下一步。
+  2. 参数编辑：目标格式、扩写方式、时长、镜头数、简短描述；素材理解结果**默认折叠**，点击「展开」查看完整内容，可一键返回上一步修改。
+  3. 生成结果：字段、警告、meta 与「复制 / 下载 .txt / 应用」。
+- 步骤条容器宽度 100%，三个步骤等宽铺满。
+- 工具页 `#/tools/prompt`：参考素材槽收进「输入」表单，位于「简短描述」上方；素材理解整合进同一个「参考素材」区块，不再拆成页面底部的独立卡片。
+- 素材行里的 `<Video 1>` / `<Picture 1>` 等标签强制不换行；文件名显示截短为约 30 字并保留完整名称的 `title` 提示。
+- 本地 llama.cpp 默认上下文 `local.ctxSize` 从 16384 提高到 **32768**，设置页同步提示（4096–131072，步进 1024）。
+- 视频素材理解 JSON 截断修复：视频 max_tokens 从 900 提升到 1800；若返回 `finish_reason=length` 或 JSON 不完整，自动用「只返回 summary + subjects、120 字以内」的精简契约重试一次（max_tokens 1200），并可从截断 JSON 中抢救完整的 `summary` 字段。
+- `PromptOptimizeDialog` 的说明文案同步为三步流程。
+- 验证：`pytest` **968 passed**（新增截断 JSON 解析与视频重试用例）；`tsc --noEmit` 与 `pnpm build` 通过（`index-DAUP0Eva.js` 722.29 kB /
+  `index-B8hpDGxr.css` 91.15 kB）；`build.ps1` 重打安装包并通过冒烟。
+
+### 0.12.5 本地思考模式与空内容修复（同日）
+
+- 新增 `promptAssistant.local.enableThinking`，**默认 `false`**；设置页本地模型区增加「启用思考模式」开关，保存后立即作用于下一次请求。
+- 本地 chat 请求通过 `chat_template_kwargs.enable_thinking` 传给 llama-server；素材理解固定关闭思考，避免 JSON 输出被推理内容挤掉。
+- 本地提示词生成单次输出上限从 4096 提高到 **16384**；实际输出预算按 `ctx - prompt - 512` 收敛，过小上下文返回 `LLM_CONTEXT_TOO_SMALL`。
+- 本地模型返回空 `content` 时自动用「关闭思考」重试一次；仍为空则错误详情包含 `finish_reason`、prompt/completion tokens、`reasoning_chars`、`content_chars` 与是否重试。
+- 新增 `tests/test_llm_local.py` 的思考模式请求、空内容重试与诊断字段测试，以及 `test_prompts.py` 的 16K 预算收敛测试。
+- 验证：`pytest` **971 passed**；`tsc --noEmit` 与 `pnpm build` 通过（`index-v5KgFyhf.js` 722.76 kB /
+  `index-B8hpDGxr.css` 91.15 kB）；`build.ps1` 完整流水线通过，安装包 22,769,487 字节，
+  SHA256 `91066597A8CCF529914A25515B68B73C6AE12E083FB02F922BFC1A0D86715E02`。
+
+---
+
 ## 0.11 素材槽「从作品库选」（2026-12-16，`0.10.2`）
 
 > 应用版本 `0.10.1` → `0.10.2`：共享素材槽在「添加素材」旁新增「从作品库选」，

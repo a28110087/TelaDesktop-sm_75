@@ -27,7 +27,7 @@ export function PromptOptimizeDialog({
           <Wand2 size={18} /> 提示词助手
         </span>
       }
-      description="把一句描述编译成 MiniMax H3 提示词；应用前可检查字段与警告。"
+      description="第 1 步完成素材理解（可跳过），第 2 步编辑参数并生成，第 3 步检查结果后应用。"
       size="xl"
       footer={
         <>

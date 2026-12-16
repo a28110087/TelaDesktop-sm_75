@@ -291,10 +291,14 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | DELETE | `/api/llm/credentials` | 清除云端 API Key |
 | POST | `/api/prompt/optimize` | 生成 H3 提示词：`{ spec, brief, action, options }` |
 | POST | `/api/prompt/optimize/cancel` | 取消当前生成：`{ requestId? }` |
+| POST | `/api/prompt/assets/understand` | 理解一项参考素材：`{ spec, label, note?, force? }`；返回 `{ asset }` |
 
 `action` 为 `draft` / `rewrite` / `polish` / `translate`。`options` 可含
 `durationSeconds`、`shots`、`language`、`fullGuide`、`existingPrompt`；工具页独立使用时
 可传 `target` 强制 `T2VA` / `I2VA` / `FL2VA` / `L2VA` / `Ref2VA`。
+`options.assetBriefs` 是已编辑好的素材理解条目
+（`[{ label, kind?, name?, text }]`），后端只接受当前 `spec` 实际存在的标签，
+最多 12 条 / 每条 1200 字符 / 合计 6000 字符，超出会截断并在 `meta.assetBriefsTruncated` 标出。
 
 响应：
 
@@ -305,15 +309,36 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
              "sections": {"...": "..."}, "missing": [], "warnings": [], "charCount": 1234},
   "meta": {"provider": "cloud", "model": "m", "elapsedMs": 8200,
            "usage": {"promptTokens": 0, "completionTokens": 0},
-           "finishReason": "stop", "repaired": false}
+           "finishReason": "stop", "repaired": false,
+           "assetsUsed": 2, "assetBriefsTruncated": false}
 }
 ```
+
+素材理解响应：
+
+```json
+{
+  "asset": {
+    "label": "<Picture 1>", "kind": "image", "name": "hero.png",
+    "path": "D:/refs/hero.png", "text": "A young woman with long dark hair…",
+    "cached": false, "frames": 0, "model": "vision-model",
+    "warnings": [], "meta": {"provider": "cloud", "elapsedMs": 2100}
+  }
+}
+```
+
+音频不调用视觉模型：`text` 为元数据 + 手写备注，`warnings` 说明「音频无法自动理解」。
+路径只允许当前草稿引用、输出/模型/数据目录与任务产物；越界返回
+`403 ASSET_PATH_FORBIDDEN`。
 
 错误码：`LLM_DISABLED`、`LLM_NOT_CONFIGURED`、`LLM_NOT_INSTALLED`、`LLM_MODEL_MISSING`、
 `LLM_START_FAILED`、`LLM_LOAD_TIMEOUT`、`LLM_RENDER_BUSY`、`LLM_BUSY`、`LLM_OFFLINE`、
 `LLM_AUTH_FAILED`、`LLM_RATE_LIMITED`、`LLM_TIMEOUT`、`LLM_BAD_RESPONSE`、
 `LLM_CONTEXT_TOO_SMALL`、`LLM_ENV_KEY`、`LLM_CANCELLED`；
-提示词层的 `PROMPT_MODE_UNSUPPORTED`、`PROMPT_EMPTY_BRIEF`、`PROMPT_ACTION_INVALID`。
+提示词层的 `PROMPT_MODE_UNSUPPORTED`、`PROMPT_EMPTY_BRIEF`、`PROMPT_ACTION_INVALID`；
+素材理解的 `ASSET_LABEL_UNKNOWN`、`ASSET_NOT_FOUND`、`ASSET_FORMAT_UNSUPPORTED`、
+`ASSET_FFMPEG_MISSING`、`ASSET_TOO_LARGE`、`ASSET_VISION_UNAVAILABLE`、
+`ASSET_UNDERSTANDING_EMPTY`、`ASSET_PATH_FORBIDDEN`。
 `LLM_RENDER_BUSY` 只在本地 provider 且渲染运行/排队时出现；云端不受影响。
 
 ### 3.3 客户端自更新（Tela Desktop 本体）

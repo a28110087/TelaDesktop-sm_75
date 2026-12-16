@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+import httpx
+import pytest
+
 from app.config import SettingsStore
+from app.llm_common import LlmError
 from app.llm_local import LlamaServer, scan_llm_models
 
 
@@ -141,3 +146,111 @@ def test_missing_model_is_reported(tmp_path: Path) -> None:
     status = server.start(wait=True)
     assert status["state"] == "failed"
     assert status["error"]["code"] == "LLM_MODEL_MISSING"
+
+
+class FakeResponse:
+    def __init__(self, payload: dict) -> None:
+        self.status_code = 200
+        self.text = ""
+        self._payload = payload
+
+    def __enter__(self) -> "FakeResponse":
+        return self
+
+    def __exit__(self, *_args) -> False:
+        return False
+
+    def iter_bytes(self):
+        yield json.dumps(self._payload).encode("utf-8")
+
+
+class FakeClient:
+    def __init__(self, responses: list[dict], bodies: list[dict]) -> None:
+        self.responses = list(responses)
+        self.bodies = bodies
+
+    def __enter__(self) -> "FakeClient":
+        return self
+
+    def __exit__(self, *_args) -> False:
+        return False
+
+    def stream(self, _method: str, _url: str, *, headers=None, json=None):
+        self.bodies.append(json)
+        return FakeResponse(self.responses.pop(0))
+
+
+def _local_server(tmp_path: Path, *, thinking: bool = True) -> LlamaServer:
+    settings = SettingsStore(tmp_path / "settings.json")
+    settings.update(
+        {
+            "promptAssistant": {
+                "local": {"enableThinking": thinking},
+            }
+        }
+    )
+    server = LlamaServer(settings, start_watchdog=False, log_dir=tmp_path / "logs")
+    server.ensure_ready = lambda _timeout: {}  # type: ignore[method-assign]
+    server._port = 4321
+    server._token = "test-token"
+    return server
+
+
+def _chat_payload(
+    content: str,
+    *,
+    finish: str = "length",
+    completion: int = 16384,
+    reasoning: str = "",
+) -> dict:
+    return {
+        "choices": [
+            {
+                "message": {"content": content, "reasoning_content": reasoning},
+                "finish_reason": finish,
+            }
+        ],
+        "usage": {"prompt_tokens": 100, "completion_tokens": completion},
+    }
+
+
+def test_chat_retries_empty_thinking_answer(tmp_path: Path, monkeypatch) -> None:
+    bodies: list[dict] = []
+    fake = FakeClient(
+        [
+            _chat_payload("", finish="length", reasoning="long reasoning"),
+            _chat_payload("final prompt", finish="stop", completion=20),
+        ],
+        bodies,
+    )
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
+    result = _local_server(tmp_path).chat(
+        [{"role": "user", "content": "make a prompt"}], max_tokens=16384
+    )
+    assert result.content == "final prompt"
+    assert len(bodies) == 2
+    assert bodies[0]["chat_template_kwargs"] == {"enable_thinking": True}
+    assert bodies[1]["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+def test_chat_empty_error_reports_finish_reason_and_usage(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bodies: list[dict] = []
+    fake = FakeClient(
+        [
+            _chat_payload("", finish="length", reasoning="x"),
+            _chat_payload("", finish="length", reasoning="y"),
+        ],
+        bodies,
+    )
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
+    with pytest.raises(LlmError) as excinfo:
+        _local_server(tmp_path).chat(
+            [{"role": "user", "content": "make a prompt"}], max_tokens=16384
+        )
+    assert excinfo.value.code == "LLM_BAD_RESPONSE"
+    assert "finish_reason=length" in excinfo.value.detail
+    assert "completion_tokens=16384" in excinfo.value.detail
+    assert "reasoning_chars=1" in excinfo.value.detail
+    assert "retried_with_thinking_off=yes" in excinfo.value.detail

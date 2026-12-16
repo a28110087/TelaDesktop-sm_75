@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 
 import pytest
@@ -71,6 +72,8 @@ def test_llm_status_shape(api) -> None:
     assert body["provider"] == "cloud"
     assert body["cloud"]["keySet"] is True
     assert "local" in body
+    assert body["vision"]["enabled"] is True
+    assert body["vision"]["ready"] is True
 
 
 def test_credentials_are_not_in_settings(api) -> None:
@@ -128,3 +131,94 @@ def test_disabled_provider_returns_llm_disabled(api) -> None:
     )
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "LLM_DISABLED"
+
+
+PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z1xkAAAAASUVORK5CYII="
+)
+
+
+def _data_image(tmp_path: Path) -> Path:
+    root = tmp_path / "data"
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / "hero.png"
+    path.write_bytes(PNG_1X1)
+    return path
+
+
+def test_understand_asset_endpoint(api) -> None:
+    client, _ctx, tmp_path = api
+    image = _data_image(tmp_path)
+    response = client.post(
+        "/api/prompt/assets/understand",
+        json={
+            "spec": {
+                "mode": "ref2va-multi",
+                "refs": [{"kind": "image", "path": str(image)}],
+            },
+            "label": "<Picture 1>",
+        },
+    )
+    assert response.status_code == 200
+    asset = response.json()["asset"]
+    assert asset["label"] == "<Picture 1>"
+    assert asset["kind"] == "image"
+    assert asset["text"]
+
+
+def test_understand_asset_rejects_unknown_label(api) -> None:
+    client, _ctx, tmp_path = api
+    image = _data_image(tmp_path)
+    response = client.post(
+        "/api/prompt/assets/understand",
+        json={
+            "spec": {
+                "mode": "ref2va-multi",
+                "refs": [{"kind": "image", "path": str(image)}],
+            },
+            "label": "<Picture 9>",
+        },
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "ASSET_LABEL_UNKNOWN"
+
+
+def test_understand_asset_rejects_path_outside_roots(api) -> None:
+    client, _ctx, tmp_path = api
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(PNG_1X1)
+    response = client.post(
+        "/api/prompt/assets/understand",
+        json={
+            "spec": {
+                "mode": "ref2va-multi",
+                "refs": [{"kind": "image", "path": str(outside)}],
+            },
+            "label": "<Picture 1>",
+        },
+    )
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "ASSET_PATH_FORBIDDEN"
+
+
+def test_understand_audio_endpoint(api) -> None:
+    client, _ctx, tmp_path = api
+    root = tmp_path / "data"
+    root.mkdir(parents=True, exist_ok=True)
+    audio = root / "voice.wav"
+    audio.write_bytes(b"fake")
+    response = client.post(
+        "/api/prompt/assets/understand",
+        json={
+            "spec": {
+                "mode": "ref2va-multi",
+                "refs": [{"kind": "audio", "path": str(audio)}],
+            },
+            "label": "<Audio 1>",
+        },
+    )
+    assert response.status_code == 200
+    asset = response.json()["asset"]
+    assert asset["kind"] == "audio"
+    assert asset["warnings"]
+    assert "no automatic content analysis" in asset["text"]

@@ -149,6 +149,13 @@ class PromptOptimizePayload(BaseModel):
     options: dict[str, Any] = Field(default_factory=dict)
 
 
+class PromptAssetPayload(BaseModel):
+    spec: dict[str, Any] = Field(default_factory=dict)
+    label: str = ""
+    note: str = ""
+    force: bool = False
+
+
 class PromptCancelPayload(BaseModel):
     requestId: str = ""
 
@@ -356,7 +363,7 @@ def _error_payload(code: str, message: str, detail: str = "", actions: list[dict
 def _status_for(code: str) -> int:
     if code in {"ENGINE_BUSY", "JOB_NOT_CANCELLABLE", "JOB_ALREADY_RUNNING", "JOB_ACTIVE", "LIBRARY_NO_SPEC", "DEP_BUSY", "DEP_CANCELLED", "LLM_BUSY", "LLM_RENDER_BUSY", "LLM_CANCELLED", "REFMOD_EXISTS", "UPDATE_BUSY", "SERVE_BUSY", "SERVE_NOT_RUNNING", "SERVE_PORT_IN_USE", "SERVE_RENDER_BUSY"}:
         return 409
-    if code in {"SERVE_LAN_DISABLED", "SERVE_LAN_CONFIRM"}:
+    if code in {"SERVE_LAN_DISABLED", "SERVE_LAN_CONFIRM", "ASSET_PATH_FORBIDDEN"}:
         return 403
     if code in {"SERVE_NO_ENGINE", "SERVE_UNSUPPORTED", "SERVE_INVALID"}:
         return 400
@@ -399,6 +406,14 @@ def _status_for(code: str) -> int:
         "PROMPT_KEYFRAME_MISSING",
         "PROMPT_EMPTY_BRIEF",
         "PROMPT_ACTION_INVALID",
+        # Reference-asset understanding problems are user-fixable.
+        "ASSET_LABEL_UNKNOWN",
+        "ASSET_NOT_FOUND",
+        "ASSET_FORMAT_UNSUPPORTED",
+        "ASSET_FFMPEG_MISSING",
+        "ASSET_TOO_LARGE",
+        "ASSET_VISION_UNAVAILABLE",
+        "ASSET_UNDERSTANDING_EMPTY",
         # RefMod build problems are fixed by editing the wizard fields.
         "REFMOD_INVALID",
         "REFMOD_NAME_REQUIRED",
@@ -1933,6 +1948,32 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def prompt_optimize_cancel(payload: PromptCancelPayload) -> dict[str, Any]:
         ctx.prompts.cancel(payload.requestId)
         return {"cancelled": True}
+
+    @app.post("/api/prompt/assets/understand")
+    async def prompt_asset_understand(payload: PromptAssetPayload) -> dict[str, Any]:
+        def allowed(raw: str) -> bool:
+            roots = [
+                ctx.settings.output_dir(),
+                ctx.settings.models_dir(),
+                paths.data_root(),
+            ]
+            return (
+                ctx.media.allows(raw, roots)
+                or _draft_references(ctx, raw)
+                or _job_artifact(ctx, raw)
+            )
+
+        return await run_in_threadpool(
+            lambda: ctx.prompts.understand_asset(
+                payload.spec,
+                payload.label,
+                note=payload.note,
+                force=payload.force,
+                ffmpeg=_ffmpeg_for_thumbs(ctx),
+                allowed=allowed,
+                render_busy=ctx._render_busy(),
+            )
+        )
 
     # ------------------------------------------------------------------
     # spec / validation / command / models

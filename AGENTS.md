@@ -8,7 +8,7 @@
 4. `design.md` —— 架构、数据布局、引擎安装算法与 M0–M6 里程碑（约 112 KB，建议用 `grep` + 分段 `read`）。
 5. `features.md` —— 产品功能清单与 MVP 边界。
 
-当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）、素材槽「从作品库选」已交付（`0.10.2`）**，版本 **`0.10.2`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）、素材槽「从作品库选」与提示词助手「素材理解」已交付（`0.10.2`）**，版本 **`0.10.2`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
 
 ---
 
@@ -17,7 +17,7 @@
 > 逐条交付记录、历史验证日志与每次构建的细节已归档到 `docs/history.md`。
 > 这里只保留「现在是怎样」和必须遵守的约束。
 
-- 应用版本：`0.10.2`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；0.10.2 补素材槽「从作品库选」；`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
+- 应用版本：`0.10.2`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；0.10.2 补素材槽「从作品库选」与提示词助手「素材理解」；`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
 - 已完成（M0–M4 + M5 故事板 + M5 RefMod + M6 提示词助手 + M6 平台化 · serve + M7 客户端自更新；逐条细节见 `docs/history.md`）：
   - **M0 外壳**：WebView2 桌面壳（失败降级到浏览器）、FastAPI 本地 API（会话 Cookie / Origin 白名单 / CSP / 单实例 / 日志 / SSE）、GPU 与 `tela doctor --json` 检测、设置与诊断包、PyInstaller onedir + NSIS 安装包。
   - **M1 建模与运行**：Spec 归一化与硬约束校验、`#/generate` 工作台（素材槽 / 六段式提示词 / 参数 / 校验 / 命令预览 / 草稿）、串行 JobRunner（子进程 + Job Object + 取消兜底）、`#/queue` 队列与失败诊断、`#/library` 作品库索引与一键复现。
@@ -27,16 +27,16 @@
   - **M5 故事板（已交付，`0.6.0`，`0.6.1` 补 LoRA / 步数 / 画幅，`0.6.2` 补全局参考 / 语音模式 / 原生导出）**：`#/tools` 工具页 + `#/tools/storyboard/<id>` 全页编辑器（镜头卡片 / 时间轴 / 三种时长模式 / 可选全局参考 `--ref` / 语音模式默认 `generate` / 导入导出 `storyboard.json` / 整板一次渲染）、规则 **30**（`V30`）、`app/tools.py` 的 `StoryboardStore`（`config/storyboards/<id>.json`）、9 条 `/api/storyboards*` 端点。**不做镜间首尾帧串接**（引擎 0.5.18 不认 `prev`）。
   - **M5 RefMod（已交付，`0.7.1`；`0.10.0` 补 F05）**：`#/tools/refmod` 全页三步向导（参考素材 → 概念/描述/保留度/尺寸 → 输出名与预检）+ 已有列表（重命名 / 回收站 / 定位）；`app/refmods.py` 扫描 `<模型根>/refmods/*.safetensors` 并直接读引擎写进文件头的 `refmod_meta`（没有 `config/` 落盘）；`build_refmod_args()` / `build_spec_args()` 按 mode 分派；规则 **31**（`V31`，规则总数 30 → 31）；7 条 `/api/refmods*` 端点；生成页「RefMod」卡片支持多选 + strength 0–1 + copies 1–10。**F05 已交付**：批量创建（一图一任务，上限 50）与外部导入（校验 `refmod_meta`，默认拒绝同名、可覆盖）。
   - **提示词库 C07（`0.10.0`）**：`app/promptlib.py` 的 `PromptLibrary`（`config/prompts/<id>.json`，标题/正文/标签，原子写与 64 KiB 上限）；工作台提示词卡片「提示词库」弹窗支持搜索 / 标签筛选 / 追加或替换插入 / 保存当前 / 导入导出 JSON；内置 6 条只读模板（H3 三字段、Ref2VA 六段式、角色参考、单镜、台词、负面提示词）；5 条 `/api/prompts*` 端点；内置 id 前缀 `builtin:` 只读。
-  - **M6 提示词助手（`0.7.0`）**：`#/tools/prompt` 全页 + 工作台「AI 优化」弹窗；云端自定义 OpenAI 兼容端点 / 本地 llama.cpp 双通道（互斥）；`h3-prompt-writing` 技能打包；T2VA / I2VA / FL2VA / L2VA / Ref2VA；首次向导与设置页的 llama.cpp / FFmpeg 依赖检测与一键安装；本地 LLM 与渲染互斥。长视频分窗、故事板逐镜后置。
+  - **M6 提示词助手（`0.7.0`；`0.10.2` 补素材理解）**：`#/tools/prompt` 全页 + 工作台「AI 优化」弹窗；云端自定义 OpenAI 兼容端点 / 本地 llama.cpp 双通道（互斥）；`h3-prompt-writing` 技能打包；T2VA / I2VA / FL2VA / L2VA / Ref2VA；首次向导与设置页的 llama.cpp / FFmpeg 依赖检测与一键安装；本地 LLM 与渲染互斥。**素材理解（`0.10.2`）**：`app/assetvision.py` 按引擎标签顺序收集参考素材；图片统一转 JPEG/PNG（BMP / TIFF / GIF / WebP 兼容），视频 ffmpeg 抽 5–10 帧（默认 6），音频只取元数据 + 手写描述；`POST /api/prompt/assets/understand` 逐项生成可编辑描述，按 path/mtime/size/model 缓存；生成时 `options.assetBriefs` 注入 `REFERENCE ASSET UNDERSTANDING`，Ref2VA 用于 `subject_definitions` / `retention_analysis`，首尾帧模式用于开场/收尾描述。工具页「输入」表单的参考素材区块复用「添加素材 / 从作品库选」素材槽（`AssetSlots` 新增可选 `frames` 参数）；本地 llama.cpp 默认 `ctxSize` 为 32768、单次输出上限 16384；「启用思考模式」默认关闭，空内容时自动用关闭思考的模式重试一次并返回 `finish_reason` / token 用量诊断。长视频分窗、故事板逐镜后置。
   - **M7 客户端自更新（`0.8.0`）**：`app/updater.py` 检查 `mailzwj/TelaDesktop` 的 GitHub Release（`TelaDesktop-Setup-<ver>.exe` + `digest`，30 分钟缓存），`app/updateservice.py` 单飞下载与 SSE；顶栏提醒、更新说明弹窗、一键下载 → 校验 → 重启并静默安装；`GET/POST /api/app/update*` 5 条端点；有渲染/排队任务或引擎更新时拒绝安装；源码 / 免安装目录版只提示手动下载。
   - **M6 平台化 · `tela serve` 控制台（`0.9.0`）**：`#/serve` 全页控制台；`app/serve.py` 的 `ServeManager` 拥有子进程（argv 列表 + `CREATE_NO_WINDOW` + Job Object），状态机 `stopped → starting → ready → degraded → stopping/failed`；启动前端口检测、`/health` 轮询到 `ready === true`、`/free` 显存回收差值、日志尾部、`serve.state` SSE；5 条 `/api/serve*` 端点 + `serve` 设置段（`port` / `allowLan`）；局域网监听需设置显式开启 + 每次启动二次确认；与本地渲染互斥（serve 运行时工作台弹「停止 serve 并继续」，启动 serve 时有运行/排队任务返回 `SERVE_RENDER_BUSY`）。**I05 在线试调未做**（端点卡只给 curl 复制）。
   - **素材槽 · 从作品库选（`0.10.2`）**：工作台 / 故事板全局参考 / RefMod 共用的素材槽在「添加素材」旁新增「从作品库选」；弹窗支持搜索 / 类型 / 排序 / 收藏过滤、刷新与加载更多，多选后按选择顺序追加参考素材，已在槽内或文件缺失的作品禁用；打开时后台增量刷新作品库索引。作品库与选择弹窗的卡片预览固定 `132px` 高、居中 `cover` 裁剪。无新增后端端点。
   - 仍未做：局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入、`tela quantize` 向导、serve 在线试调、独立示例工程。
-- 验证状态（最近一次，`0.10.2`，2026-12-16）：`pytest` **943 passed**（本版为前端改动，没有新增 Python 测试）；`tsc --noEmit` 通过；Vite build 通过（`index-XIAUEzHU.js` 709.77 kB / `index-BSXtIim3.css` 88.22 kB）；`build.ps1` 完整流水线通过（45.3 MB 应用 + 安装包；冒烟 health 通过；exe 与安装包的 FileVersion/ProductVersion 均为 `0.10.2`）。真实引擎 `0.5.18` 已手工跑通 serve 启动 → `/health` ready → `/free` → 停止。真实自更新闭环（0.8.0 → 下一版本）仍未实跑，发布前需用两个相邻 Release 验证「检查 → 下载 → 重启 → 静默安装 → 自动打开」。
-- 产物（最近一次打包：2026-12-16，**`0.10.2`**；未内置引擎；含客户端自更新、serve、提示词库、RefMod F05、任务详情采样预览与素材槽「从作品库选」）：
+- 验证状态（最近一次，`0.10.2`，2026-12-16）：`pytest` **971 passed**（新增 `tests/test_assetvision.py` 与素材理解 API/提示词注入测试，以及本地模型思考模式/空内容重试用例）；`tsc --noEmit` 通过；Vite build 通过（`index-v5KgFyhf.js` 722.76 kB / `index-B8hpDGxr.css` 91.15 kB）；`build.ps1` 完整流水线通过（45.3 MB 应用 + 安装包；冒烟 health 通过；exe 与安装包的 FileVersion/ProductVersion 均为 `0.10.2`）。真实引擎 `0.5.18` 已手工跑通 serve 启动 → `/health` ready → `/free` → 停止。真实自更新闭环（0.8.0 → 下一版本）仍未实跑，发布前需用两个相邻 Release 验证「检查 → 下载 → 重启 → 静默安装 → 自动打开」。
+- 产物（2026-12-16 重新打包，**`0.10.2`**；未内置引擎；含客户端自更新、serve、提示词库、RefMod F05、任务详情采样预览、素材槽「从作品库选」与提示词助手「素材理解」）：
   - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 45.3 MB，FileVersion/ProductVersion 均为 `0.10.2`）。
-  - `dist\TelaDesktop-Setup-0.10.2.exe` —— NSIS 安装包（22,745,011 字节，SHA256 `B041BD12…C078B11D`）。
-  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.10.2.exe` —— 工作区外的发布副本。
+  - `dist\TelaDesktop-Setup-0.10.2.exe` —— NSIS 安装包（22,769,487 字节，SHA256 `91066597A8CCF529914A25515B68B73C6AE12E083FB02F922BFC1A0D86715E02`）。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.10.2.exe` —— 工作区外的发布副本（同一 SHA256）。
   - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
@@ -95,6 +95,7 @@ app/                     Python 后端
   llm_common.py          LLM 共享类型（ChatResult / LlmError）
   prompt_h3.py           H3 模式矩阵、技能加载、拼装、后处理与校验
   prompts.py             提示词助手单飞编排（云端/本地、修复、SSE）
+  assetvision.py         参考素材理解：格式适配（图片转码 / 视频抽帧 / 音频元数据）、提示词与缓存
   promptlib.py           提示词库：config/prompts/<id>.json 用户片段 + 代码内只读模板
   secrets.py             config/secrets.json（API Key，不进入设置/诊断）
   jobprobe.py            进度行解析（step/frame/百分比），解析不到就返回 None

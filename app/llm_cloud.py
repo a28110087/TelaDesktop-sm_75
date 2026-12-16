@@ -67,12 +67,13 @@ class CloudProvider:
 
     def chat(
         self,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         *,
         temperature: float | None = None,
         max_tokens: int | None = None,
         timeout: float | None = None,
         cancel: Any | None = None,
+        model: str | None = None,
     ) -> ChatResult:
         if not self.configured():
             raise LlmError(
@@ -88,7 +89,7 @@ class CloudProvider:
             raise LlmError("LLM_AUTH_FAILED", "缺少 API Key", "请在设置中填写，或设置 TELA_LLM_API_KEY")
 
         payload = {
-            "model": self.model(),
+            "model": str(model or self.model()),
             "messages": messages,
             "temperature": float(
                 temperature if temperature is not None else self.config.get("temperature", 0.6)

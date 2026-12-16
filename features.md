@@ -28,11 +28,18 @@ tela 是零 Python、单二进制的 C++20/CUDA 推理引擎，能力都挂在�
 
 **不做**：节点图/连线工作流、模型训练、视频剪辑时间线、云端推理。tela 的哲学是 "Agents do not connect nodes with wires. They run code."，GUI 也应保持"任务式"而不是"节点式"。
 
-**已交付（0.7.0）**：提示词助手。支持云端自定义 OpenAI 兼容端点，或本地 llama.cpp
-加载 `TELA-MODELS/llm` 下的 GGUF（如 `Inkling-2-Mini-GGUF`），按 `h3-prompt-writing`
-技能生成 T2VA / I2VA / FL2VA / L2VA / Ref2VA 提示词；云端与本地互斥，本地与渲染
-互斥。工作台「AI 优化」弹窗与工具中心 `#/tools/prompt` 共用同一套流程。首次向导
-与设置页提供 llama.cpp / FFmpeg 依赖检测与一键安装。长视频分窗、故事板逐镜后置。
+**已交付（0.7.0，0.10.2 补素材理解）**：提示词助手。支持云端自定义 OpenAI 兼容端点，
+或本地 llama.cpp 加载 `TELA-MODELS/llm` 下的 GGUF（如 `Inkling-2-Mini-GGUF`），按
+`h3-prompt-writing` 技能生成 T2VA / I2VA / FL2VA / L2VA / Ref2VA 提示词；云端与本地互斥，
+本地与渲染互斥。工作台「AI 优化」弹窗为三步步骤条：素材理解（可跳过）→ 参数编辑
+（素材理解默认折叠、可展开）→ 生成结果（复制 / 下载 / 应用）；工具中心 `#/tools/prompt`
+的「输入」表单内复用「添加素材 / 从作品库选」素材槽，素材理解与参考素材同一区块、位于
+「简短描述」上方。参考素材可先做「素材理解」：图片统一转 JPEG/PNG（BMP / TIFF / GIF /
+WebP 兼容），视频 ffmpeg 抽 5–10 帧（默认 6），音频只取元数据 + 手写描述；描述可编辑并作为
+`subject_definitions` / 首尾帧描述的输入注入。视频理解若 JSON 被截断会自动用精简契约重试。
+首次向导与设置页提供 llama.cpp / FFmpeg 依赖检测与一键安装，本地 `ctx` 默认 32768、
+单次输出上限 16384；思考模式默认关闭，避免 Qwen3.5 等模型把输出预算耗在推理上。
+长视频分窗、故事板逐镜后置。
 
 ---
 

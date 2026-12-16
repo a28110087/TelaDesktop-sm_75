@@ -77,6 +77,7 @@ export function AssetSlots({
   pickTitle,
   emptyHint,
   note,
+  frames = ["firstFrame", "lastFrame"],
 }: {
   spec: Spec;
   onChange: (spec: Spec) => void;
@@ -106,6 +107,11 @@ export function AssetSlots({
   emptyHint?: ReactNode;
   /** Extra explanatory line under the slot list. */
   note?: ReactNode;
+  /**
+   * Which keyframe slots to show. The prompt assistant's I2VA / L2VA targets
+   * only accept one of them; the workbench keeps the default (both).
+   */
+  frames?: ("firstFrame" | "lastFrame")[];
 }) {
   const [probes, setProbes] = useState<Record<string, AssetProbe>>({});
   const [busy, setBusy] = useState(false);
@@ -115,7 +121,9 @@ export function AssetSlots({
 
   const refs = spec.refs ?? [];
   const showRefs = inputs === null || inputs.includes("refs");
-  const showFrames = inputs === null || inputs.includes("frames");
+  const showFirst = (inputs === null || inputs.includes("frames")) && frames.includes("firstFrame");
+  const showLast = (inputs === null || inputs.includes("frames")) && frames.includes("lastFrame");
+  const showFrames = showFirst || showLast;
   // Engine labels: images are <Picture N>, videos <Video K>, audio <Audio N>.
   // Keep the slot badges and the reference-range warning on the same numbering.
   const pictureCount = refs.filter((ref) => ref.kind === "image").length;
@@ -125,7 +133,8 @@ export function AssetSlots({
   // material it no longer displays. build_args still emits those flags, so warn
   // instead of letting them travel invisibly.
   const hiddenRefs = !showRefs ? refs.length : 0;
-  const hiddenFrames = !showFrames ? [spec.firstFrame, spec.lastFrame].filter(Boolean).length : 0;
+  const hiddenFrames =
+    (showFirst || !spec.firstFrame ? 0 : 1) + (showLast || !spec.lastFrame ? 0 : 1);
 
   // Probe every path we do not have a result for yet (survives draft reloads).
   // Depend on a stable string key instead of `probes` itself: including the
@@ -320,7 +329,7 @@ export function AssetSlots({
   // nothing to pick, so the whole card goes away instead of showing an empty
   // shell. If material is left over from another mode, keep the card so the
   // notice below can offer to clear it.
-  if (!showRefs && !showFrames && hiddenRefs === 0 && hiddenFrames === 0) return null;
+  if (!showRefs && !showFirst && !showLast && hiddenRefs === 0 && hiddenFrames === 0) return null;
 
   const subtitle = !showRefs
     ? "首帧 / 尾帧作为关键帧约束"
@@ -352,12 +361,16 @@ export function AssetSlots({
         )}
         {showFrames && (
           <>
-            <Button variant="ghost" size="sm" icon={<ImageIcon size={14} />} onClick={() => void pickFrame("firstFrame")} disabled={disabled || busy}>
-              首帧
-            </Button>
-            <Button variant="ghost" size="sm" icon={<ImageIcon size={14} />} onClick={() => void pickFrame("lastFrame")} disabled={disabled || busy}>
-              尾帧
-            </Button>
+            {showFirst && (
+              <Button variant="ghost" size="sm" icon={<ImageIcon size={14} />} onClick={() => void pickFrame("firstFrame")} disabled={disabled || busy}>
+                首帧
+              </Button>
+            )}
+            {showLast && (
+              <Button variant="ghost" size="sm" icon={<ImageIcon size={14} />} onClick={() => void pickFrame("lastFrame")} disabled={disabled || busy}>
+                尾帧
+              </Button>
+            )}
           </>
         )}
         <span className="spacer" />
@@ -393,7 +406,7 @@ export function AssetSlots({
       {showFrames && (spec.firstFrame || spec.lastFrame) && (
         <div className="frame-row">
           {(["firstFrame", "lastFrame"] as const).map((which) =>
-            spec[which] ? (
+            spec[which] && ((which === "firstFrame" && showFirst) || (which === "lastFrame" && showLast)) ? (
               <div key={which} className="frame-chip">
                 {renderThumb(spec[which], "image")}
                 <span className="frame-chip-text">
