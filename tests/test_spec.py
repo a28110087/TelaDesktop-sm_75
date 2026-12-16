@@ -748,3 +748,49 @@ def test_prepare_refmod_strips_suffix_and_bounds_numbers() -> None:
 def test_prepare_refmod_keeps_invalid_dtype_for_validation() -> None:
     spec, _issues = prepare_spec({"mode": "refmod", "refmod": {"dtype": "int2"}})
     assert spec["refmod"]["dtype"] == "int2"
+
+
+def test_latent_upscale_defaults_to_disabled() -> None:
+    spec = default_spec("t2v")
+    assert spec["latentUpscale"] == {
+        "enabled": False,
+        "model": "",
+        "stage1Steps": 0,
+        "scale": 2.0,
+        "targetWidth": 0,
+        "targetHeight": 0,
+        "splitSigma": None,
+    }
+
+
+def test_latent_upscale_normalizes_steps_scale_and_target() -> None:
+    spec, _issues = prepare_spec(
+        {
+            "mode": "t2v",
+            "sampling": {"steps": 8},
+            "latentUpscale": {
+                "enabled": True,
+                "model": " minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors ",
+                "stage1Steps": 99,
+                "scale": 99,
+                "targetWidth": 1921,
+                "targetHeight": 1089,
+                "splitSigma": 1.5,
+            },
+        }
+    )
+    latent = spec["latentUpscale"]
+    assert latent["enabled"] is True
+    assert latent["model"] == "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors"
+    assert latent["stage1Steps"] == 7  # clamped to steps - 1
+    assert latent["scale"] == 2.0  # out-of-range resets to the default
+    assert (latent["targetWidth"], latent["targetHeight"]) == (1920, 1088)
+    assert latent["splitSigma"] is None  # (0, 1) only
+
+
+def test_latent_upscale_split_sigma_accepts_in_range_and_survives_huge_int() -> None:
+    spec, _ = prepare_spec({"mode": "t2v", "latentUpscale": {"splitSigma": 0.25}})
+    assert spec["latentUpscale"]["splitSigma"] == 0.25
+
+    spec, _ = prepare_spec({"mode": "t2v", "latentUpscale": {"splitSigma": 10**400}})
+    assert spec["latentUpscale"]["splitSigma"] is None

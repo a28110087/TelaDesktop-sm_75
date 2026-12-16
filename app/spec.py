@@ -532,6 +532,15 @@ def _base_spec() -> dict[str, Any]:
             "guidance": "",
             "slg": "",
         },
+        "latentUpscale": {
+            "enabled": False,
+            "model": "",
+            "stage1Steps": 0,
+            "scale": 2.0,
+            "targetWidth": 0,
+            "targetHeight": 0,
+            "splitSigma": None,
+        },
         "dials": [],
         "quant": {},
         "accel": {},
@@ -1013,6 +1022,30 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         "knots": _as_str(sampling.get("knots"), _as_str(default_sampling.get("knots"), "")),
         "guidance": _as_str(sampling.get("guidance"), "").strip(),
         "slg": _as_str(sampling.get("slg"), "").strip(),
+    }
+
+    latent = _as_dict(spec.get("latentUpscale"))
+    steps = max(1, _as_int(spec["sampling"].get("steps"), 1))
+    stage1 = _as_int(latent.get("stage1Steps"), 0)
+    stage1 = max(0, min(stage1, steps - 1))
+    scale = _as_float(latent.get("scale"), 2.0)
+    if not (1.0 <= scale <= 8.0):
+        scale = 2.0
+    target_w = _as_int(latent.get("targetWidth"), 0)
+    target_h = _as_int(latent.get("targetHeight"), 0)
+    target_w = snap_dimension(target_w) if target_w > 0 else 0
+    target_h = snap_dimension(target_h) if target_h > 0 else 0
+    split_sigma = _as_float(latent.get("splitSigma"), 0.0)
+    if not (0 < split_sigma < 1):
+        split_sigma = None
+    spec["latentUpscale"] = {
+        "enabled": bool(latent.get("enabled")),
+        "model": _as_str(latent.get("model"), "").strip(),
+        "stage1Steps": stage1,
+        "scale": round(scale, 2),
+        "targetWidth": target_w,
+        "targetHeight": target_h,
+        "splitSigma": split_sigma,
     }
 
     quant_raw = _as_dict(spec.get("quant"))

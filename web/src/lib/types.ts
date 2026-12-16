@@ -738,6 +738,20 @@ export interface Spec {
     /** 0.5.21+: skip-layer guidance block spec; empty = engine default. */
     slg?: string;
   };
+  /** 0.5.20+: two-stage latent upscale (`--latent-upscaler`). */
+  latentUpscale?: {
+    enabled: boolean;
+    model: string;
+    /** Steps spent at `output.width/height`; stage 2 = sampling.steps - this. */
+    stage1Steps: number;
+    /** `:x<scale>` when targetWidth/targetHeight are 0. */
+    scale: number;
+    /** `:size=WxH` override; both must be 32-aligned and larger than the base. */
+    targetWidth: number;
+    targetHeight: number;
+    /** Optional `:split=<sigma>` override. */
+    splitSigma: number | null;
+  };
   /** 0.5.20+: steering vectors (`name[:strength[:hold]]`). */
   dials?: { ref: string; strength?: number; hold?: boolean }[];
   quant: Record<string, string>;
