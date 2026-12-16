@@ -214,7 +214,7 @@ def _latent_scale(up: dict[str, Any]) -> float:
     return scale
 
 
-def _base_output_size(spec: dict[str, Any]) -> tuple[int, int]:
+def base_output_size(spec: dict[str, Any]) -> tuple[int, int]:
     """Pre-upscale render size: width/height, else a legacy ``WxH`` size expr."""
     out = spec.get("output") or {}
     width = _safe_int(out.get("width"), 0) or 0
@@ -229,7 +229,7 @@ def _base_output_size(spec: dict[str, Any]) -> tuple[int, int]:
 
 def effective_output_size(spec: dict[str, Any]) -> tuple[int, int]:
     """The size of the finished file, including a latent-upscale target."""
-    width, height = _base_output_size(spec)
+    width, height = base_output_size(spec)
     up = spec.get("latentUpscale") or {}
     if up.get("enabled"):
         target_w = _safe_int(up.get("targetWidth"), 0) or 0

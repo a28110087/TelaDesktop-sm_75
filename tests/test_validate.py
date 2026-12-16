@@ -1303,3 +1303,184 @@ def test_refmod_ignores_the_render_output_directory(tmp_path: Path) -> None:
     )
     codes = _codes(validate_spec(spec, _refmod_ctx(tmp_path)))
     assert "V23_OUTPUT_DIR" not in codes
+
+
+def _latent_ctx(root: Path, *, version: str = "0.5.22", supported: bool = True) -> ValidationContext:
+    (root / "diffusion_models").mkdir(parents=True, exist_ok=True)
+    (root / "latent_upscale_models").mkdir(parents=True, exist_ok=True)
+    (root / "diffusion_models" / "h3.safetensors").write_bytes(b"x" * 16)
+    (root / "latent_upscale_models" / "up.safetensors").write_bytes(b"x" * 16)
+    return ValidationContext(
+        models=scan_models(root),
+        capabilities={
+            "version": version,
+            "latentUpscaler": supported,
+            "flags": [],  # avoid V27 noise; this rule is tested separately
+            "subcommands": ["render"],
+        },
+    )
+
+
+def _latent_spec(**overrides) -> dict:
+    raw = {
+        "mode": "t2v",
+        "model": {"checkpoint": "h3.safetensors"},
+        "prompt": {"text": "integrated_multimodal_description: a cat"},
+        "sampling": {"sampler": "euler", "steps": 8},
+        "latentUpscale": {
+            "enabled": True,
+            "model": "up.safetensors",
+            "stage1Steps": 6,
+            "scale": 2,
+        },
+    }
+    raw.update(overrides)
+    return _spec(raw)
+
+
+def test_latent_upscale_clean_spec_has_no_rule_33(tmp_path: Path) -> None:
+    codes = _codes(validate_spec(_latent_spec(), _latent_ctx(tmp_path)))
+    assert not {code for code in codes if code.startswith("V33_")}, codes
+
+
+def test_latent_upscale_blocks_old_engine(tmp_path: Path) -> None:
+    caps = _latent_ctx(tmp_path, version="0.5.18", supported=False)
+    assert "V33_LATENT_UNSUPPORTED" in _codes(validate_spec(_latent_spec(), caps))
+
+
+def test_latent_upscale_requires_a_stage_before_total_steps(tmp_path: Path) -> None:
+    spec = _latent_spec()
+    spec["latentUpscale"]["stage1Steps"] = 0  # bypass normalization to model a hand-edited draft
+    assert "V33_LATENT_STEPS" in _codes(validate_spec(spec, _latent_ctx(tmp_path)))
+
+
+def test_latent_upscale_knots_must_match_total_steps(tmp_path: Path) -> None:
+    spec = _latent_spec(sampling={"sampler": "euler", "steps": 8, "knots": "1.0,0.5,0.0"})
+    assert "V33_LATENT_KNOTS" in _codes(validate_spec(spec, _latent_ctx(tmp_path)))
+
+
+def test_latent_upscale_rejects_missing_model(tmp_path: Path) -> None:
+    ctx = _latent_ctx(tmp_path)
+    (tmp_path / "latent_upscale_models" / "up.safetensors").unlink()
+    assert "V33_LATENT_MODEL_MISSING" in _codes(validate_spec(_latent_spec(), ctx))
+
+
+def test_latent_upscale_rejects_a_smaller_target(tmp_path: Path) -> None:
+    spec = _latent_spec(
+        latentUpscale={
+            "enabled": True,
+            "model": "up.safetensors",
+            "stage1Steps": 6,
+            "targetWidth": 320,
+            "targetHeight": 192,
+        }
+    )
+    assert "V33_LATENT_SIZE" in _codes(validate_spec(spec, _latent_ctx(tmp_path)))
+
+
+def test_latent_upscale_rejects_windowed_mode(tmp_path: Path) -> None:
+    spec = _latent_spec(memory={"windowFrames": 141})
+    assert "V33_LATENT_WINDOW" in _codes(validate_spec(spec, _latent_ctx(tmp_path)))
+
+
+@pytest.mark.parametrize("mode", ["dub", "storyboard", "long-video"])
+def test_latent_upscale_blocks_incompatible_modes(tmp_path: Path, mode: str) -> None:
+    spec = _latent_spec(mode=mode)
+    assert "V33_LATENT_MODE" in _codes(validate_spec(spec, _latent_ctx(tmp_path)))
+
+
+def test_latent_upscale_knots_are_sigma_boundaries(tmp_path: Path) -> None:
+    # ``steps`` intervals need ``steps + 1`` boundary values: 8 steps -> 9 knots.
+    nine = ",".join(["1.0"] * 9)
+    spec = _latent_spec(sampling={"sampler": "euler", "steps": 8, "knots": nine})
+    codes = _codes(validate_spec(spec, _latent_ctx(tmp_path)))
+    assert "V33_LATENT_KNOTS" not in codes, codes
+
+
+def test_latent_upscale_rejects_knots_equal_to_steps(tmp_path: Path) -> None:
+    # Off-by-one regression: the engine reports "has 7 steps, expected 6+2=8".
+    eight = ",".join(["1.0"] * 8)
+    spec = _latent_spec(sampling={"sampler": "euler", "steps": 8, "knots": eight})
+    assert "V33_LATENT_KNOTS" in _codes(validate_spec(spec, _latent_ctx(tmp_path)))
+
+
+def test_latent_upscale_target_uses_a_legacy_size_expression(tmp_path: Path) -> None:
+    # Older drafts carry ``output.size`` only; the base size must not be read as 0.
+    spec = _latent_spec(
+        output={"size": "960x544"},
+        latentUpscale={
+            "enabled": True,
+            "model": "up.safetensors",
+            "stage1Steps": 6,
+            "targetWidth": 320,
+            "targetHeight": 192,
+        },
+    )
+    assert "V33_LATENT_SIZE" in _codes(validate_spec(spec, _latent_ctx(tmp_path)))
+
+
+def test_latent_upscale_skips_target_size_when_following_the_source(tmp_path: Path) -> None:
+    # ``--extend ...:soft`` with follow-source gets its base geometry from the
+    # source clip, so a smaller explicit target is not provably wrong.
+    spec = _latent_spec(
+        output={"size": "960x544"},
+        extendFollowSource=True,
+        latentUpscale={
+            "enabled": True,
+            "model": "up.safetensors",
+            "stage1Steps": 6,
+            "targetWidth": 320,
+            "targetHeight": 192,
+        },
+    )
+    assert "V33_LATENT_SIZE" not in _codes(validate_spec(spec, _latent_ctx(tmp_path)))
+
+
+def test_latent_upscale_requires_a_model(tmp_path: Path) -> None:
+    spec = _latent_spec(
+        latentUpscale={"enabled": True, "model": "", "stage1Steps": 6, "scale": 2}
+    )
+    assert "V33_LATENT_MODEL" in _codes(validate_spec(spec, _latent_ctx(tmp_path)))
+
+
+def test_latent_upscale_rejects_inpaint_and_low_denoise(tmp_path: Path) -> None:
+    spec = _latent_spec(inpaint={"canvas": True, "denoise": 0.5})
+    codes = _codes(validate_spec(spec, _latent_ctx(tmp_path)))
+    assert {"V33_LATENT_INPAINT", "V33_LATENT_DENOISE"} <= codes
+
+
+def test_latent_upscale_rejects_extra_args_with_values(tmp_path: Path) -> None:
+    spec = _latent_spec(advanced={"extraArgs": ["--canvas=1", "--mask=m.png"]})
+    assert "V33_LATENT_EXTRA_FLAG" in _codes(validate_spec(spec, _latent_ctx(tmp_path)))
+
+
+def test_latent_upscale_tolerates_bare_extend_entries(tmp_path: Path) -> None:
+    spec = _latent_spec()
+    spec["extend"] = ["x.mp4"]  # bypass normalization to model a hand-edited draft
+    assert "V33_LATENT_EXTEND" in _codes(validate_spec(spec, _latent_ctx(tmp_path)))
+
+
+def test_latent_upscale_guidance_off_is_not_a_warning(tmp_path: Path) -> None:
+    spec = _latent_spec(
+        sampling={"sampler": "euler", "steps": 8, "guidance": "off", "slg": "off"}
+    )
+    codes = _codes(validate_spec(spec, _latent_ctx(tmp_path)))
+    assert "V33_LATENT_GUIDANCE" not in codes, codes
+
+
+def test_latent_upscale_warns_on_live_guidance(tmp_path: Path) -> None:
+    spec = _latent_spec(
+        sampling={"sampler": "euler", "steps": 8, "guidance": "linear"}
+    )
+    issue = _issue(validate_spec(spec, _latent_ctx(tmp_path)), "V33_LATENT_GUIDANCE")
+    assert issue["level"] == "warn"
+
+
+def test_latent_upscale_capability_falls_back_to_version(tmp_path: Path) -> None:
+    spec = _latent_spec()
+    ctx = _latent_ctx(tmp_path)
+    ctx.capabilities = {"version": "0.5.18", "flags": [], "subcommands": ["render"]}
+    assert "V33_LATENT_UNSUPPORTED" in _codes(validate_spec(spec, ctx))
+    ctx = _latent_ctx(tmp_path)
+    ctx.capabilities = {"version": "0.5.22", "flags": [], "subcommands": ["render"]}
+    assert "V33_LATENT_UNSUPPORTED" not in _codes(validate_spec(spec, ctx))

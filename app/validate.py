@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .command import build_args, normalize_shots, storyboard_supports_chain
+from .command import base_output_size, build_args, normalize_shots, storyboard_supports_chain
 from .models import ENGINE_FIXED_ASSETS, ROLE_DIRS, find_model, missing_models
 from .refmods import (
     DTYPES as REFMOD_DTYPES,
@@ -58,6 +58,7 @@ HIDDEN_FLAGS = {
     "--step-cache",
     "--step-cache-thresh",
     "--encode-cache",
+    "--latent-upscaler",
 }
 SHIFT_RE = re.compile(r"^\d+(?:\.\d+)?/\d+(?:\.\d+)?$")
 PICTURE_RE = re.compile(r"<Picture\s+(\d+)>", re.I)
@@ -195,6 +196,7 @@ def validate_spec(
     _rule_dub(spec, ctx, issues)
     _rule_advanced_refs(spec, ctx, issues)
     _rule_advanced_sampling(spec, ctx, issues)
+    _rule_latent_upscale(spec, ctx, issues)
     _rule_serve(spec, ctx, issues)
     _rule_flags(spec, ctx, issues)
     return _dedupe(issues)
@@ -1671,6 +1673,269 @@ def _rule_advanced_sampling(
             "当前引擎不支持 --dial",
             field="dials",
             hint="升级到 tela 0.5.20+，或移除这些 dial。",
+        )
+
+
+LATENT_MIN_ENGINE = (0, 5, 20)
+LATENT_BLOCKED_MODES = {"dub", "refmod", "quantize", "replay", "storyboard", "long-video"}
+
+
+def _latent_int(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _latent_supported(ctx: ValidationContext) -> bool:
+    caps = ctx.capabilities
+    if not caps:
+        return True
+    if "latentUpscaler" in caps:
+        return bool(caps["latentUpscaler"])
+    return version_key(str(caps.get("version") or "")) >= LATENT_MIN_ENGINE
+
+
+def _rule_latent_upscale(
+    spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]
+) -> None:
+    """Rule 33: SelfLift / ``--latent-upscaler`` split-mode constraints."""
+    up = spec.get("latentUpscale") or {}
+    if not up.get("enabled"):
+        return
+
+    if not _latent_supported(ctx):
+        _add(
+            issues,
+            "V33_LATENT_UNSUPPORTED",
+            33,
+            "block",
+            "当前引擎不支持 --latent-upscaler",
+            field="latentUpscale.enabled",
+            hint="升级到 tela 0.5.20+（含音频建议 0.5.22+），或关闭这个开关。",
+        )
+
+    mode = str(spec.get("mode") or "")
+    if mode in LATENT_BLOCKED_MODES or mode.startswith("image"):
+        _add(
+            issues,
+            "V33_LATENT_MODE",
+            33,
+            "block",
+            f"模式 {mode} 不支持两段式潜空间放大",
+            field="latentUpscale.enabled",
+            hint="SelfLift 只用于单段视频；故事板 / 长视频 / 配音 / 静图请先关闭。",
+        )
+
+    sampling = spec.get("sampling") or {}
+    steps = _latent_int(sampling.get("steps"))
+    stage1 = _latent_int(up.get("stage1Steps"))
+    if stage1 <= 0 or stage1 >= steps:
+        _add(
+            issues,
+            "V33_LATENT_STEPS",
+            33,
+            "block",
+            "首段步数必须大于 0 且小于总步数",
+            field="latentUpscale.stage1Steps",
+            hint=f"当前 stage1={stage1}，steps={steps}；第二段步数 = steps - stage1。",
+        )
+    knots = [item for item in str(sampling.get("knots") or "").split(",") if item.strip()]
+    # ``--knots`` are sigma *boundaries*: ``steps`` intervals need ``steps + 1``
+    # values. When the count is short by one the engine reports
+    # "has N-1 steps, expected S1+S2" (e.g. "has 7 steps, expected 6+2=8").
+    if knots and len(knots) - 1 != steps:
+        _add(
+            issues,
+            "V33_LATENT_KNOTS",
+            33,
+            "block",
+            "自定义 knots 的数量必须是总步数 + 1",
+            field="sampling.knots",
+            hint=f"knots 有 {len(knots)} 个，steps={steps}；{steps} 步需要 {steps + 1} 个值。",
+        )
+
+    model = str(up.get("model") or "").strip()
+    if not model:
+        _add(
+            issues,
+            "V33_LATENT_MODEL",
+            33,
+            "block",
+            "缺少潜空间放大模型",
+            field="latentUpscale.model",
+            hint="把权重放到 <模型根>/latent_upscale_models/，然后在下拉框选择。",
+        )
+    elif ctx.models is not None:
+        item = find_model(ctx.models, model, "latent_upscaler")
+        if item is None or not Path(str(item.get("path") or "")).is_file():
+            _add(
+                issues,
+                "V33_LATENT_MODEL_MISSING",
+                33,
+                "block",
+                f"找不到潜空间放大模型：{model}",
+                field="latentUpscale.model",
+                hint="下载 minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors 到 latent_upscale_models/。",
+            )
+        elif item.get("engineResolvable") is False and not Path(model).is_absolute():
+            _add(
+                issues,
+                "V33_LATENT_MODEL_RELATIVE",
+                33,
+                "block",
+                "该模型不在模型根的顶层目录，引擎找不到",
+                field="latentUpscale.model",
+                hint="在下拉框里重新选择一次，让它写入绝对路径。",
+            )
+
+    target_w = _latent_int(up.get("targetWidth"))
+    target_h = _latent_int(up.get("targetHeight"))
+    if (target_w > 0) != (target_h > 0):
+        _add(
+            issues,
+            "V33_LATENT_SIZE",
+            33,
+            "block",
+            "目标宽高要么都填，要么都不填",
+            field="latentUpscale.targetWidth",
+        )
+    elif target_w > 0 and target_h > 0:
+        base_w, base_h = base_output_size(spec)
+        if target_w % 32 or target_h % 32:
+            _add(
+                issues,
+                "V33_LATENT_SIZE",
+                33,
+                "block",
+                "目标宽高必须是 32 的倍数",
+                field="latentUpscale.targetWidth",
+                hint="改成 1920x1088 这类值，或留空使用倍率。",
+            )
+        elif (
+            not spec.get("extendFollowSource")
+            and base_w
+            and base_h
+            and (target_w <= base_w or target_h <= base_h)
+        ):
+            _add(
+                issues,
+                "V33_LATENT_SIZE",
+                33,
+                "block",
+                "目标尺寸必须大于首段尺寸",
+                field="latentUpscale.targetWidth",
+                hint=f"首段 {base_w}x{base_h}，目标 {target_w}x{target_h}。",
+            )
+
+    memory = spec.get("memory") or {}
+    try:
+        window_frames = int(memory.get("windowFrames") or 0)
+    except (TypeError, ValueError):
+        window_frames = 0
+    if window_frames > 0:
+        _add(
+            issues,
+            "V33_LATENT_WINDOW",
+            33,
+            "block",
+            "--latent-upscaler 的 split 模式不能与 --window-frames 同时使用",
+            field="memory.windowFrames",
+            hint="把 window-frames 设为 0，或关闭 SelfLift。",
+        )
+
+    inpaint = spec.get("inpaint") or {}
+    if inpaint.get("canvas") or inpaint.get("mask") or inpaint.get("facefix"):
+        _add(
+            issues,
+            "V33_LATENT_INPAINT",
+            33,
+            "block",
+            "两段式潜空间放大不能与 canvas / mask / facefix 同时使用",
+            field="inpaint.canvas",
+        )
+    try:
+        denoise = float(inpaint.get("denoise")) if inpaint.get("denoise") is not None else 1.0
+    except (TypeError, ValueError):
+        denoise = 1.0
+    if denoise < 1.0:
+        _add(
+            issues,
+            "V33_LATENT_DENOISE",
+            33,
+            "block",
+            "两段式潜空间放大不能与 denoise < 1.0 同时使用",
+            field="inpaint.denoise",
+        )
+
+    if str((spec.get("model") or {}).get("dwdAdapter") or "").strip():
+        _add(
+            issues,
+            "V33_LATENT_DWD",
+            33,
+            "block",
+            "两段式潜空间放大不能与 --dwd-adapter 同时使用",
+            field="model.dwdAdapter",
+        )
+    if (spec.get("viggle") or {}).get("remake"):
+        _add(
+            issues,
+            "V33_LATENT_REMAKE",
+            33,
+            "block",
+            "两段式潜空间放大不能与 --remake 同时使用",
+            field="viggle.remake",
+        )
+    raw_extends = spec.get("extend") or []
+    # A hand-edited draft may hold bare strings; those are still extend sources
+    # without ``:soft``, and must not crash the rule.
+    if raw_extends and not all(
+        isinstance(item, dict) and item.get("soft") for item in raw_extends
+    ):
+        _add(
+            issues,
+            "V33_LATENT_EXTEND",
+            33,
+            "block",
+            "两段式潜空间放大只能与 :soft 续写源同时使用",
+            field="extend",
+            hint="给每个续写源勾选 soft，或移除续写源。",
+        )
+
+    latent_conflict_flags = {
+        "--upscaler",
+        "--spectral",
+        "--controlnet",
+        "--stop-after-step",
+        "--resume-step",
+        "--canvas",
+        "--mask",
+        "--facefix",
+    }
+    for token in (spec.get("advanced") or {}).get("extraArgs") or []:
+        text = str(token)
+        if any(text == flag or text.startswith(flag + "=") for flag in latent_conflict_flags):
+            _add(
+                issues,
+                "V33_LATENT_EXTRA_FLAG",
+                33,
+                "block",
+                f"两段式潜空间放大不能与附加参数 {text} 同时使用",
+                field="advanced.extraArgs",
+            )
+
+    guidance = str(sampling.get("guidance") or "").strip()
+    slg = str(sampling.get("slg") or "").strip()
+    # ``off`` means "disabled" in rule 32's grammar, so it is not a conflict.
+    if (guidance and guidance.lower() != "off") or (slg and slg.lower() != "off"):
+        _add(
+            issues,
+            "V33_LATENT_GUIDANCE",
+            33,
+            "warn",
+            "guidance / slg 与两段式放大的组合尚未真机验证",
+            field="sampling.guidance",
+            hint="先清空 guidance / slg，或渲染一小段确认质量与步号。",
         )
 
 
