@@ -239,7 +239,7 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | POST | `/api/engine/rollback` | 回滚到唯一备份 |
 | POST | `/api/engine/verify` | 校验 `{ version? }`（默认活动版本） |
 | DELETE | `/api/engine/versions/{version}` | 删除非活动版本；active / backup 返回 `ENGINE_IN_USE` |
-| GET | `/api/engine/capabilities?version=&refresh=` | flags、子命令与 `textQuant`（`--help` 探测到的 text 精度值） |
+| GET | `/api/engine/capabilities?version=&refresh=` | flags、子命令、`textQuant`（`--help` 探测到的 text 精度值）与 `latentUpscaler`（按版本判断，0.5.20+） |
 
 约定：
 
@@ -453,6 +453,17 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 | `extendFollowSource` | 为真时不写 `--width` / `--height` / `--size` |
 | `dub.source` | `--dub` 的源视频 |
 | `replay.from` | `mode=replay` 的 `--from` 源文件 |
+
+`0.12.0` 新增的 Spec 字段（都可选，旧草稿缺省时关闭）：
+
+| 字段 | 说明 |
+| --- | --- |
+| `latentUpscale.enabled` | 启用 `--latent-upscaler` 两段式 |
+| `latentUpscale.model` | `latent_upscale_models/` 里的权重名或绝对路径 |
+| `latentUpscale.stage1Steps` | 首段步数；第二段 = `sampling.steps - stage1Steps` |
+| `latentUpscale.scale` | `:x<scale>` 目标倍率（`targetWidth/Height` 为 0 时使用） |
+| `latentUpscale.targetWidth` / `targetHeight` | `:size=WxH` 目标尺寸，32 的倍数且大于首段 |
+| `latentUpscale.splitSigma` | 可选 `:split=<sigma>`，`(0, 1)` |
 
 隐藏模式 `replay` / `dub` 也会出现在 `/api/spec/modes` 的 `modes` 列表中（`replay` 带
 `hidden: true`）；工作台不展示它们，分别由作品库「1:1 回放」与 `#/tools/dub` 创建。

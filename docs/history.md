@@ -10,15 +10,15 @@
 > 追加规则：每次里程碑或版本交付后，把 AGENTS.md §1 里被精简掉的旧条目追加到这里，
 > 新条目按时间倒序或正序都行，但要标日期与版本。
 >
-> **版本归并（2026-12-16）**：`0.11.1` / `0.11.2` / `0.12.0` 是 0.11.0 发布前的内部构建记录，
-> 最终对外只发布 **0.11.0**（引擎升级 tela 0.5.22 的主版本）。下面 0.14–0.16 保留为内部构建
-> 归档，不再作为独立版本发布。
+> **版本归并（2026-12-16）**：`0.11.1` / `0.11.2` 是 0.11.0 发布前的内部构建记录；
+> 当时用过的内部构建号 `0.12.0` 已废弃。**正式 `0.12.0` 是 SelfLift 接入版**，见下方
+> 第一节日志；下面 0.14–0.16 保留为 0.11.0 的内部构建归档，不再作为独立版本发布。
 
 ---
 
-## SelfLift 潜空间放大接入（2026-12-16，内部构建，未发布）
+## 0.12.0 SelfLift 潜空间放大接入（2026-12-16）
 
-> 基于 tela 0.5.22 的 `--latent-upscaler` 两段式；应用规则数 32 → 33（新增 `V33_LATENT_*`）。
+> 应用 `0.12.0`，基于 tela 0.5.22 的 `--latent-upscaler` 两段式；规则数 32 → 33（新增 `V33_LATENT_*`）。
 > 接入方式见 `docs/superpowers/plans/2026-12-16-selflift-latent-upscaler.md`。
 
 - **Spec / argv**：`spec.latentUpscale` 新增 `enabled/model/stage1Steps/scale/targetWidth/targetHeight/splitSigma`；
@@ -45,9 +45,9 @@
 
 ## 0.16 内部构建：backlog Task 1–5（最终并入 `0.11.0`）
 
-> `0.11.2` → `0.12.0`：交付后续 backlog 的 Task 1（`:prompt` 参考）、Task 2
+> `0.11.2` → `0.11.0`：交付后续 backlog 的 Task 1（`:prompt` 参考）、Task 2
 > （RenderSpec 复现 / 回放）、Task 3（guidance / slg / dial）、Task 4（`--extend` 续写）、
-> Task 5（`--dub` 配音）。引擎仍是 tela 0.5.22。
+> Task 5（`--dub` 配音）。引擎仍是 tela 0.5.22；当时的内部构建号 `0.12.0` 已废弃。
 
 **Task 1：`--ref :prompt`**
 

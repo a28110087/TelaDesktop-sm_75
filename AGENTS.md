@@ -8,7 +8,7 @@
 4. `design.md` —— 架构、数据布局、引擎安装算法与 M0–M6 里程碑（约 112 KB，建议用 `grep` + 分段 `read`）。
 5. `features.md` —— 产品功能清单与 MVP 边界。
 
-当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）、素材槽「从作品库选」与提示词助手「素材理解」已交付（`0.10.2`）、受管引擎升级到 **tela 0.5.22** 并完成全部适配（`0.11.0`）**，版本 **`0.11.0`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）、素材槽「从作品库选」与提示词助手「素材理解」已交付（`0.10.2`）、受管引擎升级到 **tela 0.5.22** 并完成全部适配（`0.11.0`）、SelfLift 潜空间放大接入（`0.12.0`）**，版本 **`0.12.0`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
 
 ---
 
@@ -17,7 +17,7 @@
 > 逐条交付记录、历史验证日志与每次构建的细节已归档到 `docs/history.md`。
 > 这里只保留「现在是怎样」和必须遵守的约束。
 
-- 应用版本：`0.11.0`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；0.10.2 补素材槽「从作品库选」与提示词助手「素材理解」；0.11.0 把受管/推荐引擎升到 **tela 0.5.22**，并一并交付引擎适配复核修复、故事板串接与 per-shot 参考（Task 0）、`:prompt`、RenderSpec 复现/回放、guidance/slg/dial、extend 续写与 dub 配音（Task 1–5）；`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
+- 应用版本：`0.12.0`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；0.10.2 补素材槽「从作品库选」与提示词助手「素材理解」；0.11.0 把受管/推荐引擎升到 **tela 0.5.22**，并一并交付引擎适配复核修复、故事板串接与 per-shot 参考（Task 0）、`:prompt`、RenderSpec 复现/回放、guidance/slg/dial、extend 续写与 dub 配音（Task 1–5）；0.12.0 接入 tela 0.5.20+ 的 SelfLift 两段式 `--latent-upscaler` 与规则 33（`V33`）；`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
 - 已完成（M0–M4 + M5 故事板 + M5 RefMod + M6 提示词助手 + M6 平台化 · serve + M7 客户端自更新；逐条细节见 `docs/history.md`）：
   - **M0 外壳**：WebView2 桌面壳（失败降级到浏览器）、FastAPI 本地 API（会话 Cookie / Origin 白名单 / CSP / 单实例 / 日志 / SSE）、GPU 与 `tela doctor --json` 检测、设置与诊断包、PyInstaller onedir + NSIS 安装包。
   - **M1 建模与运行**：Spec 归一化与硬约束校验、`#/generate` 工作台（素材槽 / 六段式提示词 / 参数 / 校验 / 命令预览 / 草稿）、串行 JobRunner（子进程 + Job Object + 取消兜底）、`#/queue` 队列与失败诊断、`#/library` 作品库索引与一键复现。
@@ -35,12 +35,12 @@
   - **backlog Task 1–3（`0.11.0`）**：`app/renderspec.py` 读取成品内嵌 RenderSpec（PNG tEXt / MP4 comment / safetensors / JSON），作品库新增「载入内嵌参数」与 `mode=replay` 的「1:1 回放」；`--ref ...:prompt` 进入素材槽（音频 / pinned / Remake 拒绝）；`--guidance` / `--slg` / `--dial` 进入专家模式（`V32` 语法与能力门控），模型根新增 `dials/` 扫描；输出区可选择写入 / 不写入渲染元数据。
   - **backlog Task 4–5（`0.11.0`）**：`--extend` 续写（源路径 / 锁定帧数 / `at` / `no-audio` / `soft`，可跟随源尺寸）进入专家模式；新 `dub` 模式与 `#/tools/dub` 配音页（单视频 + 提示词，只重生成音频；mp4 保留画面，wav/flac/mp3 纯音频）；`V32` 校验冲突输入、源类型与扩展名，产物收集支持 `.mp3`。
   - 仍未做：局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入、`tela quantize` 向导、serve 在线试调（backlog Task 6）、Ideogram 4.6 模型线（backlog Task 7）、独立示例工程。
-- 验证状态（最近一次，`0.11.0` 交付，2026-12-16）：`pytest` **1020 passed**（含 0.5.22 适配、故事板串接、Task 1–5 与复核修复）；`tsc --noEmit` / `pnpm build` 通过；`build.ps1` 完整流水线通过（45.4 MB 应用 + 22,802,915 字节安装包，冒烟 health 通过，exe 与安装包 FileVersion/ProductVersion 均为 `0.11.0`）。真实引擎 `0.5.22`（cu134 / CUDA 13.4 / abi v5）已手工验证：t2v 73 帧 30.4 s、Ref2VA（中文素材目录 + 中文输出名）、中文 `--shots` 13 字用例（无 BOM ×3 + 带 BOM + 转义 + ASCII 对照共 6 次）、0.5.18 时代 RefMod 加载、0.5.22 新建 RefMod 全部 `exit=0`；复核补跑 `tela serve`（36.5 s ready、`POST /free` 回收 11,326 MB、`/livez`/`/readyz`/`/metrics` 200）与受管引擎 install 0.5.18→0.5.22→rollback→forward（active/backup 与 abi 5 正确）。真实自更新闭环（0.8.0 → 下一版本）仍未实跑。
-- 产物（2026-12-16 重建，**`0.11.0`**；未内置引擎；含引擎 0.5.22 适配与 Task 0–5；前端 bundle `index-DgqW1ncp.js` 744.01 kB / `index-ChyrkYro.css` 92.89 kB）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 45.4 MB，FileVersion/ProductVersion 均为 `0.11.0`）。
-  - `dist\TelaDesktop-Setup-0.11.0.exe` —— NSIS 安装包（22,802,915 字节，SHA256 `0E21F0F39DF3984BCE6C4B4DDACA10FD36B4D51F76290F4A857C4212AAE252B3`）。
-  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.11.0.exe` —— 工作区外的发布副本（同一构建）。
-  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
+- 验证状态（最近一次，`0.12.0` 交付，2026-12-16）：`pytest` **1067 passed**（含 SelfLift、规则 33、0.5.22 适配与既有回归）；`tsc --noEmit` / `pnpm build` 通过；`build.ps1` 完整流水线通过（45.4 MB 应用 + 22,830,138 字节安装包，冒烟 health 通过，exe 与安装包 FileVersion/ProductVersion 均为 `0.12.0`）。真实引擎 `0.5.22`（cu134 / CUDA 13.4 / abi v5）已手工验证：SelfLift `256x256 5 帧 1+1` 冒烟 `exit=0`、`latent_upscaler src=256x256 dst=512x512`、成品 RenderSpec 含 `steps=2` 与 `latent-upscaler=...:1+1:x2` 且应用回填一致；此前 0.5.22 的 t2v、Ref2VA、中文 `--shots`、RefMod、`tela serve` 与引擎安装/回滚回归均通过。73 帧 A/B 因桌面占用显存未跑，真实自更新闭环仍未实跑。
+- 产物（2026-12-16 重建，**`0.12.0`**；未内置引擎；含 SelfLift 与规则 33；前端 bundle `index--bUQnp6M.js` 749.37 kB / `index-ChyrkYro.css` 92.89 kB）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 45.4 MB，FileVersion/ProductVersion 均为 `0.12.0`）。
+  - `dist\TelaDesktop-Setup-0.12.0.exe` —— NSIS 安装包（22,830,138 字节，SHA256 `B06B7B07FD56B0EF99C2CB2228926992EF1561886A2AD51A16A22D0E3E437B69`）。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.12.0.exe` —— 工作区外的发布副本（同一构建）。
+  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 
