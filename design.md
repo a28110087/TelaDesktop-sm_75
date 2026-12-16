@@ -285,7 +285,7 @@
 |---|---|
 | CLI 唯一事实来源 | 所有推理参数由 `Spec → argv` 单向生成；不存在第二套逻辑 ✅ |
 | 可复现 | `job.json` 固化 argv、spec、引擎版本、seed、耗时 ✅。**未固化**：GPU/驱动、峰值显存（不采样） |
-| 校验先行 | 后端权威校验（30 条规则）✅。**未实现**：前端没有独立的「即时校验」，而是 250ms 防抖后调后端 |
+| 校验先行 | 后端权威校验（33 条规则）✅。**未实现**：前端没有独立的「即时校验」，而是 250ms 防抖后调后端 |
 | 硬件自适应 | `sm_arch` 判定 + 档位推荐 ✅。**未实现**：UI 没有 per-field 的「推荐值」徽标（只有模式切换套用推荐默认值） |
 | 长任务友好 | 进程树可控 ✅、日志落盘 ✅、进度不伪造 ✅、崩溃可恢复 ✅ |
 | 离线友好 | 引擎支持内置/本地 zip ✅；**ffmpeg 不内置**，模型**没有**离线导入；镜像切换 ✅ |
@@ -323,7 +323,7 @@ tela-gui/
 │  ├─ models.py                 # 模型清单、扫描、缺失、推荐包
 │  ├─ spec.py                   # 生成规格 dataclass + JSON Schema
 │  ├─ command.py                # Spec → argv
-│  ├─ validate.py               # 31 条规则
+│  ├─ validate.py               # 33 条规则
 │  ├─ runner.py                 # 子进程、Job Object、日志、进度、显存
 │  ├─ jobs.py                   # 队列、持久化、恢复
 │  ├─ serve.py                  # tela serve 生命周期（实际落地名）
@@ -700,7 +700,7 @@ install(versionOrZip):
 
 - 运行时将 `tela --help` / 子命令帮助解析为 `flagsPresent` 集合，缓存到 `config/capabilities/<ver>.json`。
 - UI 行为：不存在的 flag 由校验规则 27 **阻断并给提示**（而不是隐藏控件）；版本低于 `since` 的灰显未实现。
-- `HIDDEN_FLAGS`（`--spark*`、`--step-cache*`、`--encode-cache`）是**豁免名单**：这些 flag 不参与规则 27 的未知检查（旧引擎帮助里可能不列）。
+- `HIDDEN_FLAGS`（`--spark*`、`--step-cache*`、`--encode-cache`、`--latent-upscaler`）是**豁免名单**：这些 flag 不参与规则 27 的未知检查（旧引擎帮助里可能不列）。
 
 ### 6.5 模型管理
 
@@ -937,7 +937,7 @@ type Spec = {
 
 #### 6.7.1 双端共享
 
-> **实现现状（2026-12-12）**：**不是**双端共享。规则只在后端 `app/validate.py` 实现（30 条，含故事板的
+> **实现现状（2026-12-12）**：**不是**双端共享。规则只在后端 `app/validate.py` 实现（33 条，含故事板的
 > `V30`），前端没有 `resources/validation/rules.json`，也**没有 TS 侧规则**（`web/src/lib/spec.ts` 只有输入时的
 > 吸附预览 `nearestGrid` / `nearest32`，不参与判定）。前端 250ms 防抖调 `/api/validate` 拿权威结果
 > （故事板编辑器用 `/api/storyboards/preflight`，同一套规则）；`/api/jobs` 入队前再校验一次，

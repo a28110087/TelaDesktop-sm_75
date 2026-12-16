@@ -79,7 +79,7 @@ app/                     Python 后端
   batchplan.py           批量矩阵展开：seed × 步数 × 采样器 × 尺寸 × CFG 笛卡尔积（上限 50）
   queueio.py             队列导出 / 导入（schema 1，只带 title / mode / spec）
   presets.py             配方库：config/presets/<id>.json 用户配方 + 代码内只读内置示例
-  validate.py            32 条硬约束规则（含故事板 V30 / RefMod V31 / 复现与高级控制 V32）、Issue 分级与修复建议
+  validate.py            33 条硬约束规则（含故事板 V30 / RefMod V31 / 复现与高级控制 V32 / SelfLift V33）、Issue 分级与修复建议
   tools.py               故事板存储（config/storyboards/<id>.json）：id 校验、原子写、2 MiB 上限、损坏跳过
   refmods.py             RefMod 产物扫描（模型根 refmods/*.safetensors）、头部元数据、命名/目标/重命名/回收站、粗略估算
   drafts.py              草稿存储（config/specs/<id>.json）：id 校验、原子写、列表
