@@ -166,6 +166,8 @@ export interface Capabilities {
   flagCount: number;
   subcommands: string[];
   textQuant?: string[];
+  /** 0.5.20+: `--latent-upscaler` is accepted but omitted from `--help`. */
+  latentUpscaler?: boolean;
   helpChars: number;
   probedAt: string;
 }

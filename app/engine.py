@@ -402,6 +402,9 @@ class EngineManager:
         except OSError:
             mtime = 0
         if cached and not refresh and cached.get("exeMtime") == mtime:
+            # Older cache files predate this capability; compute it on read so
+            # an upgrade does not hide the control until the probe is refreshed.
+            cached.setdefault("latentUpscaler", version_key(version) >= (0, 5, 20))
             return cached
 
         rc, out = run_capture([str(exe), "--help"], timeout=30, env=self._env_provider())
@@ -423,6 +426,9 @@ class EngineManager:
             # probe the help text so the UI can hide options an older build
             # would reject at argument parsing.
             "textQuant": ["w4a16"] if "w4a16" in out else [],
+            # ``tela render --help`` deliberately omits --latent-upscaler even
+            # though the engine accepts it. Gate by version, not by help text.
+            "latentUpscaler": version_key(version) >= (0, 5, 20),
             "helpChars": len(out),
             "probedAt": now_iso(),
             "exeMtime": mtime,

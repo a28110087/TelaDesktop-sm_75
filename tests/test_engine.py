@@ -493,4 +493,21 @@ def test_preferred_cuda_asset_follows_the_driver_ceiling(monkeypatch) -> None:
     assert engine_module.preferred_cuda_asset() == "-cu134.zip"
 
 
+def test_capabilities_latent_upscaler_is_version_gated(
+    manager: EngineManager, tmp_path: Path, monkeypatch, fake_probe
+) -> None:
+    monkeypatch.setattr(engine_module.paths, "capabilities_dir", lambda: tmp_path / "capabilities")
 
+    def fake_help(argv, **kwargs):
+        if len(argv) > 1 and argv[1] == "--help":
+            # Deliberately no --latent-upscaler: tela does not advertise it.
+            return 0, "Usage: tela render --prompt <text> --steps <n>"
+        return fake_probe(argv, **kwargs)
+
+    monkeypatch.setattr(engine_module, "run_capture", fake_help)
+
+    manager.install_zip(make_engine_zip(tmp_path / "0.5.18.zip", "0.5.18"))
+    assert manager.capabilities(refresh=True)["latentUpscaler"] is False
+
+    manager.install_zip(make_engine_zip(tmp_path / "0.5.22.zip", "0.5.22"))
+    assert manager.capabilities(refresh=True)["latentUpscaler"] is True
