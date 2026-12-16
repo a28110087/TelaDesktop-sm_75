@@ -8,16 +8,16 @@
 4. `design.md` —— 架构、数据布局、引擎安装算法与 M0–M6 里程碑（约 112 KB，建议用 `grep` + 分段 `read`）。
 5. `features.md` —— 产品功能清单与 MVP 边界。
 
-当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）**，版本 **`0.10.1`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）、素材槽「从作品库选」已交付（`0.10.2`）**，版本 **`0.10.2`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
 
 ---
 
-## 1. 当前状态（2026-12-15）
+## 1. 当前状态（2026-12-16）
 
 > 逐条交付记录、历史验证日志与每次构建的细节已归档到 `docs/history.md`。
 > 这里只保留「现在是怎样」和必须遵守的约束。
 
-- 应用版本：`0.10.1`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
+- 应用版本：`0.10.2`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；0.10.2 补素材槽「从作品库选」；`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
 - 已完成（M0–M4 + M5 故事板 + M5 RefMod + M6 提示词助手 + M6 平台化 · serve + M7 客户端自更新；逐条细节见 `docs/history.md`）：
   - **M0 外壳**：WebView2 桌面壳（失败降级到浏览器）、FastAPI 本地 API（会话 Cookie / Origin 白名单 / CSP / 单实例 / 日志 / SSE）、GPU 与 `tela doctor --json` 检测、设置与诊断包、PyInstaller onedir + NSIS 安装包。
   - **M1 建模与运行**：Spec 归一化与硬约束校验、`#/generate` 工作台（素材槽 / 六段式提示词 / 参数 / 校验 / 命令预览 / 草稿）、串行 JobRunner（子进程 + Job Object + 取消兜底）、`#/queue` 队列与失败诊断、`#/library` 作品库索引与一键复现。
@@ -30,13 +30,14 @@
   - **M6 提示词助手（`0.7.0`）**：`#/tools/prompt` 全页 + 工作台「AI 优化」弹窗；云端自定义 OpenAI 兼容端点 / 本地 llama.cpp 双通道（互斥）；`h3-prompt-writing` 技能打包；T2VA / I2VA / FL2VA / L2VA / Ref2VA；首次向导与设置页的 llama.cpp / FFmpeg 依赖检测与一键安装；本地 LLM 与渲染互斥。长视频分窗、故事板逐镜后置。
   - **M7 客户端自更新（`0.8.0`）**：`app/updater.py` 检查 `mailzwj/TelaDesktop` 的 GitHub Release（`TelaDesktop-Setup-<ver>.exe` + `digest`，30 分钟缓存），`app/updateservice.py` 单飞下载与 SSE；顶栏提醒、更新说明弹窗、一键下载 → 校验 → 重启并静默安装；`GET/POST /api/app/update*` 5 条端点；有渲染/排队任务或引擎更新时拒绝安装；源码 / 免安装目录版只提示手动下载。
   - **M6 平台化 · `tela serve` 控制台（`0.9.0`）**：`#/serve` 全页控制台；`app/serve.py` 的 `ServeManager` 拥有子进程（argv 列表 + `CREATE_NO_WINDOW` + Job Object），状态机 `stopped → starting → ready → degraded → stopping/failed`；启动前端口检测、`/health` 轮询到 `ready === true`、`/free` 显存回收差值、日志尾部、`serve.state` SSE；5 条 `/api/serve*` 端点 + `serve` 设置段（`port` / `allowLan`）；局域网监听需设置显式开启 + 每次启动二次确认；与本地渲染互斥（serve 运行时工作台弹「停止 serve 并继续」，启动 serve 时有运行/排队任务返回 `SERVE_RENDER_BUSY`）。**I05 在线试调未做**（端点卡只给 curl 复制）。
+  - **素材槽 · 从作品库选（`0.10.2`）**：工作台 / 故事板全局参考 / RefMod 共用的素材槽在「添加素材」旁新增「从作品库选」；弹窗支持搜索 / 类型 / 排序 / 收藏过滤、刷新与加载更多，多选后按选择顺序追加参考素材，已在槽内或文件缺失的作品禁用；打开时后台增量刷新作品库索引。作品库与选择弹窗的卡片预览固定 `132px` 高、居中 `cover` 裁剪。无新增后端端点。
   - 仍未做：局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入、`tela quantize` 向导、serve 在线试调、独立示例工程。
-- 验证状态（最近一次，`0.10.1`，2026-12-15）：`pytest` **943 passed**（931 + 12 条采样预览测试）；`tsc --noEmit` 通过；Vite build 通过（`index-DE6Lk1Dx.js` 701.48 kB / `index-YlSV8sKL.css` 85.73 kB）；`build.ps1 -SkipWeb` 通过（45.3 MB 应用 + 22,730,619 字节安装包；冒烟 health 通过；exe FileVersion/ProductVersion 均为 `0.10.1`）。真实引擎 `0.5.18` 已手工跑通 serve 启动 → `/health` ready → `/free` → 停止。真实自更新闭环（0.8.0 → 下一版本）仍未实跑，发布前需用两个相邻 Release 验证「检查 → 下载 → 重启 → 静默安装 → 自动打开」。
-- 产物（最近一次打包：2026-12-15，**`0.10.1`**；未内置引擎；含客户端自更新、serve、提示词库、RefMod F05 与任务详情采样预览）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 45.3 MB，FileVersion/ProductVersion 均为 `0.10.1`）。
-  - `dist\TelaDesktop-Setup-0.10.1.exe` —— NSIS 安装包（22,730,619 字节，SHA256 `83AB6124…D44B0D`）。
-  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.10.1.exe` —— 工作区外的发布副本。
-  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
+- 验证状态（最近一次，`0.10.2`，2026-12-16）：`pytest` **943 passed**（本版为前端改动，没有新增 Python 测试）；`tsc --noEmit` 通过；Vite build 通过（`index-XIAUEzHU.js` 709.77 kB / `index-BSXtIim3.css` 88.22 kB）；`build.ps1` 完整流水线通过（45.3 MB 应用 + 安装包；冒烟 health 通过；exe 与安装包的 FileVersion/ProductVersion 均为 `0.10.2`）。真实引擎 `0.5.18` 已手工跑通 serve 启动 → `/health` ready → `/free` → 停止。真实自更新闭环（0.8.0 → 下一版本）仍未实跑，发布前需用两个相邻 Release 验证「检查 → 下载 → 重启 → 静默安装 → 自动打开」。
+- 产物（最近一次打包：2026-12-16，**`0.10.2`**；未内置引擎；含客户端自更新、serve、提示词库、RefMod F05、任务详情采样预览与素材槽「从作品库选」）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 45.3 MB，FileVersion/ProductVersion 均为 `0.10.2`）。
+  - `dist\TelaDesktop-Setup-0.10.2.exe` —— NSIS 安装包（22,745,011 字节，SHA256 `B041BD12…C078B11D`）。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.10.2.exe` —— 工作区外的发布副本。
+  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 

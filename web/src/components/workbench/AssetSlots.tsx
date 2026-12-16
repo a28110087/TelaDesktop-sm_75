@@ -5,6 +5,7 @@ import {
   FileAudio,
   Film,
   ImageIcon,
+  LibraryBig,
   Plus,
   Trash2,
   TriangleAlert,
@@ -12,12 +13,13 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, ApiError } from "../../lib/api";
-import type { AssetProbe, Spec } from "../../lib/types";
+import type { AssetProbe, LibraryItem, Spec } from "../../lib/types";
 import { countPictureRefs } from "../../lib/spec";
 import { bytes } from "../../lib/format";
 import { toast } from "../../stores/toasts";
 import { useWorkbench } from "../../stores/workbench";
 import { Button, IconButton, Input, Tooltip } from "../ui";
+import { LibraryPickerDialog } from "../library/LibraryPickerDialog";
 
 const IMAGE_FILTERS = [{ label: "图片", pattern: "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff" }];
 const VIDEO_FILTERS = [{ label: "视频", pattern: "*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v" }];
@@ -107,6 +109,7 @@ export function AssetSlots({
 }) {
   const [probes, setProbes] = useState<Record<string, AssetProbe>>({});
   const [busy, setBusy] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const getLatest =
     getLatestSpec ?? (() => useWorkbench.getState().spec ?? undefined);
 
@@ -208,6 +211,50 @@ export function AssetSlots({
     [busy, getLatest, onChange, pickTitle, spec],
   );
 
+  const addFromLibrary = useCallback(
+    (items: LibraryItem[]) => {
+      const latest = getLatest() ?? spec;
+      const existing = new Set(latest.refs.map((ref) => ref.path));
+      const additions: { item: LibraryItem; kind: "image" | "video" | "audio" }[] = [];
+      for (const item of items) {
+        if (item.kind !== "image" && item.kind !== "video" && item.kind !== "audio") continue;
+        if (!item.exists || existing.has(item.path)) continue;
+        existing.add(item.path);
+        additions.push({ item, kind: item.kind });
+      }
+      if (additions.length === 0) {
+        toast.info("没有可添加的作品", "已选作品可能已在素材槽里，或文件已被移动 / 删除。");
+        return;
+      }
+      // Seed the probe cache from the library row so the new rows show
+      // dimensions immediately instead of flashing 读取中….
+      setProbes((current) => {
+        const next = { ...current };
+        for (const { item, kind } of additions) {
+          next[item.path] = {
+            path: item.path,
+            exists: item.exists,
+            kind,
+            name: item.name,
+            sizeBytes: item.sizeBytes,
+            width: item.width,
+            height: item.height,
+            durationS: item.durationS,
+            error: "",
+          };
+        }
+        return next;
+      });
+      const nextRefs = [...latest.refs];
+      for (const { item, kind } of additions) {
+        nextRefs.push({ id: `r${nextRefs.length + 1}`, kind, path: item.path });
+      }
+      onChange({ ...latest, refs: nextRefs.map((ref, index) => ({ ...ref, id: `r${index + 1}` })) });
+      toast.success(`已从作品库添加 ${additions.length} 项素材`, "顺序即参考编号顺序");
+    },
+    [getLatest, onChange, spec],
+  );
+
   const pickFrame = useCallback(
     async (which: "firstFrame" | "lastFrame") => {
       if (busy) return;
@@ -285,9 +332,23 @@ export function AssetSlots({
     <>
       <div className="row gap-2 wrap">
         {showRefs && (
-          <Button variant="secondary" size="sm" icon={<Plus size={14} />} loading={busy} onClick={() => void pick("media")} disabled={disabled}>
-            添加素材
-          </Button>
+          <>
+            <Button variant="secondary" size="sm" icon={<Plus size={14} />} loading={busy} onClick={() => void pick("media")} disabled={disabled}>
+              添加素材
+            </Button>
+            {/* Same source as 添加素材, but the files are picked from the
+                works that already exist in the library (including the ones
+                rendered this session). */}
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<LibraryBig size={14} />}
+              onClick={() => setLibraryOpen(true)}
+              disabled={disabled || busy}
+            >
+              从作品库选
+            </Button>
+          </>
         )}
         {showFrames && (
           <>
@@ -435,6 +496,15 @@ export function AssetSlots({
       )}
 
       {note && <span className="field-hint">{note}</span>}
+
+      {showRefs && (
+        <LibraryPickerDialog
+          open={libraryOpen}
+          onOpenChange={setLibraryOpen}
+          existingPaths={refs.map((ref) => ref.path)}
+          onPick={addFromLibrary}
+        />
+      )}
     </>
   );
 

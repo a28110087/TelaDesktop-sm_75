@@ -12,6 +12,47 @@
 
 ---
 
+## 0.11 素材槽「从作品库选」（2026-12-16，`0.10.2`）
+
+> 应用版本 `0.10.1` → `0.10.2`：共享素材槽在「添加素材」旁新增「从作品库选」，
+> 工作台、故事板全局参考与 RefMod 三处同时生效。Release 说明见 `docs/release-0.10.2.md`。
+
+### 0.11.1 交付
+
+- `web/src/components/library/LibraryPickerDialog.tsx`（新）：作品选择弹窗。
+  - 缩略图网格、搜索（提示词 / 路径 / 模型）、类型 / 排序 / 只看收藏过滤、刷新、加载更多。
+  - 多选并显示选择顺序；已在素材槽或文件缺失的作品禁用；底部显示已选数量并可清空。
+  - 打开时后台 `POST /api/library/scan` 增量刷新索引，2 秒节流并合并并发扫描；列表先显示
+    缓存，扫描完成后再失效刷新一次。
+- `web/src/components/workbench/AssetSlots.tsx`：`refs` 模式下新增「从作品库选」；
+  选中后按顺序追加到 `spec.refs`、重新编号 `r1..rN`，用作品库元数据预填尺寸 / 时长 / 大小；
+  路径去重、缺失文件跳过；沿用现有 `onChange` 自动保存草稿。
+- `web/src/styles.css`：新增选择弹窗的工具栏、网格卡片、选中态、顺序角标与禁用标记；
+  作品库与选择弹窗的卡片预览固定 `132px` 高，图片按 `cover` / `center` 居中裁剪。
+- `web/src/pages/Overview.tsx`：总览页底部「当前能力」更新到 `0.10.2`，把已交付的
+  素材选择、故事板、提示词助手 / 库、RefMod、serve、采样预览列为可用，后续里程碑改为
+  FaceFix、模型离线 zip 导入、量化向导、serve 在线试调、独立示例工程与安装包代码签名。
+- `README.md` / `docs/usage.md` / `features.md` 同步入口与边界说明。
+- 没有新增后端端点，复用 `GET /api/library` 与 `POST /api/library/scan`；没有数据布局变更。
+
+### 0.11.2 验证
+
+- `pytest` **943 passed**（本版是前端改动，没有新增 Python 测试）。
+- `tsc --noEmit` 通过；Vite build 通过（`index-XIAUEzHU.js` 709.77 kB /
+  `index-BSXtIim3.css` 88.22 kB）。
+- `build.ps1` 完整流水线通过：前端 → PyInstaller → 冒烟 health → NSIS。应用目录 45.3 MB；
+  安装包 22,745,011 字节；exe 与安装包的 FileVersion/ProductVersion 均为 `0.10.2`。
+- 运行冒烟：`/api/health` 返回 `ok`，SPA 首页 200 并加载新 bundle。
+
+### 0.11.3 产物
+
+- `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（`0.10.2`）。
+- `dist\TelaDesktop-Setup-0.10.2.exe` —— NSIS 安装包（22,745,011 字节，
+  SHA256 `B041BD12…C078B11D`）。
+- `F:\TelaStudio-发布\TelaDesktop-Setup-0.10.2.exe`。
+
+---
+
 ## 0.10 任务详情采样预览（2026-12-15，`0.10.1`）
 
 > 应用版本 `0.10.0` → `0.10.1`：任务详情新增 tela HUD 解码出的低清采样预览，
