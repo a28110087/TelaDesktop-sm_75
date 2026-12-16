@@ -139,6 +139,30 @@ def format_dial(item: dict[str, Any]) -> str:
     return ref
 
 
+def format_latent_upscaler(spec: dict[str, Any]) -> str:
+    """``<model>:<S1>+<S2>[:size=WxH|:x<scale>][:split=<sigma>]`` or ``""``."""
+    up = spec.get("latentUpscale") or {}
+    if not up.get("enabled"):
+        return ""
+    model = str(up.get("model") or "").strip()
+    steps = _safe_int((spec.get("sampling") or {}).get("steps"), 0) or 0
+    stage1 = _safe_int(up.get("stage1Steps"), 0) or 0
+    stage2 = steps - stage1
+    if not model or stage1 <= 0 or stage2 <= 0:
+        return ""
+    token = f"{model}:{stage1}+{stage2}"
+    target_w = _safe_int(up.get("targetWidth"), 0) or 0
+    target_h = _safe_int(up.get("targetHeight"), 0) or 0
+    if target_w > 0 and target_h > 0:
+        token += f":size={target_w}x{target_h}"
+    else:
+        token += f":x{_number(_latent_scale(up))}"
+    split = _safe_float(up.get("splitSigma"))
+    if split is not None and 0 < split < 1:
+        token += f":split={_number(split)}"
+    return token
+
+
 def format_extend(item: dict[str, Any]) -> str:
     """``path[:frames][:at=<idx>][:no-audio][:soft]``."""
     path = str(item.get("path") or "").strip()
@@ -176,6 +200,48 @@ def format_mask(inpaint: dict[str, Any]) -> str:
     return mask + "".join(f":{modifier}" for modifier in modifiers)
 
 
+_SIZE_DIM_RE = re.compile(r"(\d+)\s*x\s*(\d+)")
+
+
+def _snap32(value: float) -> int:
+    return max(32, int(math.floor(value / 32.0 + 0.5)) * 32)
+
+
+def _latent_scale(up: dict[str, Any]) -> float:
+    scale = _safe_float(up.get("scale"))
+    if scale is None or scale <= 0:
+        scale = 2.0
+    return scale
+
+
+def _base_output_size(spec: dict[str, Any]) -> tuple[int, int]:
+    """Pre-upscale render size: width/height, else a legacy ``WxH`` size expr."""
+    out = spec.get("output") or {}
+    width = _safe_int(out.get("width"), 0) or 0
+    height = _safe_int(out.get("height"), 0) or 0
+    if width > 0 and height > 0:
+        return width, height
+    match = _SIZE_DIM_RE.search(str(out.get("size") or ""))
+    if match:
+        return int(match.group(1)), int(match.group(2))
+    return width, height
+
+
+def effective_output_size(spec: dict[str, Any]) -> tuple[int, int]:
+    """The size of the finished file, including a latent-upscale target."""
+    width, height = _base_output_size(spec)
+    up = spec.get("latentUpscale") or {}
+    if up.get("enabled"):
+        target_w = _safe_int(up.get("targetWidth"), 0) or 0
+        target_h = _safe_int(up.get("targetHeight"), 0) or 0
+        if target_w > 0 and target_h > 0:
+            return target_w, target_h
+        if width > 0 and height > 0:
+            scale = _latent_scale(up)
+            return _snap32(width * scale), _snap32(height * scale)
+    return width, height
+
+
 def default_output_path(spec: dict[str, Any], *, fallback_dir: str | Path | None = None) -> str | None:
     """Where the finished file should land, or ``None`` when unknowable.
 
@@ -204,9 +270,13 @@ def default_output_path(spec: dict[str, Any], *, fallback_dir: str | Path | None
     # ``prepare_spec`` drops ``output.size`` whenever width/height are known, so
     # {size} must fall back to the resolved dimensions or it renders as "" and
     # leaves a dangling separator in the file name (``i2v_42_.mp4``).
+    display_width, display_height = effective_output_size(spec)
     size = str(out.get("size") or "").strip()
-    if not size and out.get("width") and out.get("height"):
-        size = f"{out['width']}x{out['height']}"
+    # ``{size}`` names the finished file, so an enabled latent upscale replaces a
+    # legacy ``960x544`` expression that would otherwise describe the base render.
+    upscaling = bool((spec.get("latentUpscale") or {}).get("enabled"))
+    if (upscaling or not size) and display_width > 0 and display_height > 0:
+        size = f"{display_width}x{display_height}"
     values = {
         "mode": str(spec.get("mode") or "render"),
         "seed": out.get("seed", -1),
@@ -329,6 +399,10 @@ def _render_argv(
         token = format_dial(dial)
         if token:
             argv.extend(["--dial", token])
+
+    latent = format_latent_upscaler(spec)
+    if latent:
+        argv.extend(["--latent-upscaler", latent])
 
     quant = spec.get("quant") or {}
     for part in QUANT_ORDER:

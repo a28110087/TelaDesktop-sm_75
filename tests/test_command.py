@@ -6,7 +6,9 @@ from app.command import (
     build_args,
     build_refmod_args,
     build_spec_args,
+    default_output_path,
     format_command_line,
+    format_latent_upscaler,
     format_lora,
     format_mask,
     format_extend,
@@ -728,3 +730,115 @@ def test_preview_for_refmod_names_the_model_target_and_no_prompt() -> None:
     assert "--prompt" not in preview["argv"]
     assert preview["outputPath"] == str(Path("D:/models") / "refmods" / "hero.safetensors")
     assert preview["promptPath"] == ""
+
+
+def test_latent_upscaler_argv_golden() -> None:
+    spec, _ = prepare_spec(
+        {
+            "mode": "t2v",
+            "model": {"checkpoint": "h3.safetensors"},
+            "prompt": {"text": "a cat"},
+            "sampling": {"sampler": "euler", "steps": 8, "cfg": 1.0, "shift": "6/3"},
+            "latentUpscale": {
+                "enabled": True,
+                "model": "up.safetensors",
+                "stage1Steps": 6,
+                "scale": 2,
+            },
+        }
+    )
+    args = build_args(spec, prompt_path="p.txt")
+    assert args[args.index("--latent-upscaler") + 1] == "up.safetensors:6+2:x2"
+
+
+def test_latent_upscaler_argv_uses_explicit_target_size() -> None:
+    spec, _ = prepare_spec(
+        {
+            "mode": "t2v",
+            "model": {"checkpoint": "h3.safetensors"},
+            "prompt": {"text": "a cat"},
+            "sampling": {"sampler": "euler", "steps": 8},
+            "latentUpscale": {
+                "enabled": True,
+                "model": "up.safetensors",
+                "stage1Steps": 6,
+                "scale": 2,
+                "targetWidth": 1920,
+                "targetHeight": 1088,
+            },
+        }
+    )
+    assert format_latent_upscaler(spec) == "up.safetensors:6+2:size=1920x1088"
+
+
+def test_latent_upscaler_is_omitted_when_disabled() -> None:
+    spec, _ = prepare_spec({"mode": "t2v", "prompt": {"text": "a cat"}})
+    args = build_args(spec, prompt_path="p.txt")
+    assert "--latent-upscaler" not in args
+
+
+def test_latent_upscaler_name_template_uses_the_target_size() -> None:
+    spec, _ = prepare_spec(
+        {
+            "mode": "t2v",
+            "prompt": {"text": "a cat"},
+            "output": {"dir": "D:/out", "nameTemplate": "{size}", "width": 960, "height": 544},
+            "latentUpscale": {
+                "enabled": True,
+                "model": "up.safetensors",
+                "stage1Steps": 6,
+                "scale": 2,
+            },
+        }
+    )
+    assert default_output_path(spec) == "D:\\out\\1920x1088.mp4"
+
+
+def test_latent_upscaler_name_template_reads_a_legacy_size_expression() -> None:
+    """``{size}`` names the finished file, so the upscale target wins.
+
+    A legacy spec can carry only ``output.size`` (``960x544``) and no
+    width/height; the base size still has to be parsed out of that expression so
+    the name reflects the 2x result instead of the pre-upscale size.
+    """
+    spec, _ = prepare_spec(
+        {
+            "mode": "t2v",
+            "prompt": {"text": "a cat"},
+            "output": {"dir": "D:/out", "nameTemplate": "{size}", "size": "960x544"},
+            "latentUpscale": {
+                "enabled": True,
+                "model": "up.safetensors",
+                "stage1Steps": 6,
+                "scale": 2,
+            },
+        }
+    )
+    assert default_output_path(spec) == "D:\\out\\1920x1088.mp4"
+
+
+def test_latent_upscaler_tolerates_a_non_numeric_scale() -> None:
+    spec = {
+        "sampling": {"steps": 8},
+        "latentUpscale": {
+            "enabled": True,
+            "model": "up.safetensors",
+            "stage1Steps": 6,
+            "scale": "abc",
+        },
+    }
+    assert format_latent_upscaler(spec) == "up.safetensors:6+2:x2"
+
+
+def test_latent_upscaler_drops_an_out_of_range_split_sigma() -> None:
+    spec = {
+        "sampling": {"steps": 8},
+        "latentUpscale": {
+            "enabled": True,
+            "model": "up.safetensors",
+            "stage1Steps": 6,
+            "scale": 2,
+            "splitSigma": 5,
+        },
+    }
+    assert format_latent_upscaler(spec) == "up.safetensors:6+2:x2"
