@@ -85,14 +85,6 @@
   - 仍为空时，错误详情包含 `finish_reason`、prompt / completion tokens、`reasoning_chars`、
     `content_chars` 与是否重试，便于定位是思考耗尽还是模板 / 上下文问题。
 
-### 视频素材理解 JSON 截断修复
-
-- 视频理解的输出上限从 900 提升到 **1800 tokens**（图片 1000）。
-- 若返回 `finish_reason=length` 或 JSON 不完整，自动用精简契约重试一次：
-  只要求 `summary` + `subjects`、120 字以内，上限 1200 tokens。
-- 可从截断 JSON 中抢救完整的 `summary` 字段；仍不完整时给出明确错误，不把半截 JSON 当描述。
-- 重试成功会记录「首次返回的 JSON 被截断，已用精简格式重试」警告。
-
 ### 兼容与版本
 
 - 版本号保持 `0.10.2`：`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、
