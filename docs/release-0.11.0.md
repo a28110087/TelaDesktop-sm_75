@@ -10,9 +10,6 @@
 | --- | --- | --- |
 | `TelaDesktop-Setup-0.11.0.exe` | 22,802,915 B | `0E21F0F39DF3984BCE6C4B4DDACA10FD36B4D51F76290F4A857C4212AAE252B3` |
 
-免安装目录版：`dist\TelaDesktop\TelaDesktop.exe`（FileVersion / ProductVersion `0.11.0`）。
-发布副本：`F:\TelaStudio-发布\TelaDesktop-Setup-0.11.0.exe`。
-
 ## 引擎升级
 
 从 tela **0.5.18** 直接跨到 **0.5.22**（cu134 / CUDA 13.4 / abi v5）：
@@ -102,15 +99,3 @@ build.ps1     完整流水线通过，smoke health = 0.11.0
 - 受管引擎 0.5.18 → 0.5.22 → rollback → forward 通过。
 - 成品内嵌 RenderSpec 可读回；`--dub` / `--extend` dry-run 的 argv 被引擎正确解析。
 
-## 未包含（待办）
-
-- **Task 6**：serve `/v1/videos` 在线试调（API Key 注入 / 代理 / 保存成品）。
-- **Task 7**：Ideogram 4.6 模型线（family 分支 / 专用夹具 / 三种真机图）。
-
-两项保持待办，不在 0.11.0 产物中。
-
-## 回滚
-
-设置 → 引擎 → 「备份与回滚」可切回 `0.5.18`；只交换 active/backup 指针，草稿、队列、
-作品库与模型目录不受影响。应用侧新能力的关闭方式见 `docs/usage.md` 的
-「0.11.0 新能力限制与回滚」。
