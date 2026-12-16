@@ -92,7 +92,7 @@ def test_every_mode_declares_which_material_slots_it_uses() -> None:
     """The workbench hides slots a mode does not consume, so ``inputs`` must be
     present for all modes and only name slots the UI knows how to render.
     """
-    allowed = {"refs", "frames"}
+    allowed = {"refs", "frames", "dubSource"}
     for mode in MODE_IDS:
         inputs = MODE_META[mode].get("inputs")
         assert isinstance(inputs, list), f"{mode} is missing inputs"
@@ -106,6 +106,7 @@ def test_every_mode_declares_which_material_slots_it_uses() -> None:
     assert mode_inputs("ref2va-swap") == ["refs"]
     # 长视频 shows the reference list but no keyframe slots.
     assert mode_inputs("long-video") == ["refs"]
+    assert mode_inputs("dub") == ["dubSource"]
     # Prompt-only modes must not advertise a picker at all.
     for mode in ("t2v", "pih3-fast", "storyboard", "quantize"):
         assert mode_inputs(mode) == [], f"{mode} should be prompt-only"
@@ -157,6 +158,59 @@ def test_unknown_mode_is_rejected() -> None:
     with pytest.raises(SpecError) as excinfo:
         default_spec("nope")
     assert excinfo.value.code == "SPEC_MODE_INVALID"
+
+
+def test_prepare_keeps_extend_and_dub_fields() -> None:
+    extended, _ = prepare_spec(
+        {
+            "mode": "t2v",
+            "extend": [{"path": "D:/a.mp4", "frames": 39, "at": -1, "noAudio": True, "soft": True}],
+            "extendFollowSource": True,
+        }
+    )
+    assert extended["extend"] == [
+        {"path": "D:/a.mp4", "frames": 39, "at": -1, "noAudio": True, "soft": True}
+    ]
+    assert extended["extendFollowSource"] is True
+
+    dubbed, _ = prepare_spec(
+        {
+            "mode": "dub",
+            "dub": {"source": "D:/a.mp4"},
+            "output": {"format": "flac"},
+        }
+    )
+    assert dubbed["dub"] == {"source": "D:/a.mp4"}
+    assert dubbed["output"]["format"] == "flac"
+
+
+def test_prepare_keeps_guidance_slg_and_dials() -> None:
+    spec, _issues = prepare_spec(
+        {
+            "mode": "t2v",
+            "sampling": {"guidance": "tcfg", "slg": "7..9"},
+            "dials": [{"ref": "smile", "strength": 0.5, "hold": True}],
+        }
+    )
+    assert spec["sampling"]["guidance"] == "tcfg"
+    assert spec["sampling"]["slg"] == "7..9"
+    assert spec["dials"] == [{"ref": "smile", "strength": 0.5, "hold": True}]
+
+
+def test_prepare_keeps_replay_source() -> None:
+    spec, _issues = prepare_spec({"mode": "replay", "replay": {"from": "D:/out/a.mp4"}})
+    assert spec["mode"] == "replay"
+    assert spec["replay"] == {"from": "D:/out/a.mp4"}
+
+
+def test_prepare_keeps_ref_prompt_only() -> None:
+    spec, _issues = prepare_spec(
+        {
+            "mode": "ref2va-multi",
+            "refs": [{"path": "D:/assets/a.png", "promptOnly": True}],
+        }
+    )
+    assert spec["refs"][0]["promptOnly"] is True
 
 
 def test_prepare_infers_kind_and_assigns_ids() -> None:
@@ -269,6 +323,31 @@ def test_prepare_normalizes_storyboard_shots() -> None:
         {"prompt": "a", "frames": 22},
         {"prompt": "b", "seconds": 2.0, "seed": 3},
     ]
+
+
+def test_prepare_keeps_storyboard_v0522_fields() -> None:
+    """Storage keeps the 0.5.22 shot fields; argv emission gates them by version."""
+    spec, _issues = prepare_spec(
+        {
+            "mode": "storyboard",
+            "storyboard": {
+                "shots": [
+                    {
+                        "prompt": "a",
+                        "chain": True,
+                        "refs": [{"kind": "image", "path": "D:/a.png"}],
+                        "refmods": [{"ref": "hero", "strength": 0.8}],
+                        "cfg": 3.5,
+                    }
+                ]
+            },
+        }
+    )
+    shot = spec["storyboard"]["shots"][0]
+    assert shot["chain"] is True
+    assert shot["refs"] == [{"kind": "image", "path": "D:/a.png"}]
+    assert shot["refmods"] == [{"ref": "hero", "strength": 0.8}]
+    assert shot["cfg"] == 3.5
 
 
 def test_prepare_caps_storyboard_shot_count() -> None:

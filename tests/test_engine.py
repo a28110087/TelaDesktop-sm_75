@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -161,6 +162,69 @@ def test_doctor_mapping(manager: EngineManager, tmp_path: Path) -> None:
     assert doctor["issues"] == []
 
 
+def test_doctor_maps_the_0_5_22_shape(manager: EngineManager, tmp_path: Path, monkeypatch) -> None:
+    """0.5.22 reports object checkpoints and plural component arrays."""
+    manager.install_zip(make_engine_zip(tmp_path / "0.5.22.zip", "0.5.22"))
+    fixture = Path(__file__).parent / "fixtures" / "doctor-0.5.22.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, json.dumps(payload)))
+
+    doctor = manager.doctor()
+
+    models = doctor["models"]
+    assert models["checkpoints"] == ["minimax_h3_hybrid_fl2va_ref2va_b25-49-int4.safetensors"]
+    assert models["textEncoder"] is True
+    assert models["videoVaeDec"] is True
+    # Unrelated bundles also contain "video"/"image"; the H3 file must win.
+    assert models["videoVaeDecFile"] == "minimax_h3_video_vae_fp16.safetensors"
+    assert models["imageVae"] == "ostris_h3_image_vae_fp16.safetensors"
+    assert all(check["status"] == "ok" for check in doctor["checks"])
+    assert doctor["issues"] == []
+
+
+def test_doctor_flags_a_cu134_build_on_a_cu128_driver(
+    manager: EngineManager, tmp_path: Path, monkeypatch
+) -> None:
+    """A 13.x archive needs a 13.0+ driver, not the generic 12.8 floor."""
+    manager.install_zip(make_engine_zip(tmp_path / "0.5.22.zip", "0.5.22"))
+    fixture = Path(__file__).parent / "fixtures" / "doctor-0.5.22.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    payload["gpu"]["runtime_version"] = 12080
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, json.dumps(payload)))
+
+    doctor = manager.doctor()
+
+    driver = next(check for check in doctor["checks"] if check["id"] == "driver")
+    assert driver["status"] == "error"
+    assert "13.0" in driver["detail"]
+    assert any(issue["code"] == "GPU_DRIVER_UNSUPPORTED" for issue in doctor["issues"])
+
+    # A 12.8 build must keep tela's 12.8 floor, not relax it to 12.0.
+    payload["gpu"]["runtime_version"] = 12060
+    payload["build"]["cuda_toolkit"] = "12.8"
+    doctor = manager.doctor()
+    driver = next(check for check in doctor["checks"] if check["id"] == "driver")
+    assert driver["status"] == "error"
+    assert "12.8" in driver["detail"]
+
+
+def test_doctor_does_not_count_an_unrelated_video_vae(
+    manager: EngineManager, tmp_path: Path, monkeypatch
+) -> None:
+    manager.install_zip(make_engine_zip(tmp_path / "0.5.22.zip", "0.5.22"))
+    fixture = Path(__file__).parent / "fixtures" / "doctor-0.5.22.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    payload["models"]["vaes"] = ["LTX23_video_vae_bf16.safetensors"]
+    payload["models"]["missing_components"] = ["video_vae"]
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, json.dumps(payload)))
+
+    doctor = manager.doctor()
+
+    assert doctor["models"]["videoVaeDec"] is False
+    assert doctor["models"]["videoVaeDecFile"] == ""
+    assert any(issue["code"] == "MODELS_MISSING" for issue in doctor["issues"])
+
+
 def test_check_update_marks_newer_release(manager: EngineManager, tmp_path: Path) -> None:
     manager.install_zip(make_engine_zip(tmp_path / "0.4.27.zip", "0.4.27"))
     manager._fetch_release = lambda version=None: {  # type: ignore[method-assign]
@@ -320,5 +384,113 @@ def test_keep_zip_provider_unreadable_defaults_to_discard(tmp_path: Path, fake_p
     zip_path = make_engine_zip(tmp_path / "1.0.0.zip", "1.0.0")
     manager.install_zip(zip_path, cleanup_zip=not manager._state_settings_keep_zip())
     assert not zip_path.exists()
+
+
+def _release_with(names: list[str]) -> dict:
+    return {
+        "tag_name": "v0.5.22",
+        "name": "tela 0.5.22",
+        "published_at": "2026-12-16T00:01:37Z",
+        "body": "",
+        "html_url": "https://example.invalid/release",
+        "prerelease": False,
+        "assets": [
+            {
+                "name": name,
+                "size": 123,
+                "digest": "",
+                "browser_download_url": f"https://example.invalid/{name}",
+            }
+            for name in names
+        ],
+    }
+
+
+def test_windows_asset_prefers_the_supported_cuda_build(manager: EngineManager, monkeypatch) -> None:
+    # 0.5.20+ ships three Windows archives; the unsuffixed one aliases cu128 and
+    # must not win over the driver-matched build.
+    names = [
+        "tela-windows-x86_64.zip",
+        "tela-windows-x86_64-cu128.zip",
+        "tela-windows-x86_64-cu134.zip",
+    ]
+    monkeypatch.setattr(engine_module, "preferred_cuda_asset", lambda: "-cu134.zip")
+    manager._fetch_release = lambda version=None: _release_with(names)  # type: ignore[method-assign]
+
+    check = manager.check_update(force=True)
+
+    assert check["windowsAsset"]["name"] == "tela-windows-x86_64-cu134.zip"
+
+
+def test_windows_asset_falls_back_to_cu128(manager: EngineManager, monkeypatch) -> None:
+    names = [
+        "tela-windows-x86_64.zip",
+        "tela-windows-x86_64-cu128.zip",
+        "tela-windows-x86_64-cu134.zip",
+    ]
+    monkeypatch.setattr(engine_module, "preferred_cuda_asset", lambda: "-cu128.zip")
+    manager._fetch_release = lambda version=None: _release_with(names)  # type: ignore[method-assign]
+
+    check = manager.check_update(force=True)
+
+    assert check["windowsAsset"]["name"] == "tela-windows-x86_64-cu128.zip"
+
+
+def test_cu128_host_never_gets_cu134_when_cu128_is_missing(manager: EngineManager, monkeypatch) -> None:
+    # The legacy archive aliases cu128; it is the only safe fallback for an
+    # older driver. Falling through to cu134 would install a build that cannot
+    # start on that machine.
+    names = ["tela-windows-x86_64.zip", "tela-windows-x86_64-cu134.zip"]
+    monkeypatch.setattr(engine_module, "preferred_cuda_asset", lambda: "-cu128.zip")
+    manager._fetch_release = lambda version=None: _release_with(names)  # type: ignore[method-assign]
+
+    check = manager.check_update(force=True)
+
+    assert check["windowsAsset"]["name"] == "tela-windows-x86_64.zip"
+
+
+def test_windows_asset_falls_back_to_legacy_name(manager: EngineManager, monkeypatch) -> None:
+    # Releases before the CUDA suffix existed only have the legacy archive.
+    names = ["tela-windows-x86_64.zip", "SHA256SUMS.txt"]
+    monkeypatch.setattr(engine_module, "preferred_cuda_asset", lambda: "-cu134.zip")
+    manager._fetch_release = lambda version=None: _release_with(names)  # type: ignore[method-assign]
+
+    check = manager.check_update(force=True)
+
+    assert check["windowsAsset"]["name"] == "tela-windows-x86_64.zip"
+
+
+def test_capabilities_probe_text_quant_values(manager: EngineManager, tmp_path: Path, monkeypatch) -> None:
+    manager.install_zip(make_engine_zip(tmp_path / "0.5.22.zip", "0.5.22"))
+    monkeypatch.setattr(engine_module.paths, "capabilities_dir", lambda: tmp_path / "capabilities")
+    monkeypatch.setattr(
+        engine_module,
+        "run_capture",
+        lambda *a, **k: (0, "Usage: tela render --quant text=w4a16 --preview auto"),
+    )
+
+    caps = manager.capabilities(refresh=True)
+
+    assert caps["textQuant"] == ["w4a16"]
+
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, "Usage: tela render --quant text=int8"))
+    assert manager.capabilities(refresh=True)["textQuant"] == []
+
+
+def test_preferred_cuda_asset_follows_the_driver_ceiling(monkeypatch) -> None:
+    class _Gpu:
+        def __init__(self, driver: str) -> None:
+            self.driver = driver
+
+    monkeypatch.setattr(engine_module, "detect_gpu", lambda: _Gpu("580.97"))
+    assert engine_module.preferred_cuda_asset() == "-cu134.zip"
+
+    monkeypatch.setattr(engine_module, "detect_gpu", lambda: _Gpu("572.16"))
+    assert engine_module.preferred_cuda_asset() == "-cu128.zip"
+
+    # No driver string (probe failed) must not pin the host to cu128 forever.
+    monkeypatch.setattr(engine_module, "detect_gpu", lambda: _Gpu(""))
+    assert engine_module.preferred_cuda_asset() == "-cu134.zip"
+
 
 

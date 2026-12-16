@@ -66,6 +66,24 @@ def test_needs_shim_only_for_manifest_engines(tmp_path: Path) -> None:
     assert nvsmi.needs_shim(old) is False
 
 
+def test_needs_shim_stops_at_0_5_20(tmp_path: Path) -> None:
+    # 0.5.20 still embeds the manifest but re-encodes nvidia-smi's ACP output
+    # itself (#262), so the extra PATH shim would be dead weight on every render.
+    for version in ("0.5.20", "0.5.22"):
+        directory = tmp_path / version
+        directory.mkdir()
+        engine = {"exePath": str(_fake_exe(directory, "UTF-8")), "version": version}
+        assert nvsmi.needs_shim(engine) is False
+        assert nvsmi.shim_env(engine) == {}
+
+
+def test_needs_shim_keeps_manifest_fallback_for_unknown_version(tmp_path: Path) -> None:
+    # A failed --version probe must not silently disable a needed workaround.
+    engine = {"exePath": str(_fake_exe(tmp_path, "UTF-8")), "version": ""}
+    assert nvsmi.needs_shim(engine) is True
+
+
+
 def test_needs_shim_rejects_incomplete_engine() -> None:
     assert nvsmi.needs_shim(None) is False
     assert nvsmi.needs_shim({}) is False

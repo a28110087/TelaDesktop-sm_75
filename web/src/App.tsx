@@ -23,6 +23,7 @@ import { AssetsPage } from "./pages/Assets";
 import { PresetsPage } from "./pages/Presets";
 import { ToolsPage } from "./pages/Tools";
 import { RefModPage } from "./pages/RefMod";
+import { DubPage } from "./pages/Dub";
 import { StoryboardPage } from "./pages/Storyboard";
 import { PromptAssistantPage } from "./pages/PromptAssistant";
 
@@ -215,6 +216,8 @@ export default function App() {
         return <ToolsPage onNavigate={navigate} />;
       case "refmod":
         return <RefModPage onNavigate={navigate} />;
+      case "dub":
+        return <DubPage onNavigate={navigate} />;
       case "storyboard":
         return <StoryboardPage key={route.id} initialId={route.id} onNavigate={navigate} />;
       case "prompt-assistant":

@@ -1,11 +1,20 @@
-import { ChevronDown, ChevronUp, Copy, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Copy, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { api } from "../../lib/api";
 import { FPS, formatFrames, framesForDuration, isFrameGridValid, nearestGrid } from "../../lib/spec";
-import type { StoryboardShot } from "../../lib/types";
-import { Badge, IconButton, Input, Select } from "../ui";
+import { basename } from "../../lib/format";
+import type { StoryboardShot, StoryboardShotRef } from "../../lib/types";
+import { toast } from "../../stores/toasts";
+import { Badge, Button, IconButton, Input, Select, Switch } from "../ui";
 
 /** How a shot decides its length: inherit the global frames, or override. */
 type LengthMode = "inherit" | "frames" | "seconds";
+
+const SHOT_REF_FILTERS = [
+  { label: "图片", pattern: "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff" },
+  { label: "视频", pattern: "*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v" },
+  { label: "音频", pattern: "*.wav;*.mp3;*.flac;*.m4a;*.aac;*.ogg;*.opus" },
+];
 
 /**
  * Resolve the frame count a shot will actually render at.
@@ -26,9 +35,9 @@ export function shotFrames(shot: StoryboardShot, globalFrames: number): number {
 }
 
 /**
- * One shot. Only the keys tela reads are editable (`prompt` / `frames` /
- * `seconds` / `seed` / `prompt_neg`); anything else would be dropped by
- * `storyboard_payload` on the way to the engine, so it is not offered here.
+ * One shot. The five legacy keys (`prompt` / `frames` / `seconds` / `seed` /
+ * `prompt_neg`) are always editable; 0.5.22+ adds chain/refs/refmods/cfg and
+ * the card only shows those when the active engine understands them.
  */
 export function ShotCard({
   shot,
@@ -40,6 +49,7 @@ export function ShotCard({
   onDuplicate,
   onRemove,
   disabled = false,
+  supportsChain = false,
 }: {
   shot: StoryboardShot;
   index: number;
@@ -50,6 +60,8 @@ export function ShotCard({
   onDuplicate: () => void;
   onRemove: () => void;
   disabled?: boolean;
+  /** tela 0.5.22+ understands per-shot chain/refs; older engines drop them. */
+  supportsChain?: boolean;
 }) {
   const lengthMode: LengthMode =
     typeof shot.frames === "number" ? "frames" : typeof shot.seconds === "number" ? "seconds" : "inherit";
@@ -86,6 +98,79 @@ export function ShotCard({
     const next: StoryboardShot = { ...shot };
     if (value.trim()) next.prompt_neg = value;
     else delete next.prompt_neg;
+    onChange(next);
+  };
+
+  // Native dialogs are async; edits made while one is open must not be
+  // overwritten by a stale `shot` captured before the dialog opened.
+  const shotRef = useRef(shot);
+  shotRef.current = shot;
+  const [refBusy, setRefBusy] = useState(false);
+  const [refmodDraft, setRefmodDraft] = useState("");
+  const refs = shot.refs ?? [];
+  const refmods = shot.refmods ?? [];
+
+  const addRefs = async () => {
+    if (disabled || refBusy) return;
+    setRefBusy(true);
+    try {
+      const picked = await api.pick({
+        kind: "file",
+        title: `第 ${index + 1} 镜参考素材`,
+        filters: SHOT_REF_FILTERS,
+      });
+      if (!picked.paths.length) return;
+      const probed = await api.probeAssets(picked.paths);
+      const existing = new Set((shotRef.current.refs ?? []).map((ref) => ref.path));
+      const additions: StoryboardShotRef[] = probed.assets
+        .filter((asset) => asset.exists && asset.kind && !existing.has(asset.path))
+        .map((asset) => ({ kind: asset.kind as StoryboardShotRef["kind"], path: asset.path }));
+      if (!additions.length) {
+        toast.error("没有可添加的素材", "文件不存在或类型不支持");
+        return;
+      }
+      onChange({ ...shotRef.current, refs: [...(shotRef.current.refs ?? []), ...additions] });
+    } catch (error) {
+      toast.error("无法添加镜头参考", error instanceof Error ? error.message : String(error));
+    } finally {
+      setRefBusy(false);
+    }
+  };
+
+  const removeRef = (at: number) => {
+    const next = refs.filter((_item, position) => position !== at);
+    const copy = { ...shot };
+    if (next.length) copy.refs = next;
+    else delete copy.refs;
+    onChange(copy);
+  };
+
+  const addRefmod = () => {
+    const value = refmodDraft.trim();
+    if (!value) return;
+    onChange({ ...shot, refmods: [...refmods, { ref: value }] });
+    setRefmodDraft("");
+  };
+
+  const removeRefmod = (at: number) => {
+    const next = refmods.filter((_item, position) => position !== at);
+    const copy = { ...shot };
+    if (next.length) copy.refmods = next;
+    else delete copy.refmods;
+    onChange(copy);
+  };
+
+  const writeChain = (value: boolean) => {
+    const next: StoryboardShot = { ...shot };
+    if (value) {
+      next.chain = true;
+      // `chain` and `first_frame:"prev"` express the same thing; keeping both
+      // makes the engine's behaviour depend on field order.
+      delete next.firstFrame;
+      delete next.lastFrame;
+    } else {
+      delete next.chain;
+    }
     onChange(next);
   };
 
@@ -258,6 +343,121 @@ export function ShotCard({
           disabled={disabled}
         />
       </label>
+
+      {supportsChain && (
+        <section className="shot-adv" aria-label={`第 ${index + 1} 镜高级衔接`}>
+          <div className="shot-adv-head">
+            <span className="field-label">衔接与镜头参考</span>
+            <span className="field-hint">tela 0.5.22+</span>
+          </div>
+          <div data-field={`storyboard.shots.${index}.chain`}>
+            <Switch
+              checked={Boolean(shot.chain)}
+              onCheckedChange={writeChain}
+              disabled={disabled || index === 0}
+              label="与上一镜衔接"
+              description={
+                index === 0
+                  ? "第一镜没有上一镜可接"
+                  : "用上一镜的末帧作为本镜首帧；不勾选则两镜独立生成。"
+              }
+            />
+          </div>
+          <div className="shot-fields">
+            <label className="field">
+              <span className="field-label">cfg（可空）</span>
+              <Input
+                type="number"
+                step="0.1"
+                min={0}
+                value={shot.cfg ?? ""}
+                placeholder="跟随全局"
+                onChange={(event) => {
+                  const next: StoryboardShot = { ...shot };
+                  const raw = event.target.value.trim();
+                  if (!raw || !Number.isFinite(Number(raw))) delete next.cfg;
+                  else next.cfg = Math.max(0, Number(raw));
+                  onChange(next);
+                }}
+                aria-label={`第 ${index + 1} 镜 cfg`}
+                disabled={disabled}
+              />
+            </label>
+          </div>
+          <div className="shot-adv-head">
+            <span className="field-label">镜头参考（可选）</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Plus size={12} />}
+              onClick={() => void addRefs()}
+              disabled={disabled || refBusy}
+            >
+              {refBusy ? "添加中…" : "添加素材"}
+            </Button>
+          </div>
+          {refs.length ? (
+            <div className="shot-ref-list" data-field={`storyboard.shots.${index}.refs`}>
+              {refs.map((ref, position) => (
+                <div className="shot-ref-row" key={`${ref.path}-${position}`}>
+                  <Badge tone="neutral">{ref.kind}</Badge>
+                  <span className="shot-ref-path" title={ref.path}>
+                    {basename(ref.path)}
+                  </span>
+                  <IconButton
+                    label={`移除第 ${position + 1} 个镜头参考`}
+                    onClick={() => removeRef(position)}
+                    disabled={disabled}
+                  >
+                    <X size={12} />
+                  </IconButton>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="field-hint">
+              这一镜单独使用的图片/视频/音频参考；编号仍按本镜的 &lt;Picture N&gt; / &lt;Video K&gt; 计算。
+            </p>
+          )}
+          <div className="shot-ref-add">
+            <Input
+              value={refmodDraft}
+              placeholder="RefMod 名称（已编码的 .safetensors）"
+              onChange={(event) => setRefmodDraft(event.target.value)}
+              aria-label={`第 ${index + 1} 镜 RefMod 名称`}
+              disabled={disabled}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  addRefmod();
+                }
+              }}
+            />
+            <Button size="sm" variant="ghost" onClick={addRefmod} disabled={disabled || !refmodDraft.trim()}>
+              添加 RefMod
+            </Button>
+          </div>
+          {refmods.length > 0 && (
+            <div className="shot-ref-list">
+              {refmods.map((item, position) => (
+                <div className="shot-ref-row" key={`${item.ref}-${position}`}>
+                  <Badge tone="neutral">RefMod</Badge>
+                  <span className="shot-ref-path" title={item.ref}>
+                    {item.ref}
+                  </span>
+                  <IconButton
+                    label={`移除第 ${position + 1} 个 RefMod`}
+                    onClick={() => removeRefmod(position)}
+                    disabled={disabled}
+                  >
+                    <X size={12} />
+                  </IconButton>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {!shot.prompt.trim() && (
         <p className="field-error" role="alert">

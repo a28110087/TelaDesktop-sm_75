@@ -13,6 +13,7 @@ export type Route =
   /** 工具页：RefMod 构建器与故事板入口。 */
   | { name: "tools" }
   | { name: "refmod" }
+  | { name: "dub" }
   | { name: "storyboard"; id: string }
   | { name: "prompt-assistant" }
   /** 本地服务控制台（tela serve）。 */
@@ -32,6 +33,7 @@ export function parseHash(hash: string): Route {
     if (parts[1] === "storyboard") return { name: "storyboard", id: parts[2] || "" };
     if (parts[1] === "prompt") return { name: "prompt-assistant" };
     if (parts[1] === "refmod") return { name: "refmod" };
+    if (parts[1] === "dub") return { name: "dub" };
     return { name: "tools" };
   }
   if (parts[0] === "settings") return { name: "settings", tab: parts[1] || "general" };

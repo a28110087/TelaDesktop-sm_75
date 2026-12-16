@@ -165,6 +165,7 @@ export interface Capabilities {
   flags: string[];
   flagCount: number;
   subcommands: string[];
+  textQuant?: string[];
   helpChars: number;
   probedAt: string;
 }
@@ -527,12 +528,26 @@ export interface SpecRef {
   path: string;
   sizeExpr?: string;
   pinnedIndex?: number;
+  /** tela 0.5.20+: keep this ref in the prompt encoder only (no VAE latents). */
+  promptOnly?: boolean;
 }
 
 export interface SpecLora {
   path: string;
   strength?: number;
   mode?: LoraMode;
+}
+
+export interface StoryboardShotRef {
+  kind: "image" | "video" | "audio";
+  path: string;
+  sizeExpr?: string;
+}
+
+export interface StoryboardShotRefmod {
+  ref: string;
+  strength?: number;
+  copies?: number;
 }
 
 export interface StoryboardShot {
@@ -542,6 +557,14 @@ export interface StoryboardShot {
   seconds?: number;
   seed?: number;
   prompt_neg?: string;
+  /** tela 0.5.22+: start this shot from the previous shot's last frame. */
+  chain?: boolean;
+  firstFrame?: "prev";
+  lastFrame?: "prev";
+  /** tela 0.5.22+: per-shot references override/extend the global ones. */
+  refs?: StoryboardShotRef[];
+  refmods?: StoryboardShotRefmod[];
+  cfg?: number;
 }
 
 export interface StoryboardSummary {
@@ -691,6 +714,10 @@ export interface Spec {
     seed: number;
     crf: number;
     pixFmt: string;
+    /** 0.5.22 metadata export; `embed` is the engine default. */
+    metadata?: "embed" | "none";
+    /** Dub output container (mp4 keeps video; wav/flac/mp3 are audio-only). */
+    format?: "mp4" | "wav" | "flac" | "mp3";
     /**
      * Output file name template; `{mode}` / `{seed}` / `{steps}` / `{frames}` /
      * `{size}` / `{sampler}` are substituted by `app.substitute`. Empty falls back
@@ -700,7 +727,19 @@ export interface Spec {
     /** Batch matrix axes (M4); mirrors the keys the runner expands. */
     axes?: Record<string, string | number>;
   };
-  sampling: { sampler: string; steps: number; cfg: number; shift: string; knots: string };
+  sampling: {
+    sampler: string;
+    steps: number;
+    cfg: number;
+    shift: string;
+    knots: string;
+    /** 0.5.20+: comma-separated CFG stages; empty = engine default. */
+    guidance?: string;
+    /** 0.5.21+: skip-layer guidance block spec; empty = engine default. */
+    slg?: string;
+  };
+  /** 0.5.20+: steering vectors (`name[:strength[:hold]]`). */
+  dials?: { ref: string; strength?: number; hold?: boolean }[];
   quant: Record<string, string>;
   accel: Record<string, unknown>;
   memory: Record<string, unknown>;
@@ -708,6 +747,14 @@ export interface Spec {
   inpaint: Record<string, unknown>;
   refmod: RefModBuild;
   storyboard: { source: string; filePath: string; shots: StoryboardShot[] };
+  /** Hidden replay mode: the source file whose embedded RenderSpec is loaded. */
+  replay?: { from: string };
+  /** ``--extend`` sources for continuing an existing clip. */
+  extend?: { path: string; frames?: number; at?: number; noAudio?: boolean; soft?: boolean }[];
+  /** Omit width/height/size when extending so the engine inherits the source. */
+  extendFollowSource?: boolean;
+  /** ``--dub`` source video; audio is regenerated, video is stream-copied. */
+  dub?: { source: string };
   viggle: { pins: string; keyframeUntil: number | null; remake: boolean };
   advanced: { extraArgs: string[] };
 }
@@ -846,6 +893,8 @@ export interface ModelCatalog {
   scannedAt: string;
   roles: Record<string, ModelEntry[]>;
   roleLabels: Record<string, string>;
+  /** ``--dial`` steering vectors (``dials/`` or ``loras/dials/``). */
+  dials?: { name: string; path: string; root: string; isPrimary: boolean; sizeBytes: number }[];
   count: number;
   totalBytes: number;
 }

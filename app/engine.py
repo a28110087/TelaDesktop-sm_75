@@ -21,6 +21,7 @@ from . import paths
 from .hardware import detect_gpu, max_cuda_for_driver
 from .util import (
     atomic_write_json,
+    cuda_key,
     directory_size,
     engine_payload_root,
     find_engine_exe,
@@ -42,6 +43,11 @@ Emit = Callable[[str, dict[str, Any]], None]
 Progress = Callable[[dict[str, Any]], None]
 
 WINDOWS_ASSET_SUFFIX = "windows-x86_64.zip"
+# Releases ship ``tela-windows-x86_64-cu134.zip`` / ``-cu128.zip`` next to the
+# unsuffixed legacy archive, which is the cu128 alias. Matching only the legacy
+# suffix silently installs the older CUDA build on R580+ drivers.
+CUDA_ASSET_SUFFIXES = ("-cu134.zip", "-cu128.zip")
+_CUDA134_MIN_DRIVER_CUDA = "13.0"
 SUMS_ASSET_NAME = "SHA256SUMS.txt"
 GITHUB_REPO = "sfumato-ai/tela"
 
@@ -59,6 +65,68 @@ class EngineError(Exception):
 
 def _strip_v(tag: str) -> str:
     return (tag or "").strip().lstrip("vV")
+
+
+def preferred_cuda_asset() -> str:
+    """Which CUDA build this host should install.
+
+    ``cu134`` (CUDA 13.4) is the recommended archive from 0.5.20 on, but it
+    needs the R580 / CUDA 13.0 driver floor; older drivers must take ``cu128``.
+    Any probe failure falls back to ``cu134`` rather than quietly pinning the
+    slower build forever; ``doctor()`` then compares the installed archive's
+    ``build.cuda_toolkit`` against the driver and reports
+    ``GPU_DRIVER_UNSUPPORTED`` instead of pretending the render can start.
+    """
+    try:
+        ceiling = max_cuda_for_driver(detect_gpu().driver or "")
+    except Exception:  # pragma: no cover - nvidia-smi/registry hiccups
+        return CUDA_ASSET_SUFFIXES[0]
+    if not ceiling:
+        return CUDA_ASSET_SUFFIXES[0]
+    return (
+        CUDA_ASSET_SUFFIXES[0]
+        if cuda_key(ceiling) >= cuda_key(_CUDA134_MIN_DRIVER_CUDA)
+        else CUDA_ASSET_SUFFIXES[1]
+    )
+
+
+def pick_windows_asset(
+    assets: list[dict[str, Any]], preferred: str | None = None
+) -> dict[str, Any] | None:
+    """Pick the Windows archive, preferring the CUDA build the driver supports.
+
+    Order: the preferred CUDA suffix, then the legacy unsuffixed archive (which
+    aliases ``cu128``), then the other CUDA suffix. The legacy package must come
+    before the *other* CUDA build: a cu128-only driver must never be handed a
+    cu134 archive just because the cu128 one is missing. Releases before the
+    CUDA suffix existed only have the legacy name, so the fallback keeps old
+    versions installable.
+    """
+    order = [preferred or CUDA_ASSET_SUFFIXES[0], WINDOWS_ASSET_SUFFIX]
+    order += [suffix for suffix in CUDA_ASSET_SUFFIXES if suffix not in order]
+    for suffix in order:
+        for item in assets:
+            if str(item.get("name") or "").endswith(suffix):
+                return item
+    return None
+
+
+def _first_named(files: list[Any], preferred: tuple[str, ...], needle: str) -> str:
+    """Best-effort "which file did the engine open" from a doctor name list.
+
+    doctor 0.5.22 reports ``vaes`` as a flat list with no marker for the file it
+    actually opened, so prefer the H3-specific names over unrelated bundles
+    (``LTX23_video_vae`` contains "video" too).
+    """
+    names = [str(item) for item in files or [] if str(item)]
+    for token in preferred:
+        for name in names:
+            if token in name.lower():
+                return name
+    for name in names:
+        if needle in name.lower():
+            return name
+    return ""
 
 
 class EngineManager:
@@ -351,6 +419,10 @@ class EngineManager:
             "flags": flags,
             "flagCount": len(flags),
             "subcommands": subcommands,
+            # Value-level capabilities are not visible in the ``--flag`` set;
+            # probe the help text so the UI can hide options an older build
+            # would reject at argument parsing.
+            "textQuant": ["w4a16"] if "w4a16" in out else [],
             "helpChars": len(out),
             "probedAt": now_iso(),
             "exeMtime": mtime,
@@ -393,12 +465,41 @@ class EngineManager:
         media = raw.get("media") or {}
         host = raw.get("host") or {}
         cache = raw.get("cache") or {}
+        build = raw.get("build") or {}
         runtime = gpu.get("runtime_version")
         runtime_text = ""
         if isinstance(runtime, int) and runtime > 0:
             runtime_text = f"{runtime // 1000}.{(runtime % 1000) // 10}"
 
-        checkpoints = models.get("checkpoints") or []
+        # 0.5.20+ reports checkpoints as objects ({name, family, bytes, ...}) and
+        # renamed the per-component booleans to plural arrays (text_encoders /
+        # vaes). Normalize both shapes here so the public contract (string list
+        # + two booleans) stays stable for the UI and the validators.
+        raw_checkpoints = models.get("checkpoints") or []
+        checkpoints = [
+            str(item.get("name") or "") if isinstance(item, dict) else str(item)
+            for item in raw_checkpoints
+        ]
+        checkpoints = [name for name in checkpoints if name]
+        vaes = models.get("vaes") or []
+        missing = [str(item) for item in (models.get("missing_components") or []) if str(item)]
+        missing_text = any("text" in item.lower() and "encoder" in item.lower() for item in missing)
+        missing_video_vae = any("video" in item.lower() and "vae" in item.lower() for item in missing)
+        # The engine only opens its own H3 VAE names; unrelated bundles in the
+        # same directory (e.g. ``LTX23_video_vae``) must not count as present.
+        h3_video_vaes = [
+            str(name)
+            for name in vaes
+            if "video" in str(name).lower() and "vae" in str(name).lower() and "h3" in str(name).lower()
+        ]
+        has_text_encoder = (
+            bool(models.get("text_encoder")) or bool(models.get("text_encoders"))
+        ) and not missing_text
+        has_video_vae = (
+            bool(models.get("video_vae_dec"))
+            or bool(models.get("video_vae_enc"))
+            or bool(h3_video_vaes)
+        ) and not missing_video_vae
         checks = []
 
         gpu_ok = bool(gpu.get("ok")) and str(gpu.get("support") or "") in {"supported", "ok", ""}
@@ -411,28 +512,38 @@ class EngineManager:
                 f"{round((gpu.get('vram_total_mb') or 0) / 1024)} GB",
             }
         )
+        # The archive is built against a specific CUDA toolkit (cu134 = 13.4,
+        # cu128 = 12.8). A 13.x build needs a 13.0+ driver (CUDA minor-version
+        # compatibility); 12.x builds keep tela's 12.8 floor rather than
+        # relaxing it to 12.0.
+        toolkit = str(build.get("cuda_toolkit") or "")
+        required_cuda = "12.8"
+        toolkit_major = cuda_key(toolkit)[0] if toolkit else 0
+        if toolkit_major >= 13:
+            required_cuda = f"{toolkit_major}.0"
         driver_ok = True
         if runtime_text:
-            driver_ok = version_key(runtime_text) >= version_key("12.8")
+            driver_ok = cuda_key(runtime_text) >= cuda_key(required_cuda)
+        driver_detail = f"CUDA 驱动 {runtime_text or '—'}"
+        if toolkit:
+            driver_detail += f" · 引擎构建 CUDA {toolkit}（需 {required_cuda}+）"
         checks.append(
             {
                 "id": "driver",
                 "label": "驱动 / CUDA 运行时",
                 "status": "ok" if driver_ok else "error",
-                "detail": f"CUDA 驱动 {runtime_text or '—'}",
+                "detail": driver_detail,
             }
         )
-        models_ok = bool(checkpoints) and bool(models.get("text_encoder")) and bool(
-            models.get("video_vae_dec") or models.get("video_vae_enc")
-        )
+        models_ok = bool(checkpoints) and has_text_encoder and has_video_vae
         checks.append(
             {
                 "id": "models",
                 "label": "模型文件",
                 "status": "ok" if models_ok else "warn",
                 "detail": (
-                    f"{len(checkpoints)} 个 DiT · 文本编码器 {'有' if models.get('text_encoder') else '缺失'} · "
-                    f"视频 VAE {'有' if models.get('video_vae_dec') else '缺失'}"
+                    f"{len(checkpoints)} 个 DiT · 文本编码器 {'有' if has_text_encoder else '缺失'} · "
+                    f"视频 VAE {'有' if has_video_vae else '缺失'}"
                 ),
             }
         )
@@ -455,6 +566,14 @@ class EngineManager:
         )
 
         issues = []
+        if not driver_ok:
+            issues.append(
+                {
+                    "code": "GPU_DRIVER_UNSUPPORTED",
+                    "severity": "error",
+                    "message": f"驱动只支持 CUDA {runtime_text or '未知'}，当前引擎需要 {required_cuda}+",
+                }
+            )
         if not gpu_ok:
             issues.append({"code": "GPU_UNSUPPORTED", "severity": "error", "message": "GPU 架构不受支持"})
         if not models_ok:
@@ -489,24 +608,21 @@ class EngineManager:
                 # audio_vae) became plural arrays (text_encoders / vaes /
                 # missing_components). Accept both shapes so validation does
                 # not falsely block newer runtimes.
-                "textEncoder": bool(models.get("text_encoder")) or bool(models.get("text_encoders")),
-                "videoVaeEnc": bool(models.get("video_vae_enc")),
-                "videoVaeDec": bool(models.get("video_vae_dec")) or any(
-                    "video" in str(v) for v in (models.get("vaes") or [])
-                ),
+                "textEncoder": has_text_encoder,
+                "videoVaeEnc": bool(models.get("video_vae_enc"))
+                or any("video_vae_enc" in str(name).lower() for name in vaes),
+                "videoVaeDec": has_video_vae,
                 # The exact filename the engine opened (empty when it found
                 # none). Lets the UI tell the user what to name the file rather
                 # than guessing from a list of candidates.
-                "videoVaeDecFile": models.get("video_vae_dec_file")
-                or next(
-                    (str(v) for v in (models.get("vaes") or []) if "video" in str(v)),
-                    "",
+                "videoVaeDecFile": ""
+                if missing_video_vae
+                else (
+                    models.get("video_vae_dec_file")
+                    or _first_named(h3_video_vaes, ("minimax_h3_video_vae", "h3_video_vae"), "video")
                 ),
                 "imageVae": models.get("image_vae")
-                or next(
-                    (str(v) for v in (models.get("vaes") or []) if "image" in str(v) or "ostris" in str(v)),
-                    "",
-                ),
+                or _first_named(vaes, ("ostris_h3_image_vae", "minimax_h3_image_vae", "ostris_"), "image"),
                 "audioVae": bool(models.get("audio_vae")) or any(
                     "audio" in str(v) for v in (models.get("vaes") or [])
                 ),
@@ -579,7 +695,6 @@ class EngineManager:
         tag = str(release.get("tag_name") or "")
         latest = _strip_v(tag) or "0.0.0"
         assets = []
-        windows_asset = None
         sums_asset = None
         for asset in release.get("assets") or []:
             name = str(asset.get("name") or "")
@@ -590,10 +705,9 @@ class EngineManager:
                 "url": asset.get("browser_download_url") or "",
             }
             assets.append(item)
-            if name.endswith(WINDOWS_ASSET_SUFFIX):
-                windows_asset = item
             if name == SUMS_ASSET_NAME:
                 sums_asset = item
+        windows_asset = pick_windows_asset(assets, preferred_cuda_asset())
         update_available = bool(current) and version_key(latest) > version_key(current)
         if not current:
             update_available = False

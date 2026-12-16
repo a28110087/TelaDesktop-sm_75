@@ -8,7 +8,7 @@
 4. `design.md` —— 架构、数据布局、引擎安装算法与 M0–M6 里程碑（约 112 KB，建议用 `grep` + 分段 `read`）。
 5. `features.md` —— 产品功能清单与 MVP 边界。
 
-当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）、素材槽「从作品库选」与提示词助手「素材理解」已交付（`0.10.2`）**，版本 **`0.10.2`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）、素材槽「从作品库选」与提示词助手「素材理解」已交付（`0.10.2`）、受管引擎升级到 **tela 0.5.22** 并完成全部适配（`0.11.0`）**，版本 **`0.11.0`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
 
 ---
 
@@ -17,27 +17,30 @@
 > 逐条交付记录、历史验证日志与每次构建的细节已归档到 `docs/history.md`。
 > 这里只保留「现在是怎样」和必须遵守的约束。
 
-- 应用版本：`0.10.2`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；0.10.2 补素材槽「从作品库选」与提示词助手「素材理解」；`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
+- 应用版本：`0.11.0`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；0.10.2 补素材槽「从作品库选」与提示词助手「素材理解」；0.11.0 把受管/推荐引擎升到 **tela 0.5.22**，并一并交付引擎适配复核修复、故事板串接与 per-shot 参考（Task 0）、`:prompt`、RenderSpec 复现/回放、guidance/slg/dial、extend 续写与 dub 配音（Task 1–5）；`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
 - 已完成（M0–M4 + M5 故事板 + M5 RefMod + M6 提示词助手 + M6 平台化 · serve + M7 客户端自更新；逐条细节见 `docs/history.md`）：
   - **M0 外壳**：WebView2 桌面壳（失败降级到浏览器）、FastAPI 本地 API（会话 Cookie / Origin 白名单 / CSP / 单实例 / 日志 / SSE）、GPU 与 `tela doctor --json` 检测、设置与诊断包、PyInstaller onedir + NSIS 安装包。
   - **M1 建模与运行**：Spec 归一化与硬约束校验、`#/generate` 工作台（素材槽 / 六段式提示词 / 参数 / 校验 / 命令预览 / 草稿）、串行 JobRunner（子进程 + Job Object + 取消兜底）、`#/queue` 队列与失败诊断、`#/library` 作品库索引与一键复现。
   - **M2 资产与体验**：`#/assets` 模型扫描与缺失提示、引擎互斥（有任务运行时 409）、显存/耗时预估、批量 seed、任务通知、阻止休眠、记住上次页面、`.ps1`/`.bat` 命令导出。
   - **M3 下载中心**：清单驱动的模型下载（Range 续传 / 并发 2 / 暂停 / 镜像切换）、ComfyUI 目录只读复用、模型文件导入 / 删除（回收站）/ 移动 / 缓存清理。
   - **M4 模式与批量**：输出文件名模板（规则 29）、批量矩阵（seed × 步数 × 采样器 × 尺寸 × CFG，上限 50）、逐 job 失败策略、队列导入导出、配方库与 5 个内置示例、`#/presets` 页、按模式的空素材引导。
-  - **M5 故事板（已交付，`0.6.0`，`0.6.1` 补 LoRA / 步数 / 画幅，`0.6.2` 补全局参考 / 语音模式 / 原生导出）**：`#/tools` 工具页 + `#/tools/storyboard/<id>` 全页编辑器（镜头卡片 / 时间轴 / 三种时长模式 / 可选全局参考 `--ref` / 语音模式默认 `generate` / 导入导出 `storyboard.json` / 整板一次渲染）、规则 **30**（`V30`）、`app/tools.py` 的 `StoryboardStore`（`config/storyboards/<id>.json`）、9 条 `/api/storyboards*` 端点。**不做镜间首尾帧串接**（引擎 0.5.18 不认 `prev`）。
+  - **M5 故事板（已交付，`0.6.0`，`0.6.1` 补 LoRA / 步数 / 画幅，`0.6.2` 补全局参考 / 语音模式 / 原生导出）**：`#/tools` 工具页 + `#/tools/storyboard/<id>` 全页编辑器（镜头卡片 / 时间轴 / 三种时长模式 / 可选全局参考 `--ref` / 语音模式默认 `generate` / 导入导出 `storyboard.json` / 整板一次渲染）、规则 **30**（`V30`）、`app/tools.py` 的 `StoryboardStore`（`config/storyboards/<id>.json`）、9 条 `/api/storyboards*` 端点。**镜间串接（0.5.22+）**：每镜可用 `chain` / `first_frame:"prev"`，卡片可加本镜 `refs` / `refmods`；0.5.22 的 `chain` 默认是 `true`，所以应用显式写 `chain: false` 保持旧版「每镜独立」，勾选后才串接；0.5.18 引擎隐藏这些控件且只写旧的五个键。
   - **M5 RefMod（已交付，`0.7.1`；`0.10.0` 补 F05）**：`#/tools/refmod` 全页三步向导（参考素材 → 概念/描述/保留度/尺寸 → 输出名与预检）+ 已有列表（重命名 / 回收站 / 定位）；`app/refmods.py` 扫描 `<模型根>/refmods/*.safetensors` 并直接读引擎写进文件头的 `refmod_meta`（没有 `config/` 落盘）；`build_refmod_args()` / `build_spec_args()` 按 mode 分派；规则 **31**（`V31`，规则总数 30 → 31）；7 条 `/api/refmods*` 端点；生成页「RefMod」卡片支持多选 + strength 0–1 + copies 1–10。**F05 已交付**：批量创建（一图一任务，上限 50）与外部导入（校验 `refmod_meta`，默认拒绝同名、可覆盖）。
   - **提示词库 C07（`0.10.0`）**：`app/promptlib.py` 的 `PromptLibrary`（`config/prompts/<id>.json`，标题/正文/标签，原子写与 64 KiB 上限）；工作台提示词卡片「提示词库」弹窗支持搜索 / 标签筛选 / 追加或替换插入 / 保存当前 / 导入导出 JSON；内置 6 条只读模板（H3 三字段、Ref2VA 六段式、角色参考、单镜、台词、负面提示词）；5 条 `/api/prompts*` 端点；内置 id 前缀 `builtin:` 只读。
   - **M6 提示词助手（`0.7.0`；`0.10.2` 补素材理解）**：`#/tools/prompt` 全页 + 工作台「AI 优化」弹窗；云端自定义 OpenAI 兼容端点 / 本地 llama.cpp 双通道（互斥）；`h3-prompt-writing` 技能打包；T2VA / I2VA / FL2VA / L2VA / Ref2VA；首次向导与设置页的 llama.cpp / FFmpeg 依赖检测与一键安装；本地 LLM 与渲染互斥。**素材理解（`0.10.2`）**：`app/assetvision.py` 按引擎标签顺序收集参考素材；图片统一转 JPEG/PNG（BMP / TIFF / GIF / WebP 兼容），视频 ffmpeg 抽 5–10 帧（默认 6），音频只取元数据 + 手写描述；`POST /api/prompt/assets/understand` 逐项生成可编辑描述，按 path/mtime/size/model 缓存；生成时 `options.assetBriefs` 注入 `REFERENCE ASSET UNDERSTANDING`，Ref2VA 用于 `subject_definitions` / `retention_analysis`，首尾帧模式用于开场/收尾描述。工具页「输入」表单的参考素材区块复用「添加素材 / 从作品库选」素材槽（`AssetSlots` 新增可选 `frames` 参数）；本地 llama.cpp 默认 `ctxSize` 为 32768、单次输出上限 16384；「启用思考模式」默认关闭，空内容时自动用关闭思考的模式重试一次并返回 `finish_reason` / token 用量诊断。长视频分窗、故事板逐镜后置。
   - **M7 客户端自更新（`0.8.0`）**：`app/updater.py` 检查 `mailzwj/TelaDesktop` 的 GitHub Release（`TelaDesktop-Setup-<ver>.exe` + `digest`，30 分钟缓存），`app/updateservice.py` 单飞下载与 SSE；顶栏提醒、更新说明弹窗、一键下载 → 校验 → 重启并静默安装；`GET/POST /api/app/update*` 5 条端点；有渲染/排队任务或引擎更新时拒绝安装；源码 / 免安装目录版只提示手动下载。
   - **M6 平台化 · `tela serve` 控制台（`0.9.0`）**：`#/serve` 全页控制台；`app/serve.py` 的 `ServeManager` 拥有子进程（argv 列表 + `CREATE_NO_WINDOW` + Job Object），状态机 `stopped → starting → ready → degraded → stopping/failed`；启动前端口检测、`/health` 轮询到 `ready === true`、`/free` 显存回收差值、日志尾部、`serve.state` SSE；5 条 `/api/serve*` 端点 + `serve` 设置段（`port` / `allowLan`）；局域网监听需设置显式开启 + 每次启动二次确认；与本地渲染互斥（serve 运行时工作台弹「停止 serve 并继续」，启动 serve 时有运行/排队任务返回 `SERVE_RENDER_BUSY`）。**I05 在线试调未做**（端点卡只给 curl 复制）。
   - **素材槽 · 从作品库选（`0.10.2`）**：工作台 / 故事板全局参考 / RefMod 共用的素材槽在「添加素材」旁新增「从作品库选」；弹窗支持搜索 / 类型 / 排序 / 收藏过滤、刷新与加载更多，多选后按选择顺序追加参考素材，已在槽内或文件缺失的作品禁用；打开时后台增量刷新作品库索引。作品库与选择弹窗的卡片预览固定 `132px` 高、居中 `cover` 裁剪。无新增后端端点。
-  - 仍未做：局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入、`tela quantize` 向导、serve 在线试调、独立示例工程。
-- 验证状态（最近一次，`0.10.2`，2026-12-16）：`pytest` **971 passed**（新增 `tests/test_assetvision.py` 与素材理解 API/提示词注入测试，以及本地模型思考模式/空内容重试用例）；`tsc --noEmit` 通过；Vite build 通过（`index-v5KgFyhf.js` 722.76 kB / `index-B8hpDGxr.css` 91.15 kB）；`build.ps1` 完整流水线通过（45.3 MB 应用 + 安装包；冒烟 health 通过；exe 与安装包的 FileVersion/ProductVersion 均为 `0.10.2`）。真实引擎 `0.5.18` 已手工跑通 serve 启动 → `/health` ready → `/free` → 停止。真实自更新闭环（0.8.0 → 下一版本）仍未实跑，发布前需用两个相邻 Release 验证「检查 → 下载 → 重启 → 静默安装 → 自动打开」。
-- 产物（2026-12-16 重新打包，**`0.10.2`**；未内置引擎；含客户端自更新、serve、提示词库、RefMod F05、任务详情采样预览、素材槽「从作品库选」与提示词助手「素材理解」）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 45.3 MB，FileVersion/ProductVersion 均为 `0.10.2`）。
-  - `dist\TelaDesktop-Setup-0.10.2.exe` —— NSIS 安装包（22,769,487 字节，SHA256 `91066597A8CCF529914A25515B68B73C6AE12E083FB02F922BFC1A0D86715E02`）。
-  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.10.2.exe` —— 工作区外的发布副本（同一 SHA256）。
-  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
+  - **引擎升级 tela 0.5.18 → 0.5.22（`0.11.0`）**：`app/engine.py` 的发布资产选择改为**按驱动 CUDA 版本优先 `-cu134.zip`、回退 `-cu128.zip`、再回退 legacy `windows-x86_64.zip`**（`pick_windows_asset()` / `preferred_cuda_asset()`）；`doctor()` 兼容 0.5.22 的**对象型 `checkpoints`** 与复数 `vaes` / `text_encoders`（并修正「视频 VAE / 图像 VAE」文件名优先匹配）；`app/nvsmi.py` 的兼容层收敛到 **`< 0.5.20`**（0.5.20 起引擎自己把 ACP 输出转 UTF-8，manifest 仍在但不再需要 shim）；`app/diagnose.py` 的 `JOB_SHOTS_PROMPT_CODEPAGE` 只在 `< 0.5.19` 生效；前端「精度」面板按部件拆分候选值，新增 `text=w4a16`（仅 0.5.22+ 显示）。复核修复（2026-12-16）：`util.cuda_key()` 统一两段式 CUDA 比较（readiness 的 12.8 下限此前实际失效）、资产回退在 cu128 主机上不再越过 legacy 选 cu134、`doctor()` 按 `build.cuda_toolkit` 校验已安装包并尊重 `missing_components`、`capabilities.textQuant` 用 `--help` 探测 `w4a16`。
+  - **backlog Task 1–3（`0.11.0`）**：`app/renderspec.py` 读取成品内嵌 RenderSpec（PNG tEXt / MP4 comment / safetensors / JSON），作品库新增「载入内嵌参数」与 `mode=replay` 的「1:1 回放」；`--ref ...:prompt` 进入素材槽（音频 / pinned / Remake 拒绝）；`--guidance` / `--slg` / `--dial` 进入专家模式（`V32` 语法与能力门控），模型根新增 `dials/` 扫描；输出区可选择写入 / 不写入渲染元数据。
+  - **backlog Task 4–5（`0.11.0`）**：`--extend` 续写（源路径 / 锁定帧数 / `at` / `no-audio` / `soft`，可跟随源尺寸）进入专家模式；新 `dub` 模式与 `#/tools/dub` 配音页（单视频 + 提示词，只重生成音频；mp4 保留画面，wav/flac/mp3 纯音频）；`V32` 校验冲突输入、源类型与扩展名，产物收集支持 `.mp3`。
+  - 仍未做：局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入、`tela quantize` 向导、serve 在线试调（backlog Task 6）、Ideogram 4.6 模型线（backlog Task 7）、独立示例工程。
+- 验证状态（最近一次，`0.11.0` 交付，2026-12-16）：`pytest` **1020 passed**（含 0.5.22 适配、故事板串接、Task 1–5 与复核修复）；`tsc --noEmit` / `pnpm build` 通过；`build.ps1` 完整流水线通过（45.4 MB 应用 + 22,802,915 字节安装包，冒烟 health 通过，exe 与安装包 FileVersion/ProductVersion 均为 `0.11.0`）。真实引擎 `0.5.22`（cu134 / CUDA 13.4 / abi v5）已手工验证：t2v 73 帧 30.4 s、Ref2VA（中文素材目录 + 中文输出名）、中文 `--shots` 13 字用例（无 BOM ×3 + 带 BOM + 转义 + ASCII 对照共 6 次）、0.5.18 时代 RefMod 加载、0.5.22 新建 RefMod 全部 `exit=0`；复核补跑 `tela serve`（36.5 s ready、`POST /free` 回收 11,326 MB、`/livez`/`/readyz`/`/metrics` 200）与受管引擎 install 0.5.18→0.5.22→rollback→forward（active/backup 与 abi 5 正确）。真实自更新闭环（0.8.0 → 下一版本）仍未实跑。
+- 产物（2026-12-16 重建，**`0.11.0`**；未内置引擎；含引擎 0.5.22 适配与 Task 0–5；前端 bundle `index-DgqW1ncp.js` 744.01 kB / `index-ChyrkYro.css` 92.89 kB）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 45.4 MB，FileVersion/ProductVersion 均为 `0.11.0`）。
+  - `dist\TelaDesktop-Setup-0.11.0.exe` —— NSIS 安装包（22,802,915 字节，SHA256 `0E21F0F39DF3984BCE6C4B4DDACA10FD36B4D51F76290F4A857C4212AAE252B3`）。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.11.0.exe` —— 工作区外的发布副本（同一构建）。
+  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 
@@ -76,7 +79,7 @@ app/                     Python 后端
   batchplan.py           批量矩阵展开：seed × 步数 × 采样器 × 尺寸 × CFG 笛卡尔积（上限 50）
   queueio.py             队列导出 / 导入（schema 1，只带 title / mode / spec）
   presets.py             配方库：config/presets/<id>.json 用户配方 + 代码内只读内置示例
-  validate.py            31 条硬约束规则（含故事板 V30 / RefMod V31）、Issue 分级与修复建议
+  validate.py            32 条硬约束规则（含故事板 V30 / RefMod V31 / 复现与高级控制 V32）、Issue 分级与修复建议
   tools.py               故事板存储（config/storyboards/<id>.json）：id 校验、原子写、2 MiB 上限、损坏跳过
   refmods.py             RefMod 产物扫描（模型根 refmods/*.safetensors）、头部元数据、命名/目标/重命名/回收站、粗略估算
   drafts.py              草稿存储（config/specs/<id>.json）：id 校验、原子写、列表
@@ -121,6 +124,7 @@ web/                     React + TypeScript 前端
   src/pages/Tools.tsx    工具页：故事板 / 提示词助手 / RefMod 卡片 + 最近故事板列表；局部重绘·FaceFix 禁用占位
   src/pages/Storyboard.tsx  故事板编辑器：镜头列表 + 时间轴 + 模型卡 + 全局参考，防抖预检与自动保存
   src/pages/RefMod.tsx  RefMod 三步向导 + 已有列表 + 预检/命令预览 + F05 批量创建 / 外部导入弹窗
+  src/pages/Dub.tsx   配音页（#/tools/dub）：单视频 + 提示词，只重生成音频
   src/pages/PromptAssistant.tsx  工具中心提示词助手全页（#/tools/prompt）
   src/components/prompt/  PromptAssistantPanel、PromptOptimizeDialog、PromptLibraryDialog（工作台提示词库）
   src/components/refmod/  RefModV05Dialogs（批量创建 / 导入外部 RefMod）
@@ -160,9 +164,10 @@ README.md                用户向说明、开发/测试/打包、目录与数�
 - `#/assets` → 模型资产（按角色分组的扫描结果、缺失提示、定位文件）
 - `#/assets/downloads` → 同一个模型资产页，打开时展开下载中心
 - `#/presets` → 配方库（内置示例 + 用户配方）
-- `#/tools` → 工具页：故事板卡片（可进入）+ 最近故事板列表；提示词助手与 RefMod 构建器入口；局部重绘·FaceFix（后续）是禁用占位
+- `#/tools` → 工具页：故事板卡片（可进入）+ 最近故事板列表；提示词助手、RefMod 构建器与配音入口；局部重绘·FaceFix（后续）是禁用占位
 - `#/tools/storyboard` 或 `#/tools/storyboard/<id>` → 故事板编辑器（不带 id 时打开最近编辑的故事板或新建）
 - `#/tools/refmod` → RefMod 构建向导（三步 + 已有列表 + 预检）
+- `#/tools/dub` → 配音页（单视频 + 提示词；只重生成音频，mp4 保留画面）
 - `#/tools/prompt` → 提示词助手全页（T2VA / I2VA / FL2VA / L2VA / Ref2VA）
 - `#/serve` → 本地服务控制台（`tela serve`：启停 / `/health` 状态 / 释放显存 / 端点表 / 局域网开关）
 - `#/settings` 或 `#/settings/<tab>` → 设置；tab 为 `general`、`paths`、`engine`、`tools`、`prompt`、`appearance`、`diagnostics`、`about`
@@ -414,7 +419,7 @@ engines/tela/
 - 可访问性：Radix 组件、`aria-*`、键盘焦点、Tooltip；新增交互不要只靠 hover。
 - TypeScript 开启 `strict`、`noUnusedLocals`、`noUnusedParameters`；`pnpm build` 必须通过。
 - **`DEFAULT_MODE` 有两处来源，必须同步**：`app/spec.py` 与 `web/src/lib/spec.ts`。后端那侧由 `tests/test_spec.py` 断言，前端那侧靠 tsc 保证被引用；`server.py` 的全部默认值、`_base_spec()`、`default_spec()`、`normalize` 回退都指向它。**已存在的主草稿不会被改模式**——只有「无草稿 / 新建草稿」才用默认模式。
-- **`MODE_META[mode].inputs` 只影响界面**：`refs` = 有序素材列表、`frames` = 首尾帧、`[]` = 纯提示词。`AssetSlots` 据此隐藏控件，但 `build_args` 仍会为 spec 里残留的 refs / 首尾帧生成 `--ref` / `--first-frame`——切换模式后要提示「仍会随命令提交」并给一键清空，不要让数据隐形生效。
+- **`MODE_META[mode].inputs` 只影响界面**：`refs` = 有序素材列表、`frames` = 首尾帧、`dubSource` = 配音源的单个视频、`[]` = 纯提示词。`AssetSlots` 据此隐藏控件，但 `build_args` 仍会为 spec 里残留的 refs / 首尾帧生成 `--ref` / `--first-frame`——切换模式后要提示「仍会随命令提交」并给一键清空，不要让数据隐形生效。`replay` / `dub` 是隐藏模式：分别由作品库回放和 `#/tools/dub` 创建，不进入工作台模式选择器。
 - 没有前端单元测试/Vitest/ESLint 配置；不要声称这些检查已通过。需要新增测试时先补配置。
 
 ---
@@ -437,7 +442,7 @@ $env:PYTHONPATH=".tmp"; python -m pytest -q -p aclfix --basetemp .tmp\pt
 - **`pnpm build` 在沙箱里跑不了**：Vite/esbuild 要 spawn 子进程并捕获管道，直接 `spawn EPERM`（`--configLoader runner` 也走 `exec`）。这是沙箱边界不是代码问题，需要完整权限环境。
 - 不需要 GPU、真实 600 MB 引擎或网络。
 - `tests/conftest.py` 用 `make_engine_zip()` 生成带假 `tela.exe` 的 release 结构；monkeypatch `run_capture`，让 `--version` 读取假 exe 里的版本标记。
-- 当前覆盖：安装/升级/单备份回滚/删除保护/外部只读、zip 路径穿越与符号链接、设置深合并、API 鉴权、bootstrap 形状、诊断 zip、SPA 托管、SSE 重放、缓存复用、失败保留缓存、移动锁重试；M1-A 另含 Spec 归一化/恶意输入防护、模型扫描、命令构建与预览、校验规则、Spec/模型/校验/命令 API；M1-B 另含草稿存储（id 校验、体积上限、损坏容忍、往返）、媒体探测（PNG/JPEG/GIF/BMP 头解析、缺失/未知类型）、预览白名单（允许根、原生选择记忆、跨根拒绝、草稿引用回灌）、草稿与媒体 API；M1-C 另含进度解析（step/frame/百分比、不伪造、不越界）、失败诊断（9 类映射 + 未知回退 + 取消退出码）、任务存储（快照/日志序号/分页/恢复/索引重建/同秒排序/并发读写不 404/UTC 耗时）、JobRunner（成功/OOM/参数错/取消/排队取消/串行/缺引擎/重试/阻断/事件/关闭清理）、jobs API（形状/鉴权/校验 400/取消 409/重试新 id）；M1-D 另含作品库存储（增量扫描/幂等/隐藏文件跳过/缺失清理/收藏标签/搜索/删除语义/旁车/spec 往返/路径白名单）、files API（Range 206、缩略图缓存命中、非图片 415、越权 403）、library API（列表/详情/收藏/删除/spec 归一化与 409）；M2 另含显存/耗时预估（帧数/步数/分辨率/精度的单调性与上限分级、畸形输入回退）、批量 seed（序列/上限夹取/阻断整批拒绝/缺少 spec）、引擎互斥（运行中 409、结束后放行）；M4 另含模板替换与文件名安全校验、批量矩阵展开（seed-major 顺序 / 轴夹取 / 独立深拷贝 / 上限与非法轴两种错误码）、队列导入导出（schema 校验 / 往返 / 跳过坏 spec）、配方库（内置只读 / 损坏容忍 / 归一化落盘）、逐 job 失败策略（stop 取消同批 / 不误伤手动任务 / 已取消的任务不启动引擎）；M5 另含 `--shots` 时 argv 不含 `--prompt` / `--prompt-neg`、`build_storyboard_args` 黄金 argv、`storyboard_payload` 白名单与 `prev` 丢弃、`StoryboardStore` 往返/损坏容忍/id 校验/超体积/排序、`V30` 各分支、9 条故事板端点（含 `export` 原生保存框写盘）与 `import` 格式校验、`preflight` 求和估算、整板入队写出 `assets/storyboard.json`、全局参考 `--ref` 与 `<Picture N>` 越界校验；RefMod 另含 `build_refmod_args` 黄金 argv、`build_spec_args` 按 mode 分派、`tela refmod` 任务写出 `.safetensors` 并收集 `kind=file` 产物、同名目标拒绝入队、`scan_refmods` 头部元数据/排序/损坏跳过、重命名与回收站、`V31` 各分支、7 条 `/api/refmods*` 端点（列表/上限/详情/预检/创建/重命名/删除）；不支持硬件（issue #1：`V01`/`V02`/`V26` 不带 `field`、`estimate` 降级为 `block`、`/api/engine/install` 的 release 与 zip 两条路径都 400 `ENGINE_GPU_UNSUPPORTED` 且 install 状态仍为 `idle`、`/api/validate` 在 block 机器上不报 `ok`）。
+- 当前覆盖：安装/升级/单备份回滚/删除保护/外部只读、zip 路径穿越与符号链接、设置深合并、API 鉴权、bootstrap 形状、诊断 zip、SPA 托管、SSE 重放、缓存复用、失败保留缓存、移动锁重试；M1-A 另含 Spec 归一化/恶意输入防护、模型扫描、命令构建与预览、校验规则、Spec/模型/校验/命令 API；M1-B 另含草稿存储（id 校验、体积上限、损坏容忍、往返）、媒体探测（PNG/JPEG/GIF/BMP 头解析、缺失/未知类型）、预览白名单（允许根、原生选择记忆、跨根拒绝、草稿引用回灌）、草稿与媒体 API；M1-C 另含进度解析（step/frame/百分比、不伪造、不越界）、失败诊断（9 类映射 + 未知回退 + 取消退出码）、任务存储（快照/日志序号/分页/恢复/索引重建/同秒排序/并发读写不 404/UTC 耗时）、JobRunner（成功/OOM/参数错/取消/排队取消/串行/缺引擎/重试/阻断/事件/关闭清理）、jobs API（形状/鉴权/校验 400/取消 409/重试新 id）；M1-D 另含作品库存储（增量扫描/幂等/隐藏文件跳过/缺失清理/收藏标签/搜索/删除语义/旁车/spec 往返/路径白名单）、files API（Range 206、缩略图缓存命中、非图片 415、越权 403）、library API（列表/详情/收藏/删除/spec 归一化与 409）；M2 另含显存/耗时预估（帧数/步数/分辨率/精度的单调性与上限分级、畸形输入回退）、批量 seed（序列/上限夹取/阻断整批拒绝/缺少 spec）、引擎互斥（运行中 409、结束后放行）；M4 另含模板替换与文件名安全校验、批量矩阵展开（seed-major 顺序 / 轴夹取 / 独立深拷贝 / 上限与非法轴两种错误码）、队列导入导出（schema 校验 / 往返 / 跳过坏 spec）、配方库（内置只读 / 损坏容忍 / 归一化落盘）、逐 job 失败策略（stop 取消同批 / 不误伤手动任务 / 已取消的任务不启动引擎）；M5 另含 `--shots` 时 argv 不含 `--prompt` / `--prompt-neg`、`build_storyboard_args` 黄金 argv、`storyboard_payload` 按引擎版本裁剪（0.5.18 五键；0.5.22 显式 `chain:false` / 每镜 refs）、`StoryboardStore` 往返/损坏容忍/id 校验/超体积/排序、`V30` 各分支、9 条故事板端点（含 `export` 原生保存框写盘）与 `import` 格式校验、`preflight` 求和估算、整板入队写出 `assets/storyboard.json`、全局参考 `--ref` 与 `<Picture N>` 越界校验；RefMod 另含 `build_refmod_args` 黄金 argv、`build_spec_args` 按 mode 分派、`tela refmod` 任务写出 `.safetensors` 并收集 `kind=file` 产物、同名目标拒绝入队、`scan_refmods` 头部元数据/排序/损坏跳过、重命名与回收站、`V31` 各分支、7 条 `/api/refmods*` 端点（列表/上限/详情/预检/创建/重命名/删除）；不支持硬件（issue #1：`V01`/`V02`/`V26` 不带 `field`、`estimate` 降级为 `block`、`/api/engine/install` 的 release 与 zip 两条路径都 400 `ENGINE_GPU_UNSUPPORTED` 且 install 状态仍为 `idle`、`/api/validate` 在 block 机器上不报 `ok`）。
 
 改引擎安装逻辑时，至少补：
 
@@ -477,13 +482,22 @@ pnpm build
   tela 渲染**（基础三字段/首行指令是否被引擎完整接受仍是发布前验收门）。17 GB 本地模型与
   tela 同时占用显存的真实 OOM 边界也未验证——代码侧只做了渲染前卸载与 `LLM_RENDER_BUSY`。
   `h3-prompt-writing` 资源在 `resources/skills/`，改技能时同步 `SOURCE.md` 的 sha256。
-- **`tela serve` 的验证边界（2026-12-15）**：真实引擎 `0.5.18` + `F:\Workspace\tela-models` 已实测
-  「启动 → `/health` 轮询到 `ready:true`（约 13–25 s）→ `/free` 回收约 11.3 GB → 停止」，
-  启动参数与 `/health` 字段（`ready` / `status` / `vram_free_mb` / `jobs_queued` / `abi_version`）
-  都按真机校准。**未验证**：`--listen 0.0.0.0` 的真实跨设备访问（只做了 argv 与策略单测）、
+- **`tela serve` 的验证边界（2026-12-16，引擎 `0.5.22`）**：真实引擎 `0.5.22` + `F:\Workspace\tela-models` 已实测
+  「启动 → `/health` 轮询到 `ready:true`（36.5 s；0.5.18 为 13–25 s）→ `POST /free` 回收 11,326 MB
+  （19665 → 30991）→ 停止」；`/livez` / `/readyz` / `/metrics` 均 200 且不要求鉴权。`/health` 新增
+  `residency` / `renders` / `preload_codecs` / `jobs_in_progress`，现有解析不依赖它们；**`/free` 只接受 POST**
+  （GET 返回 405，应用侧本来就是 POST）。启动参数与既有字段（`ready` / `status` / `vram_free_mb` /
+  `jobs_queued` / `abi_version`）都按真机校准。**未验证**：`--listen 0.0.0.0` 的真实跨设备访问（只做了 argv 与策略单测）、
   打包后 WebView 界面的完整点击流程、引擎加载中 `/free` 返回 500 时前端的提示（后端只保证
   按钮在 `ready` 后才可用）。引擎**加载中也会回 HTTP 200**（`ready:false`），所以就绪判定必须
   看 `ready === true`，不能只看状态码。
+- **Task 6/7 仍待办（不在 `0.11.0`）**：serve `/v1/videos` 在线试调（API Key 注入 / 代理 /
+  保存成品）与 Ideogram 4.6 模型线（family 分支、专用夹具、三种真机图）都未实现；不要给
+  `#/serve` 加试调入口，也不要把 Ideogram 加进模型清单/模式校验，直到按 backlog 计划实现。
+- **成品复现/回放的边界（`0.11.0`）**：`app/renderspec.py` 读取 PNG tEXt / MP4 comment /
+  safetensors metadata / JSON 旁车；故事板的 RenderSpec 只回填第一镜，完整重跑走 `mode=replay`。
+  MP4 读取依赖 `ffprobe`（PATH 或依赖安装目录），缺失时只能「一键复现」任务快照。
+  `replay` 只发 `--from` / `-o`，不要给它补应用默认参数，否则会覆盖读到的值。
 - `settings.engine.keepZip` 已接通（设置页「安装成功后保留引擎包」开关）；环境变量 `TELA_KEEP_ENGINE_ZIP=1` 优先级更高，读取设置失败时按「删除」处理。
 - **`design.md` 是设计基线，不是实现快照**：里面凡与代码冲突处，以代码为准；冲突点已在文档对应位置加了「实现现状」注记（2026-12-09 统一过一轮，2026-12-15 补 serve）。仍然**没有**的：`resources/capabilities/flags.json`（能力靠解析 `--help`）、Vitest、Playwright、ESLint/Prettier、ruff、DPAPI、`nvidia-smi` 采样、ffmpeg 内置。**已经有的**：`app/serve.py` 的 `ServeManager`（M6 平台化）、`downloader.py` / `downloads.py` / `manifest.py` / `modelplan.py`（M3）、SQLite 与 JobRunner（M1-C）、作品库索引（M1-D，只用标准库 `sqlite3`，未新增依赖）。
 - M1-D 的作品库是**分页 + 加载更多**，不是虚拟滚动；`/api/files/thumb` 对图片走 GDI+，对视频用依赖探测到的 ffmpeg 抽帧（`app/thumbs.py`，1 s 处、短视频回退 0 s），检测不到 ffmpeg 时视频 / 音频返回 415，前端显示占位而不报错。
@@ -511,7 +525,7 @@ pnpm build
   - 触发点在 `h3_open_ex()` → `engine.cpp:481`，**CUDA 初始化之前**的显存预检：引擎跑 `nvidia-smi --query-gpu=…`、`--query-compute-apps=gpu_uuid,pid,process_name,used_gpu_memory`、`pmon -c 1 -s m`，把 `process_name` 交给 `std::filesystem::path`。`nvidia-smi.exe` 没有 UTF-8 清单，中文系统上输出 GBK；0.5.19 当 UTF-8 解 → `ERROR_NO_UNICODE_TRANSLATION`（1113），0.4 秒内退出，`run.log` 只有两行（`model checkpoint=…` + `tela: No mapping…`），`progress.phase` 停在 `loading`。
   - **因此它是「间歇性」的**：只有当某个占用 GPU 的进程路径含非 ASCII 字符时才炸（微信 / QQ / 中文用户名下的程序）。这就是为什么同一个 spec 有时成功、有时失败，而 0.5.18 的对照 job 用**同一个 `-o`** 能成功。
   - 实测（`.tmp/unicode-probe/decisive_0519.py`、`control_0518.py`，用 MSVC 编译的假 `nvidia-smi.exe` 经 `PATH` 前置注入）：GBK 字节 → 0.5.19 `exit=1` / 1113、0.5.18 `exit=0`；同样字节改成 UTF-8 → 0.5.19 `exit=0`；纯 ASCII → 两者都 `exit=0`。调用日志显示崩溃发生在 `--query-compute-apps` 之后、`pmon` 之前。
-  - 修复在 `app/nvsmi.py`：给**带该清单的引擎**在渲染 `PATH` 最前面加一个 `nvidia-smi.cmd`（`cmd.exe` 走 PATHEXT，所以 `.cmd` 与真 `.exe` 等价），它调用真 `nvidia-smi` 后把 stdout 从 `GetACP()` 重编码成 UTF-8，stderr / 退出码透传。`runner._run_one` 里 `env.update(nvsmi.shim_env(engine))` 是唯一接入点。**只有 `exe_declares_utf8_manifest()` 为真的引擎才加**，0.5.18 及更早版本的环境逐字节不变（有测试钉住 `shim_env(...) == {}`）。
+  - 修复在 `app/nvsmi.py`：给**带该清单的引擎**在渲染 `PATH` 最前面加一个 `nvidia-smi.cmd`（`cmd.exe` 走 PATHEXT，所以 `.cmd` 与真 `.exe` 等价），它调用真 `nvidia-smi` 后把 stdout 从 `GetACP()` 重编码成 UTF-8，stderr / 退出码透传。`runner._run_one` 里 `env.update(nvsmi.shim_env(engine))` 是唯一接入点。**只有 `< 0.5.20` 且 `exe_declares_utf8_manifest()` 为真的引擎才加**（0.5.22 仍带 manifest，但 #262 已在引擎内部转码，所以按版本门跳过）；0.5.18 及更早、0.5.20+ 的环境逐字节不变（有测试钉住 `shim_env(...) == {}`）。
   - 诊断码是 `JOB_ENGINE_CODEPAGE`，由 `diagnose(exit_code, log_tail, engine_version)` 的**版本判断**分流：只有 1113 文本 **且** 版本是 `_UTF8_MANIFEST_VERSIONS`（目前 `{(0,5,19)}`）才走它，否则仍落到 `JOB_PATH_UNENCODABLE`。所以 `runner` 必须把 `engine.get("version")` 传进 `diagnose`——漏传会让 0.5.19 的引擎缺陷被误报成「重命名你的文件」。
   - 不要试图用环境变量或 flag 绕过预检：完整 `TELA_*` 里没有相关开关，`render --help` 也没有 `--no-preflight` 之类。应用侧只能「重编码 / 降级版本」，不能消除。
   - 回滚路径已就绪：`state.json` 里 0.5.18 是 `backup`，`engine.rollback()` + `POST /api/engine/rollback` + 设置页「备份与回滚」都可用，提示文案直接指向它。

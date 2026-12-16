@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .command import build_args, storyboard_payload
+from .command import build_args, normalize_shots, storyboard_supports_chain
 from .models import ENGINE_FIXED_ASSETS, ROLE_DIRS, find_model, missing_models
 from .refmods import (
     DTYPES as REFMOD_DTYPES,
@@ -28,7 +28,7 @@ from .spec import (
     normalize_size_expr,
     snap_dimension,
 )
-from .util import version_key
+from .util import cuda_key, version_key
 
 MIN_CUDA = "12.8"
 SUPPORTED_SM = {"sm_86", "sm_89", "sm_120", "sm_121"}
@@ -190,24 +190,14 @@ def validate_spec(
     _rule_window_prompt_beats(spec, ctx, issues)
     _rule_storyboard(spec, ctx, issues)
     _rule_refmod(spec, ctx, issues)
+    _rule_replay(spec, ctx, issues)
+    _rule_extend(spec, ctx, issues)
+    _rule_dub(spec, ctx, issues)
+    _rule_advanced_refs(spec, ctx, issues)
+    _rule_advanced_sampling(spec, ctx, issues)
     _rule_serve(spec, ctx, issues)
     _rule_flags(spec, ctx, issues)
     return _dedupe(issues)
-
-
-def _cuda_key(value: Any) -> tuple[int, int, int]:
-    """Compare ``12.8`` / ``12.8.0`` style ceilings.
-
-    ``version_key`` requires all three components, so the two-component CUDA
-    strings returned by hardware detection (``13.5``, ``12.8``) would collapse
-    to ``(0, 0, 0)`` and compare as ancient.
-    """
-    parts = re.findall(r"\d+", str(value or ""))
-    if len(parts) < 2:
-        return (0, 0, 0)
-    while len(parts) < 3:
-        parts.append("0")
-    return version_key(".".join(parts[:3]))
 
 
 def _rule_gpu(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
@@ -230,7 +220,7 @@ def _rule_gpu(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[st
         )
         return
     ceiling = str(ctx.hardware.get("driverCudaCeiling") or "")
-    if ceiling and _cuda_key(ceiling) < _cuda_key(MIN_CUDA):
+    if ceiling and cuda_key(ceiling) < cuda_key(MIN_CUDA):
         _add(
             issues,
             "V02_DRIVER_CUDA",
@@ -1224,7 +1214,7 @@ def _rule_storyboard(
     """Rule 30: a storyboard needs renderable shots and an engine that takes them.
 
     Blank prompts, off-grid frames and dropped fields are reported by
-    ``command.storyboard_payload`` (rule 30 as well) and surface through
+    ``command.normalize_shots`` (rule 30 as well) and surface through
     ``prepare_spec``'s notices. The runner's enqueue gate now forwards those
     notices for storyboard mode (``notices_for_mode``), but this rule
     still re-derives them by calling the same sanitizer the argv builder uses:
@@ -1264,17 +1254,58 @@ def _rule_storyboard(
     # re-deriving them here is what keeps ``/api/validate`` (which never calls
     # ``submit``) reporting the same blockers. The server de-duplicates the
     # overlap with the notices (see ``dedupe_issues``).
-    _clean, shot_issues = storyboard_payload(shots)
+    normalized, shot_issues = normalize_shots(shots)
     issues.extend(shot_issues)
+    engine_version = str((ctx.capabilities or {}).get("version") or "")
+    old_engine = bool(engine_version) and not storyboard_supports_chain(engine_version)
     # Optional global refs are argv-level (``--ref`` next to ``--shots``), so a
-    # shot that names <Picture N> must stay inside that shared list. Only images
-    # get a <Picture N> label (videos are <Video K>, audio is <Audio N>); the
-    # regular picture-range rule only reads ``spec.prompt.text``, which is empty
-    # for a storyboard, so the per-shot scan has to live here.
-    picture_count = sum(
+    # shot that names <Picture N> must stay inside that shared list. A 0.5.22
+    # shot can also carry its own refs; those extend the numbering for that shot.
+    # Only images get a <Picture N> label (videos are <Video K>, audio is
+    # <Audio N>); the regular picture-range rule only reads ``spec.prompt.text``,
+    # which is empty for a storyboard, so the per-shot scan has to live here.
+    global_pictures = sum(
         1 for ref in spec.get("refs") or [] if ref.get("kind") == "image"
     )
-    for shot_index, shot in enumerate(shots):
+    for shot_index, shot in enumerate(normalized):
+        if shot.get("chain") and shot_index == 0:
+            _add(
+                issues,
+                "V30_STORYBOARD_CHAIN_FIRST",
+                30,
+                "info",
+                "第 1 镜没有上一镜可衔接，chain 会被忽略",
+                field="storyboard.shots.0.chain",
+            )
+        if shot.get("chain") and (shot.get("firstFrame") == "prev" or shot.get("lastFrame") == "prev"):
+            _add(
+                issues,
+                "V30_STORYBOARD_CHAIN_CONFLICT",
+                30,
+                "block",
+                f"第 {shot_index + 1} 镜同时启用了 chain 与 prev 关键帧",
+                field=f"storyboard.shots.{shot_index}.chain",
+                hint="二者表达同一种「接上一镜」；保留 chain，清掉首/尾帧的 prev。",
+            )
+        new_fields = [
+            key
+            for key in ("chain", "firstFrame", "lastFrame", "refs", "refmods", "cfg")
+            if shot.get(key) not in (None, False, "", [], {})
+        ]
+        if old_engine and new_fields:
+            _add(
+                issues,
+                "V30_STORYBOARD_CHAIN_UNSUPPORTED",
+                30,
+                "warn",
+                f"当前引擎 {engine_version} 不支持镜头字段 {', '.join(new_fields)}，渲染时会被忽略",
+                field=f"storyboard.shots.{shot_index}",
+                hint="升级到 tela 0.5.22+ 后再使用镜头参考/串接。",
+            )
+        per_shot_pictures = sum(
+            1 for ref in shot.get("refs") or [] if ref.get("kind") == "image"
+        )
+        picture_count = global_pictures + per_shot_pictures
         text = str(shot.get("prompt") or "")
         out_of_range: set[int] = set()
         for match in PICTURE_RE.finditer(text):
@@ -1292,9 +1323,9 @@ def _rule_storyboard(
                 "V30_STORYBOARD_PICTURE_RANGE",
                 30,
                 "block",
-                f"第 {shot_index + 1} 镜引用了 <Picture {picture}>，但只有 {picture_count} 个全局图片参考",
+                f"第 {shot_index + 1} 镜引用了 <Picture {picture}>，但这一镜只有 {picture_count} 个图片参考",
                 field=f"storyboard.shots.{shot_index}.prompt",
-                hint="在右侧「全局参考」里补充图片素材；视频参考用 <Video 1..K>，音频参考用 <Audio 1..N>。",
+                hint="在这一镜的「镜头参考」或右侧「全局参考」里补充图片素材；视频参考用 <Video 1..K>，音频参考用 <Audio 1..N>。",
             )
 
 
@@ -1475,6 +1506,472 @@ def _rule_refmod(
             field="refmod",
             hint="在「设置 → 路径」里选择模型根，RefMod 会写入 <模型根>/refmods/。",
             fix={"kind": "openSettings", "label": "打开路径设置", "route": "#/settings/paths"},
+        )
+
+
+def _guidance_valid(text: str) -> bool:
+    for raw in text.split(","):
+        part = raw.strip()
+        if not part:
+            return False
+        low = part.lower()
+        if low in {"off", "linear", "tcfg"}:
+            continue
+        if low.startswith("zero-star"):
+            if low not in {"zero-star", "zero-star:zero-init"}:
+                return False
+            continue
+        if low.startswith("apg"):
+            pieces = low.split(":")
+            if len(pieces) > 4 or any(
+                not re.fullmatch(r"\d+(?:\.\d+)?", piece) for piece in pieces[1:]
+            ):
+                return False
+            continue
+        if low.startswith("norm="):
+            value, _, stage = low[5:].partition(":")
+            if not re.fullmatch(r"\d+(?:\.\d+)?", value):
+                return False
+            if stage and stage not in {"pre", "post"}:
+                return False
+            continue
+        return False
+    return True
+
+
+def _slg_valid(text: str) -> bool:
+    if text.lower() in {"off", "none"}:
+        return True
+    head, _, modifiers = text.partition(":")
+    for item in head.split(","):
+        match = re.fullmatch(r"(\d+)(?:\.\.(\d+))?", item.strip())
+        if not match:
+            return False
+        start = int(match.group(1))
+        end = int(match.group(2)) if match.group(2) else start
+        if not (0 <= start <= 49 and 0 <= end <= 49 and start <= end):
+            return False
+    for modifier in modifiers.split(":") if modifiers else []:
+        key, _, value = modifier.partition("=")
+        if key == "scale":
+            if not re.fullmatch(r"\d+(?:\.\d+)?", value):
+                return False
+        elif key == "range":
+            left, _, right = value.partition("..")
+            if not (re.fullmatch(r"\d+(?:\.\d+)?", left) and re.fullmatch(r"\d+(?:\.\d+)?", right)):
+                return False
+            if not (0 <= float(left) <= float(right) <= 1):
+                return False
+        elif key == "rescale":
+            if not re.fullmatch(r"\d+(?:\.\d+)?", value) or not 0 <= float(value) <= 1:
+                return False
+        else:
+            return False
+    return True
+
+
+def _rule_advanced_sampling(
+    spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]
+) -> None:
+    """Rule 32: guidance / slg / dial grammar and engine capability gates."""
+    sampling = spec.get("sampling") or {}
+    flags = set((ctx.capabilities or {}).get("flags") or [])
+    known = bool(ctx.capabilities)
+    guidance = str(sampling.get("guidance") or "").strip()
+    slg = str(sampling.get("slg") or "").strip()
+    dials = [item for item in spec.get("dials") or [] if isinstance(item, dict)]
+    cfg = sampling.get("cfg")
+    try:
+        cfg_value = float(cfg)
+    except (TypeError, ValueError):
+        cfg_value = 1.0
+    if guidance:
+        if known and "--guidance" not in flags:
+            _add(
+                issues,
+                "V32_GUIDANCE_UNSUPPORTED",
+                32,
+                "block",
+                "当前引擎不支持 --guidance",
+                field="sampling.guidance",
+                hint="升级到 tela 0.5.20+，或清空这个字段。",
+            )
+        elif guidance.lower() not in {"off", "linear"} and cfg_value <= 1.0:
+            _add(
+                issues,
+                "V32_GUIDANCE_CFG",
+                32,
+                "block",
+                "--guidance 需要 cfg > 1.0",
+                field="sampling.cfg",
+                hint="把 CFG 调到例如 3.5，或把 guidance 设为 off / linear。",
+            )
+        if not _guidance_valid(guidance):
+            _add(
+                issues,
+                "V32_GUIDANCE_INVALID",
+                32,
+                "block",
+                "guidance 语法不受支持",
+                field="sampling.guidance",
+                hint="示例：zero-star,tcfg,norm=1.0；apg:0.5:0.3；off / linear。",
+            )
+    if slg:
+        if known and "--slg" not in flags:
+            _add(
+                issues,
+                "V32_SLG_UNSUPPORTED",
+                32,
+                "block",
+                "当前引擎不支持 --slg",
+                field="sampling.slg",
+                hint="升级到 tela 0.5.21+，或清空这个字段。",
+            )
+        if not _slg_valid(slg):
+            _add(
+                issues,
+                "V32_SLG_INVALID",
+                32,
+                "block",
+                "slg 语法不受支持",
+                field="sampling.slg",
+                hint="块索引 0..49，例如 7..9:scale=3.0:range=0.01..0.15；off 关闭。",
+            )
+    for index, dial in enumerate(dials):
+        if not str(dial.get("ref") or "").strip():
+            _add(
+                issues,
+                "V32_DIAL_REF",
+                32,
+                "block",
+                "dial 缺少名称或路径",
+                field=f"dials.{index}.ref",
+            )
+        strength = dial.get("strength")
+        if strength is not None:
+            try:
+                numeric = float(strength)
+            except (TypeError, ValueError):
+                numeric = -1
+            if not (0 <= numeric <= 10):
+                _add(
+                    issues,
+                    "V32_DIAL_STRENGTH",
+                    32,
+                    "block",
+                    "dial 强度必须在 0–10",
+                    field=f"dials.{index}.strength",
+                )
+    if dials and known and "--dial" not in flags:
+        _add(
+            issues,
+            "V32_DIAL_UNSUPPORTED",
+            32,
+            "block",
+            "当前引擎不支持 --dial",
+            field="dials",
+            hint="升级到 tela 0.5.20+，或移除这些 dial。",
+        )
+
+
+def _rule_replay(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
+    """Rule 32: ``--from`` replay needs a readable source file."""
+    if str(spec.get("mode") or "") != "replay":
+        return
+    source = str((spec.get("replay") or {}).get("from") or "").strip()
+    if not source:
+        _add(
+            issues,
+            "V32_REPLAY_SOURCE",
+            32,
+            "block",
+            "引擎回放缺少 --from 源文件",
+            field="replay.from",
+        )
+        return
+    if not Path(source).is_file():
+        _add(
+            issues,
+            "V32_REPLAY_SOURCE",
+            32,
+            "block",
+            "引擎回放的源文件不存在",
+            field="replay.from",
+            hint=source,
+        )
+
+
+def _extend_frames_ok(frames: int) -> bool:
+    return frames > 0 and ((frames - 5) % 17 == 0 or (frames - 39) % 51 == 0)
+
+
+def _rule_extend(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
+    """Rule 32: ``--extend`` sources, frame locks and conflicting flags."""
+    extends = [item for item in spec.get("extend") or [] if isinstance(item, dict)]
+    if not extends:
+        if spec.get("extendFollowSource") is True:
+            _add(
+                issues,
+                "V32_EXTEND_EMPTY",
+                32,
+                "warn",
+                "勾选了「跟随源片段尺寸」但没有添加续写源",
+                field="extendFollowSource",
+            )
+        return
+    flags = set((ctx.capabilities or {}).get("flags") or [])
+    if ctx.capabilities and "--extend" not in flags:
+        _add(
+            issues,
+            "V32_EXTEND_UNSUPPORTED",
+            32,
+            "block",
+            "当前引擎不支持 --extend",
+            field="extend",
+            hint="升级到 tela 0.5.20+，或移除续写源。",
+        )
+    if str(spec.get("mode") or "") == "dub":
+        _add(
+            issues,
+            "V32_EXTEND_DUB",
+            32,
+            "block",
+            "--extend 不能与 --dub 同时使用",
+            field="extend",
+        )
+    if str(spec.get("mode") or "") == "storyboard":
+        _add(
+            issues,
+            "V32_EXTEND_STORYBOARD",
+            32,
+            "block",
+            "--extend 不能与 --shots 同时使用",
+            field="extend",
+            hint="续写是单段外部源；故事板请用镜间衔接（chain）。",
+        )
+    if (spec.get("memory") or {}).get("windowFrames"):
+        _add(
+            issues,
+            "V32_EXTEND_WINDOW",
+            32,
+            "block",
+            "--extend 不能与 --window-frames 同时使用",
+            field="memory.windowFrames",
+        )
+    extra_args = [str(item) for item in (spec.get("advanced") or {}).get("extraArgs") or []]
+    if any(item == "--spectral" or item.startswith("--spectral=") for item in extra_args):
+        _add(
+            issues,
+            "V32_EXTEND_SPECTRAL",
+            32,
+            "block",
+            "--extend 不能与 --spectral 同时使用",
+            field="advanced.extraArgs",
+        )
+    for index, item in enumerate(extends):
+        path = str(item.get("path") or "").strip()
+        field = f"extend.{index}.path"
+        if not path or not Path(path).is_file():
+            _add(
+                issues,
+                "V32_EXTEND_SOURCE",
+                32,
+                "block",
+                f"续写源不存在：{path or '（空）'}",
+                field=field,
+            )
+            continue
+        frames = item.get("frames")
+        if frames and not item.get("soft"):
+            try:
+                numeric = int(frames)
+            except (TypeError, ValueError):
+                numeric = -1
+            if not _extend_frames_ok(numeric):
+                _add(
+                    issues,
+                    "V32_EXTEND_FRAMES",
+                    32,
+                    "block",
+                    "续写帧数不在 5+17k / 39+51k 的锁定边界上",
+                    field=f"extend.{index}.frames",
+                    hint="改成例如 39、56、73；不锁定就勾选 soft。",
+                )
+        at = item.get("at")
+        if at is not None and int(at) < -1:
+            _add(
+                issues,
+                "V32_EXTEND_AT",
+                32,
+                "block",
+                "续写起点 at 必须 ≥ -1",
+                field=f"extend.{index}.at",
+            )
+
+
+def _rule_dub(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
+    """Rule 32: ``--dub`` needs a video source and no visual conditioning."""
+    if str(spec.get("mode") or "") != "dub":
+        return
+    source = str((spec.get("dub") or {}).get("source") or "").strip()
+    if not source:
+        _add(issues, "V32_DUB_SOURCE", 32, "block", "配音缺少源视频", field="dub.source")
+    elif not Path(source).is_file():
+        _add(
+            issues,
+            "V32_DUB_SOURCE",
+            32,
+            "block",
+            "配音源视频不存在",
+            field="dub.source",
+            hint=source,
+        )
+    elif Path(source).suffix.lower() not in {".mp4", ".mov", ".mkv", ".webm"}:
+        _add(
+            issues,
+            "V32_DUB_SOURCE_KIND",
+            32,
+            "block",
+            "配音源必须是视频文件",
+            field="dub.source",
+        )
+    if not str((spec.get("prompt") or {}).get("text") or "").strip():
+        _add(issues, "V32_DUB_PROMPT", 32, "block", "配音需要提示词", field="prompt.text")
+    if (spec.get("refs") or []) or spec.get("firstFrame") or spec.get("lastFrame"):
+        _add(
+            issues,
+            "V32_DUB_VISUAL_INPUT",
+            32,
+            "block",
+            "配音不重绘画面，不能带参考素材 / 首尾帧",
+            field="refs",
+            hint="移除素材槽里的内容，只保留源视频与提示词。",
+        )
+    if spec.get("refmods"):
+        _add(
+            issues,
+            "V32_DUB_REFMOD",
+            32,
+            "block",
+            "配音模式不能挂 RefMod",
+            field="refmods",
+        )
+    if (spec.get("audio") or {}).get("mode") == "file":
+        _add(
+            issues,
+            "V32_DUB_AUDIO_FILE",
+            32,
+            "block",
+            "配音会用生成音频替换源音轨，不能同时给 --audio 文件",
+            field="audio.mode",
+        )
+    out = spec.get("output") or {}
+    fmt = str(out.get("format") or "mp4").lower()
+    name = str(out.get("name") or "").strip()
+    if name:
+        suffix = Path(name).suffix.lower()
+        allowed = {".mp4", ".wav", ".flac", ".mp3"}
+        if suffix not in allowed:
+            _add(
+                issues,
+                "V32_DUB_FORMAT",
+                32,
+                "block",
+                "配音输出扩展名不受支持",
+                field="output.name",
+                hint="只支持 .mp4 / .wav / .flac / .mp3。",
+            )
+        elif suffix != f".{fmt}":
+            _add(
+                issues,
+                "V32_DUB_FORMAT",
+                32,
+                "block",
+                f"输出扩展名与格式 {fmt} 不一致",
+                field="output.name",
+            )
+    flags = set((ctx.capabilities or {}).get("flags") or [])
+    if ctx.capabilities and "--dub" not in flags:
+        _add(
+            issues,
+            "V32_DUB_UNSUPPORTED",
+            32,
+            "block",
+            "当前引擎不支持 --dub",
+            field="dub.source",
+            hint="升级到 tela 0.5.20+。",
+        )
+
+
+def _rule_advanced_refs(
+    spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]
+) -> None:
+    """Rule 32: ``--ref ...:prompt`` limits, before the argv is built.
+
+    The modifier is order-independent, but only image/video refs on a
+    0.5.20+ engine qualify; audio, pinned slots and Viggle Remake reject it
+    upstream, so the workbench must not offer a combination the engine will
+    fail on.
+    """
+    refs = [ref for ref in spec.get("refs") or [] if isinstance(ref, dict)]
+    prompt_refs = [(index, ref) for index, ref in enumerate(refs) if ref.get("promptOnly")]
+    if not prompt_refs:
+        return
+    version = str((ctx.capabilities or {}).get("version") or "")
+    legacy = bool(version) and version_key(version) < (0, 5, 20)
+    mode = str(spec.get("mode") or "")
+    remake = mode == "viggle-remake" or bool((spec.get("viggle") or {}).get("remake"))
+    accel = spec.get("accel") or {}
+    for index, ref in prompt_refs:
+        field = f"refs.{index}.promptOnly"
+        if legacy:
+            _add(
+                issues,
+                "V32_REF_PROMPT_UNSUPPORTED",
+                32,
+                "block",
+                f"当前引擎 {version} 不支持 --ref :prompt",
+                field=field,
+                hint="升级到 tela 0.5.20+，或关掉这个素材的「仅提示词」。",
+            )
+        if ref.get("kind") == "audio":
+            _add(
+                issues,
+                "V32_REF_PROMPT_AUDIO",
+                32,
+                "block",
+                "音频参考不能使用 :prompt",
+                field=field,
+                hint="关掉「仅提示词」，或换成图片 / 视频参考。",
+            )
+        if ref.get("pinnedIndex") is not None:
+            _add(
+                issues,
+                "V32_REF_PROMPT_PINNED",
+                32,
+                "block",
+                "被 --pins 固定为关键帧的素材不能使用 :prompt",
+                field=field,
+                hint="这个素材要参与关键帧，必须编码进 VAE，不能只进提示词。",
+            )
+        if remake:
+            _add(
+                issues,
+                "V32_REF_PROMPT_REMAKE",
+                32,
+                "block",
+                "Viggle Remake 不接受 :prompt 参考",
+                field=field,
+            )
+    if (accel.get("refMask") or accel.get("refTokens") in {"codec", "pcrg"}) and prompt_refs:
+        _add(
+            issues,
+            "V32_REF_PROMPT_MASK",
+            32,
+            "warn",
+            ":prompt 与 --ref-mask / codec 参考缓存的语义可能冲突，引擎可能拒绝",
+            field="refs",
+            hint="同时使用前先确认引擎接受；否则关掉其中一项。",
         )
 
 

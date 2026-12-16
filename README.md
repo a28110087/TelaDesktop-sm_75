@@ -12,7 +12,7 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解
 `#/tools` 有故事板编辑器、提示词助手与 RefMod 构建器（含批量创建 / 外部导入），工作台提示词卡片
 有可搜索的片段库；服务页 `#/serve` 可启动 / 停止 `tela serve`、查看 `/health`、释放显存并浏览端点。
 
-- 当前版本：`0.10.2`（0.10.0 交付提示词库 C07 / RefMod F05；0.10.1 补任务详情采样预览并居中；0.10.2 新增素材槽「从作品库选」与提示词助手「素材理解」）
+- 当前版本：`0.11.0`（0.10.0 交付提示词库 C07 / RefMod F05；0.10.1 补任务详情采样预览并居中；0.10.2 新增素材槽「从作品库选」与提示词助手「素材理解」；0.11.0 把受管引擎升级到 tela 0.5.22，并一并交付引擎适配复核修复、故事板串接、`:prompt`、RenderSpec 复现/回放、guidance/slg/dial、`--extend` 续写与 `--dub` 配音）
 - 平台：Windows 10/11 x64（仅 NVIDIA RTX 30/40/50 系，`sm_86` / `sm_89` / `sm_120` / `sm_121`）
 - 形态：单实例桌面进程，WebView2 窗口 + 本地 FastAPI，SPA 与 API 同源
 
@@ -176,7 +176,7 @@ app/                 FastAPI 后端、引擎管理、任务运行器、窗口/�
   main.py            入口：参数、单实例、启动 uvicorn、WebView2 窗口
   server.py          FastAPI 工厂、鉴权中间件、REST、SSE、SPA、诊断 zip
   spec.py            模式元数据、默认值、归一化与自动吸附
-  validate.py        31 条硬约束规则、Issue 分级与修复建议
+  validate.py        32 条硬约束规则、Issue 分级与修复建议
   command.py         Spec → tela argv、命令预览与 .ps1/.bat 格式化
   models.py          模型根扫描、角色分组、精度推断、缺失检测
   manifest.py        模型下载清单（resources/models/manifest.json）解析、URL 与推荐包

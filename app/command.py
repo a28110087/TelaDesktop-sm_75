@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .spec import MAX_SEED, is_valid_frames, make_issue
+from .spec import MAX_SEED, infer_kind, is_valid_frames, make_issue
 from .refmods import clean_name as refmod_name
 from .refmods import target_path as refmod_target_path
 from .substitute import DEFAULT_NAME_TEMPLATE, safe_output_name, substitute
@@ -82,8 +82,13 @@ def _int_text(value: int) -> str:
 
 def format_ref(ref: dict[str, Any]) -> str:
     path = str(ref.get("path") or "")
+    modifiers: list[str] = []
     size = str(ref.get("sizeExpr") or "").strip()
-    return f"{path}:{size}" if size else path
+    if size:
+        modifiers.append(size)
+    if ref.get("promptOnly"):
+        modifiers.append("prompt")
+    return f"{path}:{':'.join(modifiers)}" if modifiers else path
 
 
 def format_lora(lora: dict[str, Any]) -> str:
@@ -120,6 +125,39 @@ def format_refmod(item: dict[str, Any]) -> str:
     return ref
 
 
+def format_dial(item: dict[str, Any]) -> str:
+    """``name|path[:strength[:hold]]``; ``hold`` needs a strength slot."""
+    ref = str(item.get("ref") or "").strip()
+    if not ref:
+        return ""
+    strength = _safe_float(item.get("strength"))
+    hold = bool(item.get("hold"))
+    if hold:
+        return f"{ref}:{_number(1.0 if strength is None else strength)}:hold"
+    if strength is not None and strength != 1.0:
+        return f"{ref}:{_number(strength)}"
+    return ref
+
+
+def format_extend(item: dict[str, Any]) -> str:
+    """``path[:frames][:at=<idx>][:no-audio][:soft]``."""
+    path = str(item.get("path") or "").strip()
+    if not path:
+        return ""
+    parts = [path]
+    frames = item.get("frames")
+    if frames:
+        parts.append(str(frames))
+    at = item.get("at")
+    if at is not None and int(at) != 0:
+        parts.append(f"at={int(at)}")
+    if item.get("noAudio"):
+        parts.append("no-audio")
+    if item.get("soft"):
+        parts.append("soft")
+    return ":".join(parts)
+
+
 def format_mask(inpaint: dict[str, Any]) -> str:
     mask = str(inpaint.get("mask") or "").strip()
     if not mask:
@@ -152,6 +190,10 @@ def default_output_path(spec: dict[str, Any], *, fallback_dir: str | Path | None
     if not directory:
         return None
     suffix = ".png" if int(out.get("frames") or 1) == 1 else ".mp4"
+    if str(spec.get("mode") or "") == "dub":
+        fmt = str(out.get("format") or "mp4").lower()
+        if fmt in {"mp4", "wav", "flac", "mp3"}:
+            suffix = f".{fmt}"
     explicit = str(out.get("name") or "").strip()
     if explicit:
         try:
@@ -209,6 +251,8 @@ def _render_argv(
     """
     argv: list[str] = ["render"]
     model = spec.get("model") or {}
+    mode = str(spec.get("mode") or "")
+    is_dub = mode == "dub"
 
     _add(argv, "--checkpoint", model.get("checkpoint"))
     _add(argv, "--preset", model.get("preset"))
@@ -222,35 +266,45 @@ def _render_argv(
     # Global refs also apply to ``--shots``: tela falls back to the CLI refs for
     # every shot without its own per-shot ``ref``, which is how the storyboard's
     # optional board-wide references reach each shot.
-    for ref in spec.get("refs") or []:
-        token = format_ref(ref)
-        if token:
-            argv.extend(["--ref", token])
-    for item in spec.get("refmods") or []:
-        argv.extend(["--refmod", format_refmod(item)])
+    if is_dub:
+        _add(argv, "--dub", (spec.get("dub") or {}).get("source"))
+    else:
+        for ref in spec.get("refs") or []:
+            token = format_ref(ref)
+            if token:
+                argv.extend(["--ref", token])
+        for item in spec.get("refmods") or []:
+            argv.extend(["--refmod", format_refmod(item)])
     # ``storyboard_path`` (a storyboard job's own shots file) wins over a stored
     # ``filePath``; emitting both produced a duplicated ``--shots`` flag. Only a
     # ``source: "file"`` storyboard really points at an external file, so an
     # inline one never renders from a leftover path.
     stored = stored_storyboard_path(spec)
-    if not storyboard_path and stored:
+    if not is_dub and not storyboard_path and stored:
         argv.extend(["--shots", f"@{stored}"])
-    _add(argv, "--first-frame", spec.get("firstFrame"))
-    _add(argv, "--last-frame", spec.get("lastFrame"))
+    if not is_dub:
+        _add(argv, "--first-frame", spec.get("firstFrame"))
+        _add(argv, "--last-frame", spec.get("lastFrame"))
 
-    inpaint = spec.get("inpaint") or {}
-    _add(argv, "--canvas", inpaint.get("canvas"))
-    _add(argv, "--mask", format_mask(inpaint))
-    _add(argv, "--denoise", inpaint.get("denoise"))
-    _add(argv, "--diff-diffusion", inpaint.get("diffDiffusion"))
-    if inpaint.get("facefix"):
-        argv.append("--facefix")
+    if not is_dub:
+        inpaint = spec.get("inpaint") or {}
+        _add(argv, "--canvas", inpaint.get("canvas"))
+        _add(argv, "--mask", format_mask(inpaint))
+        _add(argv, "--denoise", inpaint.get("denoise"))
+        _add(argv, "--diff-diffusion", inpaint.get("diffDiffusion"))
+        if inpaint.get("facefix"):
+            argv.append("--facefix")
 
-    viggle = spec.get("viggle") or {}
-    _add(argv, "--pins", viggle.get("pins"))
-    _add(argv, "--keyframe-until", viggle.get("keyframeUntil"))
-    if viggle.get("remake"):
-        argv.extend(["--remake", "on"])
+        viggle = spec.get("viggle") or {}
+        _add(argv, "--pins", viggle.get("pins"))
+        _add(argv, "--keyframe-until", viggle.get("keyframeUntil"))
+        if viggle.get("remake"):
+            argv.extend(["--remake", "on"])
+
+        for item in spec.get("extend") or []:
+            token = format_extend(item)
+            if token:
+                argv.extend(["--extend", token])
 
     if storyboard_path:
         argv.extend(["--shots", f"@{storyboard_path}"])
@@ -269,6 +323,12 @@ def _render_argv(
         ("--knots", "knots"),
     ):
         _add(argv, flag, sampling.get(key))
+    _add(argv, "--guidance", sampling.get("guidance"))
+    _add(argv, "--slg", sampling.get("slg"))
+    for dial in spec.get("dials") or []:
+        token = format_dial(dial)
+        if token:
+            argv.extend(["--dial", token])
 
     quant = spec.get("quant") or {}
     for part in QUANT_ORDER:
@@ -310,16 +370,28 @@ def _render_argv(
         _add(argv, "--audio", audio_mode)
 
     out = spec.get("output") or {}
-    width = int(out.get("width") or 0)
-    height = int(out.get("height") or 0)
-    if width > 0 and height > 0:
-        argv.extend(["--width", str(width), "--height", str(height)])
-    else:
-        _add(argv, "--size", out.get("size"))
+    if is_dub:
+        # Source video decides geometry and frame count; only audio is generated.
+        _add(argv, "--seed", out.get("seed"))
+        _add(argv, "--name", out.get("name"))
+        if output_path:
+            argv.extend(["-o", output_path])
+        return argv
+    follow_source = spec.get("extendFollowSource") is True and bool(spec.get("extend"))
+    if not follow_source:
+        width = int(out.get("width") or 0)
+        height = int(out.get("height") or 0)
+        if width > 0 and height > 0:
+            argv.extend(["--width", str(width), "--height", str(height)])
+        else:
+            _add(argv, "--size", out.get("size"))
     _add(argv, "--frames", out.get("frames"))
     _add(argv, "--seed", out.get("seed"))
     _add(argv, "--crf", out.get("crf"))
     _add(argv, "--pix-fmt", out.get("pixFmt"))
+    # ``embed`` is tela's default; omit it so existing argv stays byte-identical.
+    if str(out.get("metadata") or "embed") == "none":
+        argv.extend(["--metadata", "none"])
     _add(argv, "--name", out.get("name"))
     if output_path:
         argv.extend(["-o", output_path])
@@ -398,6 +470,21 @@ def build_refmod_args(spec: dict[str, Any], *, output_path: str) -> list[str]:
     return argv
 
 
+def build_replay_args(spec: dict[str, Any], *, output_path: str | None) -> list[str]:
+    """Replay an embedded RenderSpec; only ``--from`` and ``-o`` may be emitted.
+
+    Passing any of the app's defaults (checkpoint/size/frames/refs) would
+    override what ``--from`` loads and defeat the 1:1 reproduction.
+    """
+    source = str((spec.get("replay") or {}).get("from") or "").strip()
+    if not source:
+        raise ValueError("缺少 --from 源文件")
+    argv: list[str] = ["render", "--from", source]
+    if output_path:
+        argv.extend(["-o", output_path])
+    return argv
+
+
 def build_spec_args(
     spec: dict[str, Any],
     *,
@@ -417,6 +504,8 @@ def build_spec_args(
     if str(spec.get("mode") or "") == "storyboard":
         path = storyboard_path or stored_storyboard_path(spec)
         return build_storyboard_args(spec, storyboard_path=path, output_path=output_path)
+    if str(spec.get("mode") or "") == "replay":
+        return build_replay_args(spec, output_path=output_path)
     if str(spec.get("mode") or "") == "refmod":
         # A build has no prompt/shots file; ``-o`` is mandatory and is resolved
         # by the caller (which knows the model root).
@@ -429,15 +518,123 @@ def build_spec_args(
     )
 
 
-# Shot keys tela 0.5.18 actually reads. Anything else is dropped: `prev` in
-# particular is rejected outright ("unknown option 'prev'"), and silently
-# forwarding it turned a working storyboard into a failed render.
-SHOT_KEYS = ("prompt", "frames", "seconds", "seed", "prompt_neg")
+# Shot keys the app knows how to normalize. The engine-visible subset depends on
+# its version: 0.5.18 only reads the first five, 0.5.22 adds per-shot refs,
+# keyframe chaining and cfg. `prev` is still not a field (0.5.18 rejected it, and
+# the 0.5.22 equivalent is ``first_frame: "prev"``), so it stays "unknown".
+SHOT_KEYS = (
+    "prompt",
+    "frames",
+    "seconds",
+    "seed",
+    "prompt_neg",
+    "chain",
+    "firstFrame",
+    "lastFrame",
+    "refs",
+    "refmods",
+    "cfg",
+    # Engine-shaped aliases accepted on import (``--shots`` JSON uses these).
+    "first_frame",
+    "last_frame",
+    "ref",
+    "refmod",
+)
 MAX_SHOT_PROMPT = 8000
+MAX_SHOT_REFS = 16
+# 0.5.22 is the first release whose ``--shots`` accepts per-shot chain/refs.
+SHOT_CHAIN_MIN = (0, 5, 22)
+_SHOT_ENGINE_KEYS = ("prompt", "frames", "seconds", "seed", "prompt_neg")
+
+
+def storyboard_supports_chain(engine_version: str | None) -> bool:
+    """Whether this engine's ``--shots`` understands chain/refs/cfg."""
+    from .util import version_key
+
+    return bool(engine_version) and version_key(str(engine_version)) >= SHOT_CHAIN_MIN
+
+
+def _shot_refs(raw: Any, index: int, issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Normalize per-shot references to ``{kind, path, sizeExpr?}``."""
+    if raw is None:
+        return []
+    items = raw if isinstance(raw, list) else [raw]
+    refs: list[dict[str, Any]] = []
+    for item in items:
+        if isinstance(item, str):
+            item = {"path": item}
+        if not isinstance(item, dict):
+            continue
+        path = str(item.get("path") or "").strip()
+        if not path:
+            issues.append(
+                make_issue(
+                    "SHOT_REF_PATH_MISSING",
+                    30,
+                    "block",
+                    f"第 {index} 镜有一个空参考素材",
+                    field=f"storyboard.shots.{index - 1}.refs",
+                )
+            )
+            continue
+        kind = str(item.get("kind") or "").strip().lower()
+        if kind not in {"image", "video", "audio"}:
+            kind = infer_kind(path)
+        ref: dict[str, Any] = {"kind": kind, "path": path}
+        size_expr = str(item.get("sizeExpr") or "").strip()
+        if size_expr:
+            ref["sizeExpr"] = size_expr
+        refs.append(ref)
+    if len(refs) > MAX_SHOT_REFS:
+        issues.append(
+            make_issue(
+                "SHOT_REF_TOO_MANY",
+                30,
+                "block",
+                f"第 {index} 镜有 {len(refs)} 个参考素材，上限 {MAX_SHOT_REFS}",
+                field=f"storyboard.shots.{index - 1}.refs",
+            )
+        )
+        refs = refs[:MAX_SHOT_REFS]
+    return refs
+
+
+def _shot_refmods(raw: Any) -> list[dict[str, Any]]:
+    if raw is None:
+        return []
+    items = raw if isinstance(raw, list) else [raw]
+    refmods: list[dict[str, Any]] = []
+    for item in items:
+        if isinstance(item, str):
+            item = {"ref": item}
+        if not isinstance(item, dict):
+            continue
+        ref = str(item.get("ref") or item.get("path") or "").strip()
+        if not ref:
+            continue
+        entry: dict[str, Any] = {"ref": ref}
+        strength = _safe_float(item.get("strength"))
+        if strength is not None:
+            entry["strength"] = min(max(strength, 0.0), 1.0)
+        copies = _safe_int(item.get("copies"))
+        if copies is not None:
+            entry["copies"] = min(max(copies, 1), 10)
+        refmods.append(entry)
+    return refmods[:MAX_SHOT_REFS]
+
+
+def _prev_keyframe(raw: Any) -> str:
+    """``prev``/``chain`` → ``prev``; empty/off → ``""``; anything else unchanged."""
+    value = str(raw or "").strip().lower()
+    if value in {"prev", "chain"}:
+        return "prev"
+    if value in {"", "none", "off"}:
+        return ""
+    return str(raw).strip()
 
 
 def normalize_shot(raw: Any, index: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Coerce one shot onto the engine's allow-list and report what was dropped."""
+    """Coerce one shot into the app shape and report what was dropped."""
     issues: list[dict[str, Any]] = []
     if not isinstance(raw, dict):
         raw = {}
@@ -514,6 +711,65 @@ def normalize_shot(raw: Any, index: int) -> tuple[dict[str, Any], list[dict[str,
     if isinstance(negative, str) and negative.strip():
         shot["prompt_neg"] = negative.strip()[:MAX_SHOT_PROMPT]
 
+    chain_raw = raw.get("chain")
+    if isinstance(chain_raw, bool):
+        shot["chain"] = chain_raw
+    elif str(chain_raw).strip().lower() in {"true", "on", "1"}:
+        shot["chain"] = True
+
+    first_raw = raw["firstFrame"] if "firstFrame" in raw else raw.get("first_frame")
+    if first_raw is not None:
+        first = _prev_keyframe(first_raw)
+        if first == "prev":
+            shot["firstFrame"] = "prev"
+        elif first:
+            issues.append(
+                make_issue(
+                    "SHOT_KEYFRAME_INVALID",
+                    30,
+                    "warn",
+                    f"第 {index} 镜的 firstFrame 只支持 prev / none，已忽略 {first!r}",
+                    field=f"storyboard.shots.{index - 1}.firstFrame",
+                )
+            )
+    last_raw = raw["lastFrame"] if "lastFrame" in raw else raw.get("last_frame")
+    if last_raw is not None:
+        last = _prev_keyframe(last_raw)
+        if last == "prev":
+            shot["lastFrame"] = "prev"
+        elif last:
+            issues.append(
+                make_issue(
+                    "SHOT_KEYFRAME_INVALID",
+                    30,
+                    "warn",
+                    f"第 {index} 镜的 lastFrame 只支持 prev / none，已忽略 {last!r}",
+                    field=f"storyboard.shots.{index - 1}.lastFrame",
+                )
+            )
+
+    refs = _shot_refs(raw.get("refs", raw.get("ref")), index, issues)
+    if refs:
+        shot["refs"] = refs
+    refmods = _shot_refmods(raw.get("refmods", raw.get("refmod")))
+    if refmods:
+        shot["refmods"] = refmods
+
+    cfg = _safe_float(raw.get("cfg"))
+    if cfg is not None:
+        if 0.0 <= cfg <= 100.0:
+            shot["cfg"] = cfg
+        else:
+            issues.append(
+                make_issue(
+                    "SHOT_CFG_INVALID",
+                    30,
+                    "block",
+                    f"第 {index} 镜的 cfg 超出 0–100",
+                    field=f"storyboard.shots.{index - 1}.cfg",
+                )
+            )
+
     dropped = sorted(
         str(key) for key, value in raw.items() if key not in SHOT_KEYS and value not in (None, "", [], {})
     )
@@ -523,16 +779,16 @@ def normalize_shot(raw: Any, index: int) -> tuple[dict[str, Any], list[dict[str,
                 "SHOT_FIELD_DROPPED",
                 30,
                 "info",
-                f"第 {index} 镜的字段 {', '.join(dropped)} 不被当前引擎支持，已忽略",
+                f"第 {index} 镜的字段 {', '.join(dropped)} 不被引擎支持，已忽略",
                 field=f"storyboard.shots.{index - 1}",
-                hint="引擎只接受 prompt / frames / seconds / seed / prompt_neg；镜头之间当前不做首尾帧串接。",
+                hint="引擎接受 prompt / frames / seconds / seed / prompt_neg；0.5.22 还接受 chain / ref / refmod / first_frame / last_frame / cfg。",
             )
         )
     return shot, issues
 
 
-def storyboard_payload(shots: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Sanitized shot array for ``--shots``, plus the issues produced on the way."""
+def normalize_shots(shots: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """App-level shot sanitizer; keeps 0.5.22 fields for later argv gating."""
     if not isinstance(shots, list):
         return [], []
     result: list[dict[str, Any]] = []
@@ -541,6 +797,67 @@ def storyboard_payload(shots: Any) -> tuple[list[dict[str, Any]], list[dict[str,
         shot, shot_issues = normalize_shot(raw, index)
         result.append(shot)
         issues.extend(shot_issues)
+    return result, issues
+
+
+def _engine_shot(shot: dict[str, Any], index: int, *, supports_chain: bool) -> dict[str, Any]:
+    """Select the fields this engine's ``--shots`` actually reads."""
+    out = {key: shot[key] for key in _SHOT_ENGINE_KEYS if key in shot}
+    if not supports_chain:
+        return out
+    # From shot 2 on, 0.5.22 defaults ``chain`` to true. Write the value
+    # explicitly so old boards keep rendering independent shots.
+    if index > 1:
+        out["chain"] = bool(shot.get("chain"))
+    refs = shot.get("refs") or []
+    if refs:
+        out["ref"] = [format_ref(ref) for ref in refs]
+    refmods = shot.get("refmods") or []
+    if refmods:
+        out["refmod"] = [format_refmod(item) for item in refmods]
+    # ``chain`` already carries the "previous last frame" instruction; emitting
+    # both would make the engine's behaviour depend on field order.
+    if not out.get("chain"):
+        if shot.get("firstFrame") == "prev":
+            out["first_frame"] = "prev"
+        if shot.get("lastFrame") == "prev":
+            out["last_frame"] = "prev"
+    if shot.get("cfg") is not None:
+        out["cfg"] = shot["cfg"]
+    return out
+
+
+def storyboard_payload(
+    shots: Any, *, engine_version: str | None = None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Shot array for ``--shots``, gated to what the engine actually reads.
+
+    ``engine_version=None`` keeps the pre-0.5.22 shape (the five legacy keys),
+    which is what the existing tests and old boards expect. Callers that know
+    the active engine must pass it so 0.5.22 gets ``chain: false`` by default.
+    """
+    normalized, issues = normalize_shots(shots)
+    supports = storyboard_supports_chain(engine_version)
+    result: list[dict[str, Any]] = []
+    for index, shot in enumerate(normalized, start=1):
+        result.append(_engine_shot(shot, index, supports_chain=supports))
+        if supports:
+            continue
+        used = [
+            key
+            for key in ("chain", "firstFrame", "lastFrame", "refs", "refmods", "cfg")
+            if shot.get(key) not in (None, False, "", [], {})
+        ]
+        if used:
+            issues.append(
+                make_issue(
+                    "SHOT_FIELD_DROPPED",
+                    30,
+                    "info",
+                    f"第 {index} 镜的字段 {', '.join(used)} 需要 tela 0.5.22+，当前引擎会忽略",
+                    field=f"storyboard.shots.{index - 1}",
+                )
+            )
     return result, issues
 
 
@@ -581,6 +898,19 @@ def preview_command(
     job_dir: str = "<jobDir>",
     models_root: str | Path | None = None,
 ) -> dict[str, Any]:
+    # A replay carries its whole spec inside ``--from``; there is no prompt or
+    # refmod target to synthesize.
+    if str(spec.get("mode") or "") == "replay":
+        out_path = default_output_path(spec)
+        argv = [engine_exe, *build_replay_args(spec, output_path=out_path)]
+        return {
+            "argv": argv,
+            "display": format_command_line(argv),
+            "ps1": format_ps1(argv),
+            "bat": format_bat(argv),
+            "promptPath": "",
+            "outputPath": out_path or "",
+        }
     # A RefMod build is not a render: no prompt file, and ``-o`` must be the
     # absolute ``refmods/<name>.safetensors`` target. Without a model root (some
     # tests) show the same layout with a placeholder instead of an empty path.

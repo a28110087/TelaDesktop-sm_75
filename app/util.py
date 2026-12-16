@@ -175,6 +175,24 @@ def version_key(version: str) -> tuple[int, int, int]:
     return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
 
 
+def cuda_key(text: str) -> tuple[int, int, int]:
+    """Comparable tuple for driver/CUDA versions such as ``12.8`` or ``13.4.1``.
+
+    ``version_key`` requires all three components, so two-part CUDA strings
+    (everything ``max_cuda_for_driver`` produces) collapse to ``(0, 0, 0)`` and
+    every comparison comes out equal. Use this helper for driver ceilings and
+    toolkit versions instead.
+    """
+    parts = re.findall(r"\d+", str(text or ""))
+    if not parts:
+        return (0, 0, 0)
+    return (
+        int(parts[0]),
+        int(parts[1]) if len(parts) > 1 else 0,
+        int(parts[2]) if len(parts) > 2 else 0,
+    )
+
+
 def directory_size(path: Path) -> int:
     """Recursive size; junction/symlink directories are not followed."""
     total = 0

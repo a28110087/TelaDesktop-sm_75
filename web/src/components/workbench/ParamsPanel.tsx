@@ -15,7 +15,8 @@ import {
   Zap,
 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { api } from "../../lib/api";
+import { api, ApiError } from "../../lib/api";
+import { compareVersion } from "../../lib/format";
 import type { ModelEntry, Spec } from "../../lib/types";
 import {
   ASPECTS,
@@ -31,11 +32,26 @@ import {
   isFrameGridValid,
 } from "../../lib/spec";
 import { useWorkbench } from "../../stores/workbench";
+import { toast } from "../../stores/toasts";
 import { PathPicker } from "../PathPicker";
 import { Badge, Button, IconButton, Input, Select, Switch, Tooltip } from "../ui";
 
 const QUANT_PARTS = ["dit", "attn", "attn-dense", "attn-sparse", "vae-video-enc", "vae-video-dec", "text"] as const;
-const QUANT_VALUES = ["", "w4a8", "w4a4", "nvfp4", "nvfp4a8", "int8", "bf16"];
+// Each part takes a different value set; offering "w4a4" for a VAE (or "fp16"
+// for the DiT) only produces an engine-side argument error.
+const QUANT_OPTIONS: Record<(typeof QUANT_PARTS)[number], string[]> = {
+  dit: ["", "int8", "w4a8", "w4a4", "nvfp4", "nvfp4a8", "bf16"],
+  attn: ["", "fp8", "fp4", "int8"],
+  "attn-dense": ["", "f16", "fp8", "fp4", "int8"],
+  "attn-sparse": ["", "fp8", "fp4", "int8"],
+  "vae-video-enc": ["", "int8", "fp16"],
+  "vae-video-dec": ["", "int8", "int8:bf16", "int4", "fp16"],
+  // `int4` is deliberately absent: 0.5.22 routes it to the prebuilt W4A8
+  // checkpoint, so the explicit names are the only honest choices.
+  text: ["", "auto", "int8", "w4a8", "w4a16", "nvfp4", "nvfp4a8", "bf16"],
+};
+// `text=w4a16` is new in 0.5.22; older engines reject it as an unknown type.
+const W4A16_MIN_ENGINE = "0.5.22";
 const SAMPLERS = ["lcm", "euler", "piflow"];
 const PIX_FMTS = ["yuv420p", "yuv444p", "rgb24"];
 const AUDIO_MODES = [
@@ -64,6 +80,26 @@ export function ParamsPanel({
 }) {
   const modelsQuery = useQuery({ queryKey: ["models"], queryFn: api.models, staleTime: 10_000 });
   const refmodsQuery = useQuery({ queryKey: ["refmods"], queryFn: api.refmods, staleTime: 5_000 });
+  // Precision choices follow the active engine: `text=w4a16` only exists from
+  // 0.5.22, and picking it on an older build fails at argument parsing.
+  const capabilitiesQuery = useQuery({
+    queryKey: ["capabilities", "active"],
+    queryFn: () => api.capabilities(),
+    staleTime: 60_000,
+  });
+  const caps = capabilitiesQuery.data?.capabilities;
+  // Prefer the probed help text: a build can report 0.5.22 without listing
+  // `text=w4a16` (custom/forked build), and older caches have no field yet.
+  const supportsW4a16 = caps?.textQuant
+    ? caps.textQuant.includes("w4a16")
+    : compareVersion(caps?.version, W4A16_MIN_ENGINE) >= 0;
+  // Unknown capabilities (still loading) show the controls; once the probe
+  // lands, an older engine hides the ones it would reject.
+  const supportsGuidance = !caps || (caps.flags ?? []).includes("--guidance");
+  const supportsSlg = !caps || (caps.flags ?? []).includes("--slg");
+  const supportsDials = !caps || (caps.flags ?? []).includes("--dial");
+  const supportsExtend = !caps || (caps.flags ?? []).includes("--extend");
+  const dialOptions = modelsQuery.data?.models.dials ?? [];
   // "加速与显存" starts expanded: it holds the knobs users reach for first
   // (vram-budget, cuda-graph, ref-cache) plus audio and long-video window
   // settings. "专家模式" stays collapsed — it is raw key=value overrides.
@@ -178,6 +214,37 @@ export function ParamsPanel({
     patch((draft) => {
       draft.accel = { ...draft.accel, [key]: value };
     });
+
+  const EXTEND_FILTERS = [{ label: "视频 / 音频", pattern: "*.mp4;*.mov;*.mkv;*.webm;*.wav;*.mp3;*.flac" }];
+
+  const chooseExtend = async (index: number) => {
+    try {
+      const result = await api.pick({ kind: "file", title: "选择续写源", filters: EXTEND_FILTERS });
+      const path = result.paths[0];
+      if (!path) return;
+      patch((draft) => {
+        draft.extend = [...(draft.extend ?? [])];
+        draft.extend[index] = { ...draft.extend[index], path };
+      });
+    } catch (err) {
+      toast.error("无法选择续写源", err instanceof ApiError ? err.message : String(err));
+    }
+  };
+
+  const addExtend = async () => {
+    try {
+      const result = await api.pick({ kind: "file", title: "选择续写源", filters: EXTEND_FILTERS });
+      const path = result.paths[0];
+      if (!path) return;
+      // Seed with the picked path, not an empty row: normalize drops entries
+      // without a path, which made the row flash and disappear on first click.
+      patch((draft) => {
+        draft.extend = [...(draft.extend ?? []), { path }];
+      });
+    } catch (err) {
+      toast.error("无法选择续写源", err instanceof ApiError ? err.message : String(err));
+    }
+  };
 
   const setMemory = (key: string, value: unknown) =>
     patch((draft) => {
@@ -758,6 +825,17 @@ export function ParamsPanel({
                 </Select>
               </div>
             </label>
+            <label className="field" data-field="output.metadata">
+              <span className="field-label">渲染元数据</span>
+              <Select
+                value={spec.output.metadata ?? "embed"}
+                onChange={(event) => setOutput("metadata", event.target.value)}
+              >
+                <option value="embed">写入（支持 1:1 复现）</option>
+                <option value="none">不写入（干净输出）</option>
+              </Select>
+              <span className="field-hint">写入后可在作品库「载入内嵌参数」或「1:1 回放」。</span>
+            </label>
           </div>
 
           <div className="field" data-field="output.dir">
@@ -779,18 +857,29 @@ export function ParamsPanel({
         </header>
         <div className="wb-card-body">
           <div className="quant-grid">
-            {QUANT_PARTS.map((part) => (
-              <label key={part} className="field" data-field={`quant.${part}`}>
-                <span className="field-label mono">{part}</span>
-                <Select value={spec.quant[part] ?? ""} onChange={(event) => setQuant(part, event.target.value)}>
-                  {QUANT_VALUES.map((value) => (
-                    <option key={value || "default"} value={value}>
-                      {value || "默认"}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-            ))}
+            {QUANT_PARTS.map((part) => {
+              const current = spec.quant[part] ?? "";
+              const options = QUANT_OPTIONS[part].filter((value) => value !== "w4a16" || supportsW4a16);
+              // Keep a value from an old draft (or an older engine) visible
+              // instead of rendering a blank select while still submitting it.
+              const values = current && !options.includes(current) ? [...options, current] : options;
+              return (
+                <label key={part} className="field" data-field={`quant.${part}`}>
+                  <span className="field-label mono">{part}</span>
+                  <Select value={current} onChange={(event) => setQuant(part, event.target.value)}>
+                    {values.map((value) => (
+                      <option key={value || "default"} value={value}>
+                        {value
+                          ? options.includes(value)
+                            ? value
+                            : `${value}（当前）`
+                          : "默认"}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -914,6 +1003,225 @@ export function ParamsPanel({
         </header>
         {showExpert && (
           <div className="wb-card-body">
+            {supportsExtend && (
+              <div className="field" data-field="extend">
+                <span className="field-label">续写（--extend）</span>
+                {(spec.extend ?? []).map((item, index) => (
+                  <div className="row gap-2 wrap" key={`extend-${index}`}>
+                    <Input
+                      value={item.path}
+                      placeholder="源视频 / 音频路径"
+                      onChange={(event) =>
+                        patch((draft) => {
+                          draft.extend = [...(draft.extend ?? [])];
+                          draft.extend[index] = { ...draft.extend[index], path: event.target.value };
+                        })
+                      }
+                      spellCheck={false}
+                    />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => void chooseExtend(index)}
+                    >
+                      选择
+                    </Button>
+                    <Input
+                      type="number"
+                      min={1}
+                      placeholder="帧数（可空）"
+                      value={item.frames ?? ""}
+                      onChange={(event) => {
+                        const raw = event.target.value.trim();
+                        patch((draft) => {
+                          draft.extend = [...(draft.extend ?? [])];
+                          draft.extend[index] = { ...draft.extend[index] };
+                          if (!raw) delete draft.extend[index].frames;
+                          else draft.extend[index].frames = Number(raw);
+                        });
+                      }}
+                    />
+                    <Input
+                      type="number"
+                      min={-1}
+                      placeholder="at（0）"
+                      value={item.at ?? ""}
+                      onChange={(event) => {
+                        const raw = event.target.value.trim();
+                        patch((draft) => {
+                          draft.extend = [...(draft.extend ?? [])];
+                          draft.extend[index] = { ...draft.extend[index] };
+                          if (!raw) delete draft.extend[index].at;
+                          else draft.extend[index].at = Number(raw);
+                        });
+                      }}
+                    />
+                    <label className="row gap-1 small" title="不复制源片段音轨">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(item.noAudio)}
+                        onChange={(event) =>
+                          patch((draft) => {
+                            draft.extend = [...(draft.extend ?? [])];
+                            draft.extend[index] = {
+                              ...draft.extend[index],
+                              noAudio: event.target.checked || undefined,
+                            };
+                          })
+                        }
+                      />
+                      no-audio
+                    </label>
+                    <label className="row gap-1 small" title="允许任意帧数，跳过锁定边界">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(item.soft)}
+                        onChange={(event) =>
+                          patch((draft) => {
+                            draft.extend = [...(draft.extend ?? [])];
+                            draft.extend[index] = {
+                              ...draft.extend[index],
+                              soft: event.target.checked || undefined,
+                            };
+                          })
+                        }
+                      />
+                      soft
+                    </label>
+                    <IconButton
+                      label="移除续写源"
+                      onClick={() =>
+                        patch((draft) => {
+                          draft.extend = (draft.extend ?? []).filter((_item, at) => at !== index);
+                        })
+                      }
+                    >
+                      <Trash2 size={13} />
+                    </IconButton>
+                  </div>
+                ))}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<Plus size={12} />}
+                  onClick={() => void addExtend()}
+                >
+                  添加续写源
+                </Button>
+                <Switch
+                  checked={spec.extendFollowSource === true}
+                  onCheckedChange={(value) =>
+                    patch((draft) => {
+                      draft.extendFollowSource = value;
+                    })
+                  }
+                  label="跟随源片段尺寸"
+                  description="勾选后不写 --width / --height / --size，让引擎继承源片段。"
+                />
+              </div>
+            )}
+            {supportsGuidance && (
+              <label className="field" data-field="sampling.guidance">
+                <span className="field-label">guidance</span>
+                <Input
+                  value={spec.sampling.guidance ?? ""}
+                  onChange={(event) => setSampling("guidance", event.target.value)}
+                  placeholder="off / linear / zero-star,tcfg,norm=1.0"
+                  spellCheck={false}
+                />
+                <span className="field-hint">非 off / linear 时要求 cfg &gt; 1.0。</span>
+              </label>
+            )}
+            {supportsSlg && (
+              <label className="field" data-field="sampling.slg">
+                <span className="field-label">slg</span>
+                <Input
+                  value={spec.sampling.slg ?? ""}
+                  onChange={(event) => setSampling("slg", event.target.value)}
+                  placeholder="off / 7..9:scale=3.0"
+                  spellCheck={false}
+                />
+                <span className="field-hint">块索引 0..49，可带 scale / range / rescale。</span>
+              </label>
+            )}
+            {supportsDials && (
+              <div className="field" data-field="dials">
+                <span className="field-label">dials（steering vectors）</span>
+                <datalist id="dial-options">
+                  {dialOptions.map((dial) => (
+                    <option key={dial.path} value={dial.name} />
+                  ))}
+                </datalist>
+                {(spec.dials ?? []).map((dial, index) => (
+                  <div className="row gap-2" key={`dial-${index}`}>
+                    <Input
+                      value={dial.ref}
+                      list="dial-options"
+                      placeholder="name / path"
+                      onChange={(event) =>
+                        patch((draft) => {
+                          draft.dials = [...(draft.dials ?? [])];
+                          draft.dials[index] = { ...draft.dials[index], ref: event.target.value };
+                        })
+                      }
+                      spellCheck={false}
+                    />
+                    <Input
+                      type="number"
+                      step="0.1"
+                      min={0}
+                      max={10}
+                      value={dial.strength ?? ""}
+                      placeholder="1.0"
+                      onChange={(event) => {
+                        const raw = event.target.value.trim();
+                        patch((draft) => {
+                          draft.dials = [...(draft.dials ?? [])];
+                          draft.dials[index] = { ...draft.dials[index] };
+                          if (!raw || !Number.isFinite(Number(raw))) delete draft.dials[index].strength;
+                          else draft.dials[index].strength = Number(raw);
+                        });
+                      }}
+                    />
+                    <label className="row gap-1 small" title="正交化其他 dial">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(dial.hold)}
+                        onChange={(event) =>
+                          patch((draft) => {
+                            draft.dials = [...(draft.dials ?? [])];
+                            draft.dials[index] = { ...draft.dials[index], hold: event.target.checked || undefined };
+                          })
+                        }
+                      />
+                      hold
+                    </label>
+                    <IconButton
+                      label="移除 dial"
+                      onClick={() =>
+                        patch((draft) => {
+                          draft.dials = (draft.dials ?? []).filter((_item, at) => at !== index);
+                        })
+                      }
+                    >
+                      <Trash2 size={13} />
+                    </IconButton>
+                  </div>
+                ))}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<Plus size={12} />}
+                  onClick={() =>
+                    patch((draft) => {
+                      draft.dials = [...(draft.dials ?? []), { ref: "" }];
+                    })
+                  }
+                >
+                  添加 dial
+                </Button>
+              </div>
+            )}
             <label className="field" data-field="advanced.extraArgs">
               <span className="field-label">附加参数（每行一个）</span>
               <textarea

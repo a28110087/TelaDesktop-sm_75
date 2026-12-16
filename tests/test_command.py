@@ -9,10 +9,12 @@ from app.command import (
     format_command_line,
     format_lora,
     format_mask,
+    format_extend,
+    format_ref,
     format_refmod,
     preview_command,
 )
-from app.spec import prepare_spec
+from app.spec import default_spec, prepare_spec
 
 
 def test_ref2va_golden_argv() -> None:
@@ -139,6 +141,118 @@ def test_malformed_mask_survives_end_to_end() -> None:
     )
     args = build_args(spec, prompt_path="p")
     assert args[args.index("--mask") + 1] == "m.png"
+
+
+def test_guidance_slg_and_dials_are_serialized() -> None:
+    spec, _ = prepare_spec(
+        {
+            "mode": "t2v",
+            "sampling": {"guidance": "zero-star,tcfg,norm=1.0", "slg": "7..9:scale=3.0"},
+            "dials": [
+                {"ref": "smile", "strength": 1.5},
+                {"ref": "D:/dials/pose.safetensors", "hold": True},
+            ],
+        }
+    )
+    args = build_spec_args(spec, prompt_path="D:/job/prompt.txt")
+    assert args[args.index("--guidance") + 1] == "zero-star,tcfg,norm=1.0"
+    assert args[args.index("--slg") + 1] == "7..9:scale=3.0"
+    assert [args[index + 1] for index, item in enumerate(args) if item == "--dial"] == [
+        "smile:1.5",
+        "D:/dials/pose.safetensors:1:hold",
+    ]
+
+
+def test_replay_argv_is_only_from_and_output() -> None:
+    spec, _ = prepare_spec(
+        {
+            "mode": "replay",
+            "replay": {"from": "D:/out/source.mp4"},
+            "output": {"dir": "D:/out", "name": "copy.mp4", "metadata": "none"},
+        }
+    )
+
+    args = build_spec_args(spec, prompt_path=None, output_path="D:/out/copy.mp4")
+
+    assert args == ["render", "--from", "D:/out/source.mp4", "-o", "D:/out/copy.mp4"]
+
+
+def test_metadata_none_is_explicit_but_embed_is_omitted() -> None:
+    spec, _ = prepare_spec({"mode": "t2v", "output": {"metadata": "none"}})
+    args = build_spec_args(spec, prompt_path="D:/job/prompt.txt", output_path="D:/out/a.mp4")
+    assert args[args.index("--metadata") + 1] == "none"
+
+    embed, _ = prepare_spec({"mode": "t2v", "output": {"metadata": "embed"}})
+    args = build_spec_args(embed, prompt_path="D:/job/prompt.txt", output_path="D:/out/a.mp4")
+    assert "--metadata" not in args
+
+
+def test_format_extend_locked_and_soft_modifiers() -> None:
+    assert format_extend({"path": "intro.mp4", "frames": 39}) == "intro.mp4:39"
+    assert format_extend({"path": "intro.mp4", "frames": 39, "at": -1, "noAudio": True, "soft": True}) == (
+        "intro.mp4:39:at=-1:no-audio:soft"
+    )
+    assert format_extend({"path": "intro.mp4"}) == "intro.mp4"
+
+
+def test_extend_argv_and_follow_source() -> None:
+    spec, _ = prepare_spec(
+        {
+            "mode": "t2v",
+            "extend": [{"path": "D:/clips/intro.mp4", "frames": 39}],
+            "extendFollowSource": True,
+        }
+    )
+    args = build_args(spec, prompt_path="D:/job/prompt.txt", output_path="D:/out/next.mp4")
+    assert args[args.index("--extend") + 1] == "D:/clips/intro.mp4:39"
+    assert "--width" not in args and "--height" not in args and "--size" not in args
+    assert "--frames" in args
+
+
+def test_dub_defaults_to_25_steps_and_serializes_lora() -> None:
+    default = default_spec("dub")
+    assert default["sampling"]["steps"] == 25
+    assert default["audio"]["mode"] == "generate"
+
+    spec, _ = prepare_spec(
+        {
+            "mode": "dub",
+            "dub": {"source": "D:/clips/source.mp4"},
+            "model": {
+                "checkpoint": "h3.safetensors",
+                "loras": [{"path": "D:/loras/voice.safetensors", "strength": 0.8, "mode": "fold"}],
+            },
+            "prompt": {"text": "rain"},
+        }
+    )
+    args = build_args(spec, prompt_path="D:/job/prompt.txt", output_path="D:/out/dub.mp4")
+    assert args[args.index("--lora") + 1] == "D:/loras/voice.safetensors:0.8:fold"
+    assert args[args.index("--steps") + 1] == "25"
+
+
+def test_dub_argv_omits_geometry_and_frames() -> None:
+    spec, _ = prepare_spec(
+        {
+            "mode": "dub",
+            "dub": {"source": "D:/clips/source.mp4"},
+            "model": {"checkpoint": "h3.safetensors"},
+            "prompt": {"text": "rain on a tin roof"},
+            "output": {"format": "wav", "dir": "D:/out", "name": "dub.wav"},
+            "audio": {"mode": "generate"},
+        }
+    )
+    args = build_args(spec, prompt_path="D:/job/prompt.txt", output_path="D:/out/dub.wav")
+    assert args[args.index("--dub") + 1] == "D:/clips/source.mp4"
+    assert "--frames" not in args
+    assert "--width" not in args and "--height" not in args and "--size" not in args
+    assert args[args.index("--audio") + 1] == "generate"
+    assert args[-2:] == ["-o", "D:/out/dub.wav"]
+
+
+def test_format_ref_prompt_only_modifier() -> None:
+    assert format_ref({"path": "a.png", "promptOnly": True}) == "a.png:prompt"
+    assert format_ref({"path": "a.png", "sizeExpr": "0.92mp", "promptOnly": True}) == "a.png:0.92mp:prompt"
+    assert format_ref({"path": "a.png", "sizeExpr": "0.92mp"}) == "a.png:0.92mp"
 
 
 def test_format_refmod_invalid_copies_falls_back() -> None:
@@ -347,6 +461,68 @@ def test_storyboard_payload_keeps_only_engine_fields() -> None:
     assert dropped[0]["message"].startswith("第 1 镜")
     assert "prev" in dropped[0]["message"]
     assert "notes" in dropped[0]["message"]
+
+
+def test_storyboard_payload_v0522_disables_chain_by_default() -> None:
+    """0.5.22 defaults chain to true; an old board must stay independent."""
+    from app.command import storyboard_payload
+
+    shots, issues = storyboard_payload(
+        [{"prompt": "a"}, {"prompt": "b"}], engine_version="0.5.22"
+    )
+
+    assert shots == [{"prompt": "a"}, {"prompt": "b", "chain": False}]
+    assert not [item for item in issues if item["code"] == "SHOT_FIELD_DROPPED"]
+
+
+def test_storyboard_payload_v0522_carries_chain_refs_refmods_and_cfg() -> None:
+    from app.command import storyboard_payload
+
+    shots, issues = storyboard_payload(
+        [
+            {
+                "prompt": "a",
+                "refs": [{"kind": "image", "path": "a.png", "sizeExpr": "0.92mp"}],
+                "refmods": [{"ref": "hero", "strength": 0.8, "copies": 2}],
+                "cfg": 3.5,
+            },
+            {"prompt": "b", "chain": True, "firstFrame": "prev"},
+        ],
+        engine_version="0.5.22",
+    )
+
+    assert shots[0]["ref"] == ["a.png:0.92mp"]
+    assert shots[0]["refmod"] == ["hero:0.8:2"]
+    assert shots[0]["cfg"] == 3.5
+    # ``chain`` wins over first_frame; emitting both is ambiguous.
+    assert shots[1] == {"prompt": "b", "chain": True}
+    assert not issues
+
+
+def test_storyboard_payload_old_engine_drops_v0522_fields() -> None:
+    from app.command import storyboard_payload
+
+    shots, issues = storyboard_payload(
+        [{"prompt": "a"}, {"prompt": "b", "chain": True, "refs": ["a.png"]}],
+        engine_version="0.5.18",
+    )
+
+    assert shots == [{"prompt": "a"}, {"prompt": "b"}]
+    dropped = [item for item in issues if item["code"] == "SHOT_FIELD_DROPPED"]
+    assert dropped and "chain" in dropped[0]["message"]
+    assert "refs" in dropped[0]["message"]
+
+
+def test_normalize_shots_keeps_v0522_fields_for_storage() -> None:
+    from app.command import normalize_shots
+
+    shots, _issues = normalize_shots(
+        [{"prompt": "a", "chain": True, "firstFrame": "prev", "refs": [{"kind": "video", "path": "v.mp4"}]}]
+    )
+
+    assert shots[0]["chain"] is True
+    assert shots[0]["firstFrame"] == "prev"
+    assert shots[0]["refs"] == [{"kind": "video", "path": "v.mp4"}]
 
 
 def test_storyboard_payload_prefers_frames_over_seconds() -> None:

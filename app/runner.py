@@ -33,6 +33,7 @@ from . import power
 from .command import (
     build_args,
     build_refmod_args,
+    build_replay_args,
     build_storyboard_args,
     default_output_path,
     format_command_line,
@@ -77,6 +78,7 @@ ARTIFACT_EXTS = {
     ".webp",
     ".wav",
     ".flac",
+    ".mp3",
     # A RefMod build's only product is the safetensors file.
     ".safetensors",
 }
@@ -282,6 +284,7 @@ class JobRunner:
         runtime_spec = aliases.spec if aliases else prepared
         run_output = aliases.output if aliases else output_path
         is_storyboard = str(runtime_spec.get("mode") or "") == "storyboard"
+        is_replay = str(runtime_spec.get("mode") or "") == "replay"
         shots_path = root / "assets" / "storyboard.json"
         # Everything below runs after ``store.create`` and the alias plan. A
         # failure here must undo both, exactly like the refusal branch below:
@@ -290,8 +293,15 @@ class JobRunner:
         # exists, so ``<scratch>/<job_id>`` would leak forever.
         try:
             if is_storyboard:
+                engine = self._engine_provider() or {}
+                engine_version = str(
+                    engine.get("version")
+                    or (runtime_spec.get("engine") or {}).get("version")
+                    or ""
+                )
                 shots, shot_issues = storyboard_payload(
-                    (runtime_spec.get("storyboard") or {}).get("shots")
+                    (runtime_spec.get("storyboard") or {}).get("shots"),
+                    engine_version=engine_version,
                 )
                 blockers = [item for item in shot_issues if item.get("level") == "block"]
                 if not shots or blockers:
@@ -320,6 +330,11 @@ class JobRunner:
                     runtime_spec,
                     output_path=run_output or output_path or "",
                 )]
+            elif is_replay:
+                argv = ["tela.exe", *build_replay_args(
+                    runtime_spec,
+                    output_path=run_output or output_path,
+                )]
             else:
                 argv = ["tela.exe", *build_args(
                     runtime_spec,
@@ -343,6 +358,8 @@ class JobRunner:
                     prepared,
                     output_path=output_path or "",
                 )]
+            elif is_replay:
+                shown = ["tela.exe", *build_replay_args(prepared, output_path=output_path)]
             else:
                 shown = ["tela.exe", *build_args(
                     prepared,
@@ -1026,7 +1043,7 @@ class JobRunner:
                 kind = "file"
             elif suffix in {".mp4", ".mov", ".mkv", ".webm"}:
                 kind = "video"
-            elif suffix in {".wav", ".flac"}:
+            elif suffix in {".wav", ".flac", ".mp3"}:
                 kind = "audio"
             else:
                 kind = "image"

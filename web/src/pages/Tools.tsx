@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Clapperboard, Layers, Lock, Paintbrush, Trash2, Wand2, Wrench } from "lucide-react";
+import { Clapperboard, Layers, Lock, Mic, Paintbrush, Trash2, Wand2, Wrench } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { storyboardHash } from "../lib/router";
@@ -25,7 +25,7 @@ import {
  * pretend a planned tool is available.
  */
 export function ToolsPage({ onNavigate }: { onNavigate: (hash: string) => void }) {
-  usePageMeta("创作工具", "故事板、提示词助手与 RefMod 构建");
+  usePageMeta("创作工具", "故事板、提示词助手、RefMod 与配音");
   const queryClient = useQueryClient();
   const boardsQuery = useStoryboards();
   const [pendingDelete, setPendingDelete] = useState<StoryboardSummary | null>(null);
@@ -107,6 +107,22 @@ export function ToolsPage({ onNavigate }: { onNavigate: (hash: string) => void }
             </p>
             <Button variant="secondary" size="sm" onClick={() => onNavigate("#/tools/refmod")}>
               打开构建器
+            </Button>
+          </CardBody>
+        </Card>
+
+        <Card className="tool-card">
+          <CardBody>
+            <div className="row gap-2">
+              <Mic size={18} />
+              <h3>配音</h3>
+              <Badge tone="success">可用</Badge>
+            </div>
+            <p className="muted small">
+              输入一段已有视频和提示词，只重新生成音频并重封装；画面不重绘，mp4 直接复制视频轨。
+            </p>
+            <Button variant="secondary" size="sm" onClick={() => onNavigate("#/tools/dub")}>
+              打开配音
             </Button>
           </CardBody>
         </Card>

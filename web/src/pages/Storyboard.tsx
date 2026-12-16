@@ -33,6 +33,7 @@ import { AudioCard } from "../components/storyboard/AudioCard";
 import { RenderCard } from "../components/storyboard/RenderCard";
 import { MAX_SHOTS, ShotList } from "../components/storyboard/ShotList";
 import { StoryboardBar } from "../components/storyboard/StoryboardBar";
+import { compareVersion } from "../lib/format";
 import { Timeline } from "../components/storyboard/Timeline";
 
 const AUTOSAVE_MS = 800;
@@ -130,6 +131,11 @@ export function StoryboardPage({
   // that build (and while the version is unknown) instead of claiming it about
   // a version it was never tested against.
   const showShotsCodepageNote = !engineVersion || engineVersion.startsWith("0.5.18");
+  // Per-shot chain/refs and cfg arrived with 0.5.22's --shots schema. Keep the
+  // controls hidden on older engines instead of offering fields that get
+  // dropped before the engine sees them.
+  const supportsChain = compareVersion(engineVersion, "0.5.22") >= 0;
+  const supportsPromptRefs = compareVersion(engineVersion, "0.5.20") >= 0;
 
   const [boardId, setBoardId] = useState(initialId);
   const [title, setTitle] = useState(DEFAULT_TITLE);
@@ -744,7 +750,8 @@ export function StoryboardPage({
           <Timeline shots={shots} globalFrames={globalFrames} />
 
           <p className="muted small">
-            当前引擎（{engineLabel}）对每个镜头<strong>独立生成，不做首尾帧串接</strong>；没有写自己时长的镜头使用全局{" "}
+            当前引擎（{engineLabel}）下每个镜头<strong>默认独立生成</strong>
+            {supportsChain ? "；可在镜头卡片勾选「与上一镜衔接」，用上一镜末帧作为本镜首帧" : "，不做首尾帧串接"}；没有写自己时长的镜头使用全局{" "}
             <code className="mono">{globalFrames}</code> 帧，底部总帧是按镜头求和后的估算，不是引擎自报的总量。右侧的
             <strong>全局参考</strong>是可选的，添加后会作为 <code className="mono">--ref</code> 附加到整板命令，每个镜头共用同一组参考。导出的{" "}
             <code className="mono">storyboard.json</code> 是裸镜头数组，可直接用于{" "}
@@ -783,6 +790,7 @@ export function StoryboardPage({
               globalFrames={globalFrames}
               onChange={setShots}
               maxShots={maxShots}
+              supportsChain={supportsChain}
             />
             {/* Blocking issues used to be a bare count in the footer: no text, no
                 rule code and no route to the field that caused them. Kept absent
@@ -820,6 +828,7 @@ export function StoryboardPage({
               pickTitle="添加全局参考"
               emptyHint="可选：全板共用的人物 / 道具 / 场景参考。添加后每个镜头都会带上同一组 --ref。"
               note="图片顺序即 <Picture 1..N>（视频用 <Video 1..K>、音频用 <Audio 1..N>）；这些参考会作为全局 --ref 追加到整板渲染。"
+              promptRefs={supportsPromptRefs}
             />
 
             <RenderCard spec={spec} onChange={setSpec} />

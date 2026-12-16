@@ -78,6 +78,7 @@ export function AssetSlots({
   emptyHint,
   note,
   frames = ["firstFrame", "lastFrame"],
+  promptRefs = false,
 }: {
   spec: Spec;
   onChange: (spec: Spec) => void;
@@ -112,6 +113,8 @@ export function AssetSlots({
    * only accept one of them; the workbench keeps the default (both).
    */
   frames?: ("firstFrame" | "lastFrame")[];
+  /** tela 0.5.20+: show the per-ref `:prompt` (prompt-encoder only) toggle. */
+  promptRefs?: boolean;
 }) {
   const [probes, setProbes] = useState<Record<string, AssetProbe>>({});
   const [busy, setBusy] = useState(false);
@@ -313,6 +316,19 @@ export function AssetSlots({
     onChange({ ...spec, refs: next });
   };
 
+  const setPromptOnly = (index: number, value: boolean) => {
+    const next = refs.map((ref, position) => {
+      if (position !== index) return ref;
+      if (!value) {
+        const copy = { ...ref };
+        delete copy.promptOnly;
+        return copy;
+      }
+      return { ...ref, promptOnly: true };
+    });
+    onChange({ ...spec, refs: next });
+  };
+
   const renderThumb = (path: string, kind: "image" | "video" | "audio") => {
     const probe = probes[path];
     if (kind === "image" && probe?.exists) {
@@ -475,6 +491,21 @@ export function AssetSlots({
                       )}
                     </span>
                   </span>
+                  {promptRefs && ref.kind !== "audio" && (
+                    <label
+                      className={clsx("asset-prompt-only", ref.promptOnly && "is-on")}
+                      title="只送进提示词编码器，跳过 VAE / DiT 参考行：省显存、防抄图，但模型看不到这张图的像素。"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(ref.promptOnly)}
+                        onChange={(event) => setPromptOnly(index, event.target.checked)}
+                        disabled={disabled || ref.pinnedIndex !== undefined}
+                        aria-label="仅提示词参考"
+                      />
+                      仅提示词
+                    </label>
+                  )}
                   <Input
                     className="input compact asset-size-input"
                     placeholder="尺寸修饰"

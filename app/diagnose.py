@@ -241,17 +241,19 @@ def diagnose(
         # 0.5.18's second 1113, this one inside ``--shots``: which shot texts
         # blow up depends on the text itself, and ``--prompt`` with the same
         # sentence works fine. Nothing about the output directory is involved,
-        # so it must not fall through to JOB_PATH_UNENCODABLE.
-        if mode == "storyboard":
+        # so it must not fall through to JOB_PATH_UNENCODABLE. 0.5.19 fixed the
+        # UTF-8 handling (#212/#216), so newer engines must not be told to
+        # reword their prompts.
+        if mode == "storyboard" and version_key(engine_version or "") < _SHOTS_CODEPAGE_FIXED_IN:
             return {
                 "code": "JOB_SHOTS_PROMPT_CODEPAGE",
                 "message": "引擎在读取镜头的非 ASCII 提示词时发生编码错误",
                 "detail": detail,
                 "hint": (
-                    "这是 tela 0.5.18 的 --shots 缺陷：同一段中文用 --prompt 传是正常的，"
-                    "但在镜头 JSON 里会因文本内容不同而间歇性地报 Win32 1113。"
-                    "升级引擎到已修复的版本；或把这条故事板拆成单镜、在工作台（#/generate）逐镜渲染；"
-                    "也可以先调整提示词措辞重试（实测同一段文字改几个字就可能通过）。"
+                    "这是 tela 0.5.18 的 --shots 缺陷（0.5.19 起已修复，见 #212/#216）："
+                    "同一段中文用 --prompt 传是正常的，但在镜头 JSON 里会因文本内容不同而"
+                    "间歇性地报 Win32 1113。请升级引擎到 0.5.20 及以后；"
+                    "或把这条故事板拆成单镜、在工作台（#/generate）逐镜渲染。"
                 ),
             }
 
@@ -268,8 +270,11 @@ def diagnose(
 
 
 # 0.5.19 is the first release that ships ``<activeCodePage>UTF-8</activeCodePage>``;
-# #262 removes it again, so 0.5.20+ is not affected.
+# #262 (0.5.20) keeps the manifest but re-encodes the ACP bytes inside the engine,
+# so only 0.5.19 itself is broken.
 _UTF8_MANIFEST_VERSIONS = {(0, 5, 19)}
+# 0.5.19 fixed UTF-8 handling for prompt/shot files (#212/#216).
+_SHOTS_CODEPAGE_FIXED_IN = (0, 5, 19)
 
 
 def _has_utf8_manifest(engine_version: str | None) -> bool:

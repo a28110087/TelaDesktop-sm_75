@@ -9,6 +9,201 @@
 >
 > 追加规则：每次里程碑或版本交付后，把 AGENTS.md §1 里被精简掉的旧条目追加到这里，
 > 新条目按时间倒序或正序都行，但要标日期与版本。
+>
+> **版本归并（2026-12-16）**：`0.11.1` / `0.11.2` / `0.12.0` 是 0.11.0 发布前的内部构建记录，
+> 最终对外只发布 **0.11.0**（引擎升级 tela 0.5.22 的主版本）。下面 0.14–0.16 保留为内部构建
+> 归档，不再作为独立版本发布。
+
+---
+
+## 0.16 内部构建：backlog Task 1–5（最终并入 `0.11.0`）
+
+> `0.11.2` → `0.12.0`：交付后续 backlog 的 Task 1（`:prompt` 参考）、Task 2
+> （RenderSpec 复现 / 回放）、Task 3（guidance / slg / dial）、Task 4（`--extend` 续写）、
+> Task 5（`--dub` 配音）。引擎仍是 tela 0.5.22。
+
+**Task 1：`--ref :prompt`**
+
+- `app/spec.py` 保留 `refs[].promptOnly`；`app/command.py` 的 `format_ref` 输出
+  `path[:size]:prompt`。
+- 素材槽新增「仅提示词」开关（0.5.20+ 显示）；音频、`--pins` 固定槽与 Viggle Remake 在
+  `V32_REF_PROMPT_*` 中阻断。
+
+**Task 2：RenderSpec 复现 / 回放**
+
+- 新增 `app/renderspec.py`：从 PNG `tEXt`、MP4 `comment`、safetensors `__metadata__["tela"]`
+  或 JSON 旁车读取 RenderSpec，并映射回应用 Spec；解析失败返回 issue，不抛 500。
+- `output.metadata` 支持 `embed`（默认，省略 flag）/ `none`（显式 `--metadata none`）。
+- 新端点 `GET /api/library/{id}/renderspec` 与 `POST /api/library/{id}/replay`；作品库新增
+  「载入内嵌参数」与「1:1 回放」。
+- 新增隐藏模式 `replay`：只发 `render --from <成品> -o <新文件>`，不带任何应用默认参数；
+  `V32_REPLAY_SOURCE` 校验源文件。
+
+**Task 3：guidance / slg / dial**
+
+- `sampling.guidance` / `sampling.slg` 与 `dials[]` 进入 Spec；`format_dial` 输出
+  `name[:strength[:hold]]`。
+- 模型扫描新增 `dials/` 与 `loras/dials/`，`/api/models` 返回 `dials` 列表。
+- `V32` 语法/范围/能力门控：guidance 需 cfg > 1.0；slg 块索引 0–49；dial 强度 0–10；
+  旧引擎缺对应 flag 时阻断。
+- 专家模式新增 guidance / slg / dial 编辑器。
+
+**Task 4：`--extend` 外部续写**
+
+- `spec.extend[]`（`path` / `frames` / `at` / `noAudio` / `soft`）与 `extendFollowSource`；
+  `format_extend` 输出 `path[:frames][:at=<idx>][:no-audio][:soft]`。
+- `build_args` 追加可重复 `--extend`；勾选「跟随源片段尺寸」时不写 `--width/--height/--size`。
+- 校验：源文件必须存在；帧数必须落在 `5+17k` / `39+51k`（`soft` 例外）；与 `--dub`、
+  `--window-frames`、`--spectral` 冲突时阻断；旧引擎无 `--extend` 时阻断。
+- 工作台「专家模式」新增续写源列表与跟随尺寸开关。
+
+**Task 5：`--dub` 配音模式**
+
+- 新隐藏模式 `dub`：`MODE_META` 为 `requires: checkpoint/dubSource/prompt`、
+  `inputs: ["dubSource"]`；`build_args` 只发 `--dub <source>`、`--prompt`、模型/采样/音频与
+  `-o`，**不发** `--frames` / `--width` / `--height` / `--size`，让源视频决定画面。
+- `output.format` 支持 `mp4` / `wav` / `flac` / `mp3`；`default_output_path` 按格式选扩展名。
+- 新页面 `#/tools/dub`：单视频、提示词、checkpoint、采样、输出格式/目录/文件名、校验与命令预览；
+  `#/tools` 新卡片入口。
+- 校验：源必须是存在的视频；参考素材/首尾帧/RefMod/`--audio file` 阻断；扩展名不支持或与格式
+  不一致阻断；旧引擎无 `--dub` 阻断。
+- 任务产物收集加入 `.mp3`（`.wav` / `.flac` 已有），作品库按 audio 索引。
+
+**验证与构建**
+
+- `pytest` **1020 passed**（0.12.0 前 1012 + Task 4/5 的 8 条新用例：command 4、spec 1、
+  validate 2、runner 1）；`tsc --noEmit` / `pnpm build` 通过。
+- `build.ps1` 完整流水线：`index-DgqW1ncp.js` 744.01 kB / `index-ChyrkYro.css` 92.89 kB →
+  PyInstaller 45.4 MB → smoke health `0.11.0` → NSIS **22,802,915 B**，
+  SHA256 `0E21F0F39DF3984BCE6C4B4DDACA10FD36B4D51F76290F4A857C4212AAE252B3`。
+- 真机：0.5.22 成品的内嵌 RenderSpec 可读回，`--from --dry-run` 能恢复 prompt / checkpoint /
+  frames；`--dub` dry-run 得到 `frames=0` / `width=0` / `height=0`（源视频决定），`--extend`
+  dry-run 被引擎正确解析。真实出片（`:prompt` / 回放 / 配音 / 续写）尚未跑。
+
+**Task 8 收尾**
+
+- `docs/usage.md` 增加配音、续写、0.12.0 新能力限制与回滚；`docs/api.md` 增加 RenderSpec /
+  replay 端点与 0.12.0 Spec 字段；`AGENTS.md` §7 补 `dubSource` 与隐藏模式、§9 明确 Task 6/7 待办。
+- 版本保持 `0.12.0` 四处一致；`build.ps1` 全流水线通过，`installer.nsi` / `build.ps1` BOM
+  为 `EF BB BF`，发布副本已同步。
+- **Task 6（serve `/v1/videos` 试调）与 Task 7（Ideogram 4.6）未实现，保持待办**，不包含在
+  `0.12.0` 产物中。
+
+---
+
+## 0.15 内部构建：故事板串接与 per-shot 参考（最终并入 `0.11.0`）
+
+> `0.11.1` → `0.11.2`：交付后续 backlog 的 **Task 0**。0.5.22 的 `--shots` 已支持每镜
+> `chain` / `ref` / `refmod` / `first_frame` / `cfg`，且 **`chain` 默认是 `true`**；应用此前不写
+> `chain`，老故事板在 0.5.22 上可能被引擎静默串接。本次先修这个兼容问题，再开放每镜参考。
+
+**应用侧改动**
+
+| 文件 | 改动 |
+| --- | --- |
+| `app/command.py` | `normalize_shots()` 保存 `chain` / `firstFrame` / `lastFrame` / `refs` / `refmods` / `cfg`；`storyboard_payload(..., engine_version=)` 按版本裁剪：0.5.18 仍是旧五键，0.5.22 第 2 镜起显式 `chain:false`（用户勾选才 `true`），并序列化 `ref` / `refmod` / `cfg` |
+| `app/spec.py` | 故事板归一化改用 `normalize_shots`，保存新字段而不是提前丢光 |
+| `app/validate.py` | `V30` 新增：`chain` + `prev` 关键帧冲突（block）、0.5.18 上使用新字段（warn）、本镜 `refs` 参与 `<Picture N>` 编号计算 |
+| `app/runner.py` / `app/server.py` | 写 `--shots` 文件、导出命令脚本时传入活动引擎版本；导入 / 导出故事板保留新字段 |
+| `web/src/components/storyboard/ShotCard.tsx` | 0.5.22+ 显示「与上一镜衔接」、本镜 refs（原生选择框）/ RefMod / cfg；0.5.18 隐藏 |
+| `web/src/pages/Storyboard.tsx` / `ShotList.tsx` / `types.ts` / `styles.css` | 串接状态、类型与样式；页面说明改为「默认独立，可勾选衔接」 |
+
+**真机验证（0.5.22 / cu134 / abi 5）**
+
+- `--dry-run` 读取应用生成的 shots JSON：`chain:false` 与 `chain:true` 都被引擎识别；
+  两镜 5 帧实渲染均 `exit=0`。
+- 0.5.22 源码（`native/apps/tela/render.cpp`）确认 `chain` 的默认值是 `value_or(true)`，
+  因此显式 `false` 是保持旧行为的必要字段。
+
+**验证与构建**
+
+- `pytest` **995 passed**（0.11.1 的 987 + Task 0 的 8 条）。
+- `tsc --noEmit` / `pnpm build` 通过。
+- `build.ps1` 完整流水线：`index-CH_qjKp8.js` 727.44 kB / `index-DaLTctJ8.css` 91.76 kB →
+  PyInstaller 45.3 MB → smoke health `0.11.2` → NSIS **22,790,102 B**，
+  SHA256 `58304EDD5E14D7D4843E7FE8E95D7BC721EEE22F3627B7207CBE34F6EF058142`。
+
+---
+
+## 0.14 内部构建：复核修复（最终并入 `0.11.0`）
+
+> `0.11.0` → `0.11.1`：不发新功能，只把发布后复核发现的修复打进安装包。逐条代码改动与
+> 真机数据见 §0.13 的「2026-12-16 复核修复」，这里记录版本与构建结果。
+
+- 版本四处同步为 `0.11.1`（`app/__init__.py` / `web/package.json` / `build.ps1` /
+  `installer.nsi`）；`installer.nsi` 与 `build.ps1` 的 UTF-8 BOM 恢复为 `EF BB BF`。
+- `pytest` **987 passed**（`python -m pytest -q -p aclfix --basetemp .tmp\pt`）；`tsc --noEmit` 通过。
+- `build.ps1` 完整流水线通过：Vite build（`index-CpBTrFfd.js` 723,407 B / `index-B8hpDGxr.css`
+  91,145 B）→ PyInstaller onedir 45.3 MB → `--smoke-test` health 通过（RTX 5090）→
+  NSIS 安装包 **22,779,618 B**，SHA256 `28ECC01055A42B9A7B59EB68FCA6F1DDB689BC544A11DE5ACD81C96002E53AD3`。
+- 产物：`dist\TelaDesktop\TelaDesktop.exe`（FileVersion/ProductVersion `0.11.1`）、
+  `dist\TelaDesktop-Setup-0.11.1.exe`、发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.11.1.exe`。
+- 旧的 `0.11.0` 安装包保留在 `dist\` 与发布目录，仅作对照。
+
+---
+
+## 0.13 引擎升级 tela 0.5.22（2026-12-16，`0.11.0`）
+
+> `0.10.2` → `0.11.0`：受管/推荐引擎从 **0.5.18** 跨到 **0.5.22**（跳过有
+> `nvidia-smi` 1113 回归的 0.5.19），并适配 0.5.22 的发布资产、doctor 形状、
+> 诊断分流与量化选项。方案见 `docs/superpowers/plans/2026-12-16-engine-0.5.22-upgrade.md`。
+
+**引擎侧背景（0.5.18 → 0.5.22 四条主线）**
+
+- 平台化：Ideogram 4.6、Viggle Remake、未剪枝 Comfy 检查点直接加载、ControlNet-Union v2、Turing `sm_75`。
+- 生成控制：`--extend`（视频+音频续写）、`--dub`（配音）、`--guidance`/`--slg`、`--dial`、`--ref :match/:max/:prompt`、`--metadata`/`--from`。
+- 量化/显存：quant v2、`text=w4a16`、FP16 Video VAE 解码、NVFP4、Windows WDDM 显存地板。
+- Windows/UTF-8：0.5.19 引入 `activeCodePage` manifest 并炸 `nvidia-smi`，0.5.20 #262 改为引擎内部把 ACP 转 UTF-8；`--shots`/提示词路径的 UTF-8 处理在 0.5.19 修复。
+
+**应用侧改动**
+
+| 文件 | 改动 |
+| --- | --- |
+| `app/engine.py` | 新增 `preferred_cuda_asset()` / `pick_windows_asset()`：按驱动 CUDA 上限优先 `-cu134.zip`，回退 `-cu128.zip`，再回退 legacy `windows-x86_64.zip`；`doctor()` 兼容对象型 `checkpoints` 与复数 `vaes`/`text_encoders`，并修正视频/图像 VAE 文件名优先匹配；新增 `_cuda_key()` 修掉 `12.8` 这类两段版本号在 `version_key()` 里退化成 (0,0,0) 的问题（驱动检查此前恒为通过） |
+| `app/nvsmi.py` | `needs_shim()` 增加版本门：`>= 0.5.20` 不再挂 `nvidia-smi.cmd`；版本未知时仍按 manifest 兜底（fail-safe） |
+| `app/diagnose.py` | `JOB_SHOTS_PROMPT_CODEPAGE` 只在 `< 0.5.19` 生效；文案改为「0.5.19 起已修复，请升级到 0.5.20+」；`_UTF8_MANIFEST_VERSIONS` 保持 `{(0,5,19)}` |
+| `web/.../ParamsPanel.tsx` | 精度候选按 `dit/attn/attn-dense/attn-sparse/vae-video-enc/vae-video-dec/text` 拆分；`text` 新增 `w4a16`，仅在引擎版本 `>= 0.5.22` 时显示 |
+| `tests/` | 新增 `tests/fixtures/doctor-0.5.22.json` 与 8 条用例（资产选择 3 条、驱动上限 1 条、shim 版本门 2 条、doctor 形状 1 条、诊断分流 1 条） |
+
+**真机回归（引擎 `0.5.22` cu134 / CUDA 13.4 / abi v5，RTX 5090）**
+
+| 用例 | 结果 |
+| --- | --- |
+| R1 t2v / 320×320 / 73 帧 / euler 8 步 / `dit=w4a8` / `--preview on` | `exit=0`，30.4 s；HUD 日志 3.6 MB（TAEH3 多帧预览），解析照旧 |
+| R2 Ref2VA / 中文素材目录 + 中文输出名 `成片_测试.mp4` | `exit=0`，30.8 s |
+| R3 中文 `--shots` 13 字（UTF-8 无 BOM ×3 / 带 BOM / `\u` 转义 / ASCII 对照） | 6 次全部 `exit=0`（0.5.18 上该 13 字用例 3/3 失败） |
+| R4 0.5.18 时代 RefMod（`diao-chan-3d-2k`）在 0.5.22 渲染 | `exit=0`，跨版本可读 |
+| R5/R6 0.5.22 新建 RefMod → 立即渲染 | `exit=0`（`format=v4`，356 ms） |
+
+**踩坑与注意事项**
+
+- **`:fold` 不能用于预量化 INT4 检查点**：0.5.22 直接报错 `:fold LoRAs cannot be applied to a pre-quantized self-contained W4A4 checkpoint; use :branch`。首次回归的 6 个用例全因此失败，改用 `:branch` 后全部通过。应用侧目前不强制这一条，用户手选 LoRA 时可能撞上，诊断文案仍待补。
+- **`--preview on` 的 HUD 体积变大**：73 帧渲染产生 3.6 MB ANSI 输出（TAEH3 每步解码多帧）。`app/runner.py` 仍只解析 step 行并丢弃像素，但管道读取开销上升；若后续发现任务详情打开变慢，可加 `--preview-fps 6` 或 `--preview-tae off`。
+- **0.5.22 仍带 `activeCodePage=UTF-8` manifest**：#262 的做法是引擎内部把 ACP 字节转 UTF-8，而不是删 manifest。所以兼容层判定必须改成版本门，不能只看 manifest。
+- **Windows 沙箱里写不了 `installer.nsi`**：BOM 恢复只能用放宽权限的一次写入完成；常规 `edit` 工具会把 BOM 吃掉。
+
+**验证与构建**
+
+- `pytest` **979 passed**（`python -m pytest -q -p aclfix --basetemp .tmp\pt`）。
+- `pnpm exec tsc --noEmit` 通过。
+- `build.ps1` 完整流水线通过：前端 Vite build（`index-CGC0p36s.js` 723.25 kB / `index-B8hpDGxr.css` 91.15 kB）→ PyInstaller onedir 45.3 MB → `--smoke-test` health 通过（RTX 5090）→ NSIS 安装包 22,775,848 字节（21.7 MB），SHA256 `8F47151EEFCD8EEAF9BAB30A01181F1E38CB827E876881F8F467DF32A055E882`；exe 与安装包 FileVersion/ProductVersion 均为 `0.11.0`；发布副本已同步到 `F:\TelaStudio-发布`。
+- **首次构建在 NSIS 阶段失败**：`Invalid command: "?;"` on line 4。原因不是版本号，而是上一轮用 `edit` 工具尝试补 BOM 时在**第 4 行行首**留下了一个多余的 `EF BB BF`，加上文件头 BOM 共两个，makensis 把行内 BOM 当成命令。去掉行内 BOM 后 `-SkipWeb -SkipApp` 重跑通过。教训：BOM 只能有文件头一个，编辑后要按字节检查，不只看前 3 个字节。
+
+**2026-12-16 复核修复**
+
+发布后按计划逐条复核，发现并修复 5 处问题（详见计划 §12）：
+
+- `app/util.py` 新增 `cuda_key()`：`version_key()` 只认三段版本，`12.6` / `12.8` / `13.0` 全部变成 `(0,0,0)`，`hardware.evaluate()` 的驱动下限实际从未生效（525.60 也报 `ok`）。`hardware` / `validate` / `engine` 三处共用新函数，新增 `tests/test_hardware.py`。
+- `pick_windows_asset()` 回退顺序改为「首选 CUDA → legacy（cu128 别名）→ 另一个 CUDA」，cu128 主机在 cu128 包缺失时不会再装成 cu134。
+- `doctor()` 按 `build.cuda_toolkit` 推导最低驱动（cu134 需要 13.0+，不再只卡 12.8），并新增 `GPU_DRIVER_UNSUPPORTED` issue；模型判定只认 H3 命名的 VAE，并尊重 `missing_components`。
+- `capabilities()` 新增 `textQuant`（扫 `--help`），前端 `text=w4a16` 改为能力探测；旧草稿里不在候选集的精度值会在下拉中保留并标注「（当前）」。
+- 文档：计划状态与 DoD 全部勾选，AGENTS §9 的 shim 版本门与 serve 边界更新到 0.5.22。
+
+复核验证：
+
+- `pytest` **987 passed**（979 + 8 条新用例）；`tsc --noEmit` 通过。
+- 真机 `tela serve`（0.5.22 / cu134 / abi 5）：`ready:true` 36.5 s；`/livez`、`/readyz`、`/metrics` 200；`POST /free` 回收 11,326 MB（19665 → 30991）；`/health` 新增 `residency` / `renders` / `preload_codecs` / `jobs_in_progress`；`GET /free` 为 405。
+- 受管引擎演练：install 0.5.18 → install 0.5.22（active/backup = 0.5.22/0.5.18）→ rollback（0.5.18/0.5.22）→ activate 0.5.22（0.5.22/0.5.18），每一步 `--version` 与 `abi 5` 正确，版本目录始终两份。
 
 ---
 

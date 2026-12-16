@@ -15,6 +15,7 @@ import {
   specKey,
 } from "../lib/spec";
 import { queueHash } from "../lib/router";
+import { compareVersion } from "../lib/format";
 import { useWorkbench } from "../stores/workbench";
 import { toast } from "../stores/toasts";
 import { Badge, Button, Card, CardBody, ConfirmDialog, Spinner, Tooltip, usePageMeta } from "../components/ui";
@@ -38,6 +39,8 @@ export function GeneratePage({
   onNavigate: (hash: string) => void;
 }) {
   usePageMeta("生成工作台", "选素材 · 写提示词 · 校验 · 命令预览");
+
+  const promptRefs = compareVersion(bootstrap.engine.active?.version, "0.5.20") >= 0;
 
   const modesQuery = useModes();
   const spec = useWorkbench((state) => state.spec);
@@ -427,6 +430,7 @@ export function GeneratePage({
             onChange={setSpec}
             inputs={modeMeta?.inputs ?? null}
             modeLabel={modeMeta?.label ?? ""}
+            promptRefs={promptRefs}
           />
           <PromptEditor
             spec={spec}

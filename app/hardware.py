@@ -11,7 +11,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .util import version_key
+from .util import cuda_key
 
 _NVSMI_CANDIDATES = [
     r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
@@ -267,7 +267,7 @@ def evaluate(gpu: GpuInfo, ceiling: str | None = None) -> Readiness:
     if gpu.sm_arch is None:
         cc = f"{gpu.compute_cap:.1f}" if gpu.compute_cap is not None else "未知"
         reasons.append(f"计算能力 {cc} 不在支持范围（sm_86 / sm_89 / sm_120 / sm_121）")
-    if ceiling and version_key(ceiling) < version_key(_MIN_CUDA):
+    if ceiling and cuda_key(ceiling) < cuda_key(_MIN_CUDA):
         reasons.append(f"驱动 {gpu.driver} 最高支持 CUDA {ceiling}，需要 {_MIN_CUDA}+")
 
     if reasons:

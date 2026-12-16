@@ -397,6 +397,14 @@ export const api = {
     ),
   librarySpec: (id: string) =>
     request<{ spec: Spec }>(`/api/library/${encodeURIComponent(id)}/spec`),
+  libraryRenderspec: (id: string) =>
+    request<{ spec: Spec; source: string; issues: { code: string; message: string }[] }>(
+      `/api/library/${encodeURIComponent(id)}/renderspec`,
+    ),
+  libraryReplay: (id: string) =>
+    request<{ job: { id: string } }>(`/api/library/${encodeURIComponent(id)}/replay`, {
+      method: "POST",
+    }),
 
   // -- storyboards (M5) ------------------------------------------------
   storyboards: () => request<{ storyboards: StoryboardSummary[] }>("/api/storyboards"),

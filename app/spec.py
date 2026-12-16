@@ -59,10 +59,12 @@ MODE_IDS: tuple[str, ...] = (
     "inpaint",
     "refmod",
     "quantize",
+    "replay",
+    "dub",
 )
 
 IMAGE_MODES = frozenset({"image-16mp", "image-4-8mp"})
-VIDEO_MODES = frozenset(MODE_IDS) - IMAGE_MODES - {"refmod", "quantize"}
+VIDEO_MODES = frozenset(MODE_IDS) - IMAGE_MODES - {"refmod", "quantize", "dub"}
 
 # Mode a fresh workbench opens on, and the fallback whenever a request omits
 # ``mode``. Kept as one constant so the UI (``web/src/lib/spec.ts``), the API
@@ -181,6 +183,24 @@ MODE_META: dict[str, dict[str, Any]] = {
         "p0": False,
         "requires": ["input"],
         "inputs": [],
+    },
+    "replay": {
+        "label": "引擎回放",
+        "description": "用 --from 读取成品内嵌的 RenderSpec，1:1 重跑。",
+        "output": "mp4",
+        "p0": False,
+        "requires": ["replay"],
+        "inputs": [],
+        "hidden": True,
+    },
+    "dub": {
+        "label": "配音",
+        "description": "只重生成音频并 -c:v copy 重封装，画面不重绘。",
+        "output": "mp4",
+        "p0": False,
+        "requires": ["checkpoint", "dubSource", "prompt"],
+        "inputs": ["dubSource"],
+        "hidden": True,
     },
 }
 
@@ -500,6 +520,8 @@ def _base_spec() -> dict[str, Any]:
             "seed": -1,
             "crf": 16,
             "pixFmt": "yuv420p",
+            "metadata": "embed",
+            "format": "mp4",
         },
         "sampling": {
             "sampler": "lcm",
@@ -507,7 +529,10 @@ def _base_spec() -> dict[str, Any]:
             "cfg": 1.0,
             "shift": "12/3",
             "knots": "",
+            "guidance": "",
+            "slg": "",
         },
+        "dials": [],
         "quant": {},
         "accel": {},
         "memory": {},
@@ -528,6 +553,10 @@ def _base_spec() -> dict[str, Any]:
             "overwrite": False,
         },
         "storyboard": {"source": "inline", "filePath": "", "shots": []},
+        "replay": {"from": ""},
+        "extend": [],
+        "extendFollowSource": False,
+        "dub": {"source": ""},
         "viggle": {"pins": "", "keyframeUntil": None, "remake": False},
         "advanced": {"extraArgs": []},
     }
@@ -583,6 +612,12 @@ def default_spec(mode: str = DEFAULT_MODE) -> dict[str, Any]:
     elif mode == "pih3-fast":
         spec["output"].update({"frames": 73, "durationS": 3})
         spec["sampling"].update({"sampler": "piflow", "steps": 4, "cfg": 1.0, "shift": "12/3"})
+        spec["quant"] = {"dit": "w4a8"}
+    elif mode == "dub":
+        # Dubbing still runs the H3 audio branch; 25 steps matches the other
+        # video presets and is the documented default for the page.
+        spec["sampling"].update({"sampler": "euler", "steps": 25, "cfg": 1.0, "shift": "6/3"})
+        spec["audio"] = {"mode": "generate", "path": ""}
         spec["quant"] = {"dit": "w4a8"}
     elif mode == "long-video":
         # 30 s is the mode's default clip length (editable in the output panel).
@@ -648,7 +683,7 @@ def _normalize_storyboard_shots(raw: Any) -> tuple[list[dict[str, Any]], list[di
     Imported lazily: ``app.command`` imports this module for the frame grid, so a
     module-level import back would be circular.
     """
-    from .command import storyboard_payload
+    from .command import normalize_shots
 
     if not isinstance(raw, list):
         return [], []
@@ -664,7 +699,7 @@ def _normalize_storyboard_shots(raw: Any) -> tuple[list[dict[str, Any]], list[di
             )
         )
         raw = raw[:MAX_STORYBOARD_SHOTS]
-    shots, shot_issues = storyboard_payload(raw)
+    shots, shot_issues = normalize_shots(raw)
     return shots, [*issues, *shot_issues]
 
 
@@ -787,6 +822,10 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
             ref["sizeExpr"] = size_expr
         if item.get("pinnedIndex") is not None:
             ref["pinnedIndex"] = _as_int(item.get("pinnedIndex"), 0)
+        # 0.5.20+ ``--ref ...:prompt`` keeps the reference in the prompt encoder
+        # only (no VAE latents). Stored as a boolean; argv appends the modifier.
+        if item.get("promptOnly") is True:
+            ref["promptOnly"] = True
         refs.append(ref)
     spec["refs"] = refs
 
@@ -958,6 +997,10 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     crf = _as_int(out.get("crf"), _as_int(default_out.get("crf"), 16))
     out["crf"] = min(max(crf, 0), MAX_CRF)
     out["pixFmt"] = _as_str(out.get("pixFmt"), _as_str(default_out.get("pixFmt"), "yuv420p"))
+    metadata = _as_str(out.get("metadata"), "embed").strip().lower()
+    out["metadata"] = metadata if metadata in {"embed", "none"} else "embed"
+    output_format = _as_str(out.get("format"), "mp4").strip().lower()
+    out["format"] = output_format if output_format in {"mp4", "wav", "flac", "mp3"} else "mp4"
     spec["output"] = out
 
     default_sampling = defaults["sampling"]
@@ -968,6 +1011,8 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         "cfg": _as_float(sampling.get("cfg"), _as_float(default_sampling.get("cfg"), 1.0)),
         "shift": _as_str(sampling.get("shift"), _as_str(default_sampling.get("shift"), "")),
         "knots": _as_str(sampling.get("knots"), _as_str(default_sampling.get("knots"), "")),
+        "guidance": _as_str(sampling.get("guidance"), "").strip(),
+        "slg": _as_str(sampling.get("slg"), "").strip(),
     }
 
     quant_raw = _as_dict(spec.get("quant"))
@@ -978,6 +1023,25 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
             if quant_value:
                 quant[key] = quant_value
     spec["quant"] = quant
+
+    dials: list[dict[str, Any]] = []
+    for item in _as_list(spec.get("dials"), wrap_scalar=True):
+        if isinstance(item, str):
+            item = {"ref": item}
+        if not isinstance(item, dict):
+            continue
+        ref = _as_str(item.get("ref") or item.get("path"), "").strip()
+        if not ref:
+            continue
+        entry: dict[str, Any] = {"ref": ref}
+        if item.get("strength") is not None:
+            entry["strength"] = _as_float(item.get("strength"), 1.0)
+        if item.get("hold") is True:
+            entry["hold"] = True
+        dials.append(entry)
+        if len(dials) >= 16:
+            break
+    spec["dials"] = dials
 
     spec["accel"] = _as_dict(spec.get("accel"))
     spec["memory"] = _as_dict(spec.get("memory"))
@@ -1006,6 +1070,38 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         "filePath": _as_str(storyboard.get("filePath"), ""),
         "shots": shots,
     }
+    replay = _as_dict(spec.get("replay"))
+    spec["replay"] = {"from": _as_str(replay.get("from"), "")}
+
+    extends: list[dict[str, Any]] = []
+    for item in _as_list(spec.get("extend"), wrap_scalar=True):
+        if isinstance(item, str):
+            item = {"path": item}
+        if not isinstance(item, dict):
+            continue
+        path = _as_str(item.get("path"), "").strip()
+        if not path:
+            continue
+        entry: dict[str, Any] = {"path": path}
+        if item.get("frames") is not None:
+            entry["frames"] = max(1, _as_int(item.get("frames"), 0))
+        if item.get("at") is not None:
+            entry["at"] = max(-1, _as_int(item.get("at"), 0))
+        if item.get("noAudio") is True:
+            entry["noAudio"] = True
+        if item.get("soft") is True:
+            entry["soft"] = True
+        extends.append(entry)
+        if len(extends) >= 8:
+            break
+    spec["extend"] = extends
+    spec["extendFollowSource"] = spec.get("extendFollowSource") is True
+
+    dub_raw = spec.get("dub")
+    if isinstance(dub_raw, str):
+        dub_raw = {"source": dub_raw}
+    dub = _as_dict(dub_raw)
+    spec["dub"] = {"source": _as_str(dub.get("source"), "").strip()}
     viggle = _as_dict(spec.get("viggle"))
     spec["viggle"] = {
         "pins": _as_str(viggle.get("pins"), ""),

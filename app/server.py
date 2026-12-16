@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import __version__, instance, notify, paths, taskbar
+from . import __version__, instance, notify, paths, renderspec, taskbar
 from .batchplan import BatchPlanError, batch_title, expand_matrix
 from .command import (
     MAX_SHOT_PROMPT,
@@ -37,6 +37,7 @@ from .command import (
     default_output_path,
     format_bat,
     format_ps1,
+    normalize_shots,
     preview_command,
     storyboard_payload,
 )
@@ -1203,7 +1204,7 @@ def _read_storyboard_import(raw_path: str) -> list[dict[str, Any]]:
             "文件格式不对：需要镜头数组（tela --shots 格式），或含 shots 数组的故事板文档",
             "STORYBOARD_IMPORT_INVALID",
         )
-    shots, _issues = storyboard_payload(raw_shots)
+    shots, _issues = normalize_shots(raw_shots)
     if not shots:
         raise StoryboardError("文件里没有可用的镜头", "STORYBOARD_IMPORT_EMPTY")
     return shots
@@ -2112,11 +2113,15 @@ def create_app(ctx: AppContext) -> FastAPI:
             # shots file instead of a prompt file.
             is_storyboard = str(spec.get("mode") or "") == "storyboard"
             is_refmod = str(spec.get("mode") or "") == "refmod"
+            is_replay = str(spec.get("mode") or "") == "replay"
             shots_path = parent / f"{stem}.storyboard.json"
             if is_storyboard:
                 # A script the engine rejects is worse than no script: tela
                 # needs a non-empty shots array and a prompt on every shot.
-                shots, shot_issues = storyboard_payload((spec.get("storyboard") or {}).get("shots"))
+                shots, shot_issues = storyboard_payload(
+                    (spec.get("storyboard") or {}).get("shots"),
+                    engine_version=str(ctx.engine.active_version() or ""),
+                )
                 blockers = [item for item in shot_issues if item.get("level") == "block"]
                 if not shots:
                     raise HTTPException(status_code=400, detail="故事板没有镜头，无法导出")
@@ -2126,7 +2131,7 @@ def create_app(ctx: AppContext) -> FastAPI:
             try:
                 if is_storyboard:
                     await run_in_threadpool(lambda: atomic_write_json(shots_path, shots))
-                elif not is_refmod:
+                elif not is_refmod and not is_replay:
                     await run_in_threadpool(lambda: atomic_write_text(prompt_path, prompt_text, encoding="utf-8"))
                     if negative_text:
                         await run_in_threadpool(lambda: atomic_write_text(negative_path, negative_text, encoding="utf-8"))
@@ -2156,6 +2161,15 @@ def create_app(ctx: AppContext) -> FastAPI:
                         spec,
                         prompt_path=None,
                         output_path=str(refmod_target),
+                    ),
+                ]
+            elif is_replay:
+                argv = [
+                    engine_exe,
+                    *build_spec_args(
+                        spec,
+                        prompt_path=None,
+                        output_path=default_output_path(spec),
                     ),
                 ]
             else:
@@ -2456,7 +2470,7 @@ def create_app(ctx: AppContext) -> FastAPI:
             raise StoryboardError("导出文件扩展名必须是 .json", "STORYBOARD_EXPORT_INVALID")
         if not target.parent.is_dir():
             raise StoryboardError(f"目标目录不存在：{target.parent}", "STORYBOARD_EXPORT_INVALID")
-        shots, _issues = storyboard_payload(payload.shots)
+        shots, _issues = normalize_shots(payload.shots)
         if not shots:
             raise StoryboardError("故事板没有镜头，无法导出", "STORYBOARD_EXPORT_INVALID")
         try:
@@ -3039,6 +3053,63 @@ def create_app(ctx: AppContext) -> FastAPI:
         except SpecError:
             normalized = spec
         return {"spec": normalized}
+
+    @app.get("/api/library/{item_id}/renderspec")
+    async def library_renderspec(item_id: str) -> dict[str, Any]:
+        try:
+            item = await run_in_threadpool(ctx.library.get, item_id)
+        except KeyError as exc:
+            raise JobError("作品不存在或已被删除", "LIBRARY_NOT_FOUND") from exc
+        ffprobe: str | None = None
+        try:
+            ffmpeg = str(((await run_in_threadpool(ctx.deps.public)).get("ffmpeg") or {}).get("path") or "")
+            if ffmpeg:
+                candidate = Path(ffmpeg).with_name("ffprobe.exe")
+                if candidate.is_file():
+                    ffprobe = str(candidate)
+        except Exception:
+            ffprobe = None
+        raw, issues = await run_in_threadpool(
+            lambda: renderspec.extract(item.get("path"), ffprobe=ffprobe)
+        )
+        if raw is None:
+            raise JobError(
+                "成品里没有可读取的渲染参数",
+                "LIBRARY_NO_RENDERSPEC",
+                "；".join(issue.get("message", "") for issue in issues),
+            )
+        mapped, more = await run_in_threadpool(renderspec.to_app_spec, raw)
+        try:
+            normalized, _ = await run_in_threadpool(prepare_spec, mapped)
+        except SpecError:
+            normalized = mapped
+        return {
+            "spec": normalized,
+            "source": item.get("path"),
+            "issues": [*issues, *more],
+        }
+
+    @app.post("/api/library/{item_id}/replay")
+    async def library_replay(item_id: str) -> dict[str, Any]:
+        try:
+            item = await run_in_threadpool(ctx.library.get, item_id)
+        except KeyError as exc:
+            raise JobError("作品不存在或已被删除", "LIBRARY_NOT_FOUND") from exc
+        source = Path(str(item.get("path") or ""))
+        if not source.is_file():
+            raise JobError("作品文件不存在，无法回放", "LIBRARY_NOT_FOUND", str(source))
+        spec = {
+            "mode": "replay",
+            "replay": {"from": str(source)},
+            "output": {
+                "dir": str(source.parent),
+                "name": f"{source.stem}_replay{source.suffix}",
+            },
+        }
+        job = await run_in_threadpool(
+            lambda: ctx.runner.submit(spec, title=f"复现 {item.get('name') or source.name}")
+        )
+        return {"job": job}
 
     # ------------------------------------------------------------------
     # settings / filesystem

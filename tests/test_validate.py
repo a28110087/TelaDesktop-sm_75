@@ -751,6 +751,164 @@ def test_safe_name_template_is_accepted(tmp_path: Path) -> None:
     assert not [issue for issue in issues if issue["code"] == "V29_OUTPUT_NAME_INVALID"]
 
 
+def test_extend_frame_lock_and_source_checks(tmp_path) -> None:
+    from app.spec import prepare_spec
+    from app.validate import validate_spec
+
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"x")
+    bad, _ = prepare_spec(
+        {"mode": "t2v", "extend": [{"path": str(source), "frames": 20}]}
+    )
+    codes = {issue["code"] for issue in validate_spec(bad)}
+    assert "V32_EXTEND_FRAMES" in codes
+
+    soft, _ = prepare_spec(
+        {"mode": "t2v", "extend": [{"path": str(source), "frames": 20, "soft": True}]}
+    )
+    assert "V32_EXTEND_FRAMES" not in {issue["code"] for issue in validate_spec(soft)}
+
+    missing, _ = prepare_spec({"mode": "t2v", "extend": [{"path": str(tmp_path / "no.mp4")}]})
+    assert "V32_EXTEND_SOURCE" in {issue["code"] for issue in validate_spec(missing)}
+
+    windowed, _ = prepare_spec(
+        {
+            "mode": "t2v",
+            "extend": [{"path": str(source), "frames": 39}],
+            "memory": {"windowFrames": 141},
+        }
+    )
+    assert "V32_EXTEND_WINDOW" in {issue["code"] for issue in validate_spec(windowed)}
+
+
+def test_dub_requires_video_source_and_no_visual_inputs(tmp_path) -> None:
+    from app.spec import prepare_spec
+    from app.validate import validate_spec
+
+    video = tmp_path / "source.mp4"
+    video.write_bytes(b"x")
+    caps = ValidationContext(capabilities={"version": "0.5.22", "flags": ["--dub"], "subcommands": ["render"]})
+    valid, _ = prepare_spec(
+        {
+            "mode": "dub",
+            "dub": {"source": str(video)},
+            "model": {"checkpoint": "h3.safetensors"},
+            "prompt": {"text": "rain"},
+        }
+    )
+    assert "V32_DUB_SOURCE" not in {issue["code"] for issue in validate_spec(valid, caps)}
+
+    missing, _ = prepare_spec({"mode": "dub", "prompt": {"text": "rain"}})
+    assert "V32_DUB_SOURCE" in {issue["code"] for issue in validate_spec(missing, caps)}
+
+    image = tmp_path / "still.png"
+    image.write_bytes(b"x")
+    wrong, _ = prepare_spec(
+        {"mode": "dub", "dub": {"source": str(image)}, "prompt": {"text": "rain"}}
+    )
+    assert "V32_DUB_SOURCE_KIND" in {issue["code"] for issue in validate_spec(wrong, caps)}
+
+    visual, _ = prepare_spec(
+        {
+            "mode": "dub",
+            "dub": {"source": str(video)},
+            "prompt": {"text": "rain"},
+            "refs": [{"path": str(video)}],
+        }
+    )
+    assert "V32_DUB_VISUAL_INPUT" in {issue["code"] for issue in validate_spec(visual, caps)}
+
+
+def test_guidance_requires_cfg_above_one() -> None:
+    from app.spec import prepare_spec
+    from app.validate import validate_spec
+
+    spec, _ = prepare_spec(
+        {"mode": "t2v", "sampling": {"cfg": 1.0, "guidance": "zero-star,tcfg"}}
+    )
+    assert any(issue["code"] == "V32_GUIDANCE_CFG" for issue in validate_spec(spec))
+
+    ok, _ = prepare_spec(
+        {"mode": "t2v", "sampling": {"cfg": 3.5, "guidance": "zero-star,tcfg,norm=1.0"}}
+    )
+    assert not any(issue["code"].startswith("V32_GUIDANCE") for issue in validate_spec(ok))
+
+
+def test_slg_and_dial_ranges_are_checked() -> None:
+    from app.spec import prepare_spec
+    from app.validate import validate_spec
+
+    slg, _ = prepare_spec({"mode": "t2v", "sampling": {"slg": "50..52"}})
+    assert any(issue["code"] == "V32_SLG_INVALID" for issue in validate_spec(slg))
+
+    dial, _ = prepare_spec({"mode": "t2v", "dials": [{"ref": "smile", "strength": 20}]})
+    assert any(issue["code"] == "V32_DIAL_STRENGTH" for issue in validate_spec(dial))
+
+    caps = ValidationContext(
+        capabilities={"version": "0.5.22", "flags": [], "subcommands": ["render"]}
+    )
+    assert any(issue["code"] == "V32_DIAL_UNSUPPORTED" for issue in validate_spec(dial, caps))
+
+
+def test_replay_requires_a_readable_source(tmp_path) -> None:
+    from app.spec import prepare_spec
+    from app.validate import validate_spec
+
+    missing, _ = prepare_spec({"mode": "replay", "replay": {"from": str(tmp_path / "nope.mp4")}})
+    codes = {issue["code"] for issue in validate_spec(missing)}
+    assert "V32_REPLAY_SOURCE" in codes
+    assert "V22_MODEL_MISSING" not in codes
+
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"x")
+    present, _ = prepare_spec({"mode": "replay", "replay": {"from": str(source)}})
+    assert "V32_REPLAY_SOURCE" not in {issue["code"] for issue in validate_spec(present)}
+
+
+def test_ref_prompt_only_is_allowed_on_0522() -> None:
+    from app.spec import prepare_spec
+    from app.validate import validate_spec
+
+    spec, _ = prepare_spec(
+        {
+            "mode": "ref2va-multi",
+            "model": {"checkpoint": "h3.safetensors"},
+            "refs": [{"kind": "image", "path": "D:/a.png", "promptOnly": True}],
+        }
+    )
+    caps = ValidationContext(
+        capabilities={"version": "0.5.22", "flags": ["--ref"], "subcommands": ["render"]}
+    )
+    codes = {issue["code"] for issue in validate_spec(spec, caps)}
+    assert not any(code.startswith("V32_REF_PROMPT") for code in codes)
+
+
+def test_ref_prompt_only_blocks_on_old_engine_and_audio() -> None:
+    from app.spec import prepare_spec
+    from app.validate import validate_spec
+
+    old = ValidationContext(
+        capabilities={"version": "0.5.18", "flags": ["--ref"], "subcommands": ["render"]}
+    )
+    spec, _ = prepare_spec(
+        {
+            "mode": "ref2va-multi",
+            "model": {"checkpoint": "h3.safetensors"},
+            "refs": [{"kind": "image", "path": "D:/a.png", "promptOnly": True}],
+        }
+    )
+    assert any(issue["code"] == "V32_REF_PROMPT_UNSUPPORTED" for issue in validate_spec(spec, old))
+
+    audio, _ = prepare_spec(
+        {
+            "mode": "ref2va-multi",
+            "model": {"checkpoint": "h3.safetensors"},
+            "refs": [{"kind": "audio", "path": "D:/a.wav", "promptOnly": True}],
+        }
+    )
+    assert any(issue["code"] == "V32_REF_PROMPT_AUDIO" for issue in validate_spec(audio))
+
+
 # ---------------------------------------------------------------------------
 # Rule 30: storyboard (--shots)
 #
@@ -876,6 +1034,59 @@ def test_storyboard_picture_range_does_not_crash_on_absurd_numbers() -> None:
     )
     # Parsing an int that large raises; validation must skip it instead of 500.
     assert isinstance(validate_spec(spec), list)
+
+
+def test_storyboard_chain_and_prev_keyframe_conflict_blocks() -> None:
+    from app.validate import validate_spec
+
+    spec = _storyboard(
+        storyboard={
+            "shots": [
+                {"prompt": "a"},
+                {"prompt": "b", "chain": True, "firstFrame": "prev"},
+            ]
+        }
+    )
+    caps = ValidationContext(
+        capabilities={"version": "0.5.22", "flags": ["--shots"], "subcommands": ["render"]}
+    )
+    hits = [i for i in validate_spec(spec, caps) if i["code"] == "V30_STORYBOARD_CHAIN_CONFLICT"]
+    assert hits and hits[0]["level"] == "block"
+    assert hits[0]["field"] == "storyboard.shots.1.chain"
+
+
+def test_storyboard_per_shot_refs_extend_picture_numbering() -> None:
+    from app.validate import validate_spec
+
+    spec = _storyboard(
+        storyboard={
+            "shots": [
+                {
+                    "prompt": "The woman from <Picture 1> walks in.",
+                    "refs": [{"kind": "image", "path": "D:/refs/hero.png"}],
+                }
+            ]
+        }
+    )
+    caps = ValidationContext(
+        capabilities={"version": "0.5.22", "flags": ["--shots"], "subcommands": ["render"]}
+    )
+    codes = {i["code"] for i in validate_spec(spec, caps)}
+    assert "V30_STORYBOARD_PICTURE_RANGE" not in codes
+
+
+def test_storyboard_v0522_fields_warn_on_an_old_engine() -> None:
+    from app.validate import validate_spec
+
+    spec = _storyboard(storyboard={"shots": [{"prompt": "a"}, {"prompt": "b", "chain": True}]})
+    caps = ValidationContext(
+        capabilities={"version": "0.5.18", "flags": ["--shots"], "subcommands": ["render"]}
+    )
+    hits = [
+        i for i in validate_spec(spec, caps) if i["code"] == "V30_STORYBOARD_CHAIN_UNSUPPORTED"
+    ]
+    assert hits and hits[0]["level"] == "warn"
+    assert "0.5.18" in hits[0]["message"]
 
 
 def test_storyboard_totals_sum_shot_lengths() -> None:

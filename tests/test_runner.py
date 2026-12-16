@@ -289,6 +289,26 @@ def test_nvidia_smi_shim_is_added_to_the_render_env(
     assert captured["env"]["PATH"] == r"<shim>;C:\Windows"
 
 
+def test_dub_job_argv_omits_geometry(tmp_path: Path, fake_engine: Path) -> None:
+    runner, store, _events, out_dir = _runner(tmp_path, fake_engine)
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"not a real video, fake engine ignores it")
+    spec = {
+        "mode": "dub",
+        "dub": {"source": str(source)},
+        "model": {"checkpoint": "h3.safetensors"},
+        "prompt": {"text": "rain", "negative": ""},
+        "output": {"dir": str(out_dir), "name": "dub.wav", "format": "wav"},
+        "audio": {"mode": "generate"},
+    }
+    job = runner.submit(spec, title="dub test")
+    argv = job["argv"]
+    assert argv[argv.index("--dub") + 1] == str(source)
+    assert "--frames" not in argv
+    assert "--width" not in argv and "--height" not in argv and "--size" not in argv
+    _wait(store, job["id"])
+
+
 def test_success_path(tmp_path: Path, fake_engine: Path) -> None:
     runner, store, events, out_dir = _runner(tmp_path, fake_engine)
     job = runner.submit(_spec(tmp_path), title="ok", extra_args=["--name", "out.mp4"])

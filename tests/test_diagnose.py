@@ -255,3 +255,14 @@ def test_storyboard_failure_for_an_unrelated_reason_is_not_relabelled() -> None:
         == "JOB_STORYBOARD_SHOT_INVALID"
     )
     assert diagnose(130, UNICODE_LOG, mode="storyboard")["code"] == "JOB_CANCELLED"
+
+
+def test_fixed_engines_are_not_told_to_reword_their_shots() -> None:
+    # 0.5.19 fixed the --shots UTF-8 handling (#212/#216); the verified 0.5.22
+    # render of the same 13-character prompt succeeds. A 1113 on a newer engine
+    # is therefore the generic path trap, not the old prompt bug.
+    for version in ("0.5.20", "0.5.22"):
+        result = diagnose(1, UNICODE_LOG, version, mode="storyboard")
+        assert result["code"] == "JOB_PATH_UNENCODABLE", version
+        assert "--shots" not in result.get("hint", "")
+

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import struct
 import threading
@@ -216,8 +217,36 @@ def scan_models(roots: Path | str | Sequence[Path | str]) -> dict[str, Any]:
         # Primary-root entries win the bare-name lookup in ``find_model``, so
         # they must sort first; the name order inside each group stays stable.
         items.sort(key=lambda item: (0 if item["isPrimary"] else 1, item["name"].lower()))
-    count = sum(len(items) for items in roles.values())
-    total = sum(item["sizeBytes"] for items in roles.values() for item in items)
+    # ``--dial`` assets are not a model role: they live in ``dials/`` or
+    # ``loras/dials/`` and are referenced by bare name. Keep them in a separate
+    # list so the asset page's role groups do not grow a pseudo-role.
+    dials: list[dict[str, Any]] = []
+    for index, root in enumerate(root_list):
+        for dirname in ("dials", os.path.join("loras", "dials")):
+            base = root / dirname
+            if not base.is_dir():
+                continue
+            for path in base.glob("*"):
+                if not path.is_file() or path.suffix.lower() != ".safetensors":
+                    continue
+                try:
+                    size = path.stat().st_size
+                except OSError:
+                    continue
+                dials.append(
+                    {
+                        "name": path.stem,
+                        "path": str(path),
+                        "root": str(root),
+                        "isPrimary": index == 0,
+                        "sizeBytes": size,
+                    }
+                )
+    dials.sort(key=lambda item: (0 if item["isPrimary"] else 1, item["name"].lower()))
+    count = sum(len(items) for items in roles.values()) + len(dials)
+    total = sum(item["sizeBytes"] for items in roles.values() for item in items) + sum(
+        item["sizeBytes"] for item in dials
+    )
     return {
         "root": str(primary),
         "roots": [str(root) for root in root_list],
@@ -225,6 +254,7 @@ def scan_models(roots: Path | str | Sequence[Path | str]) -> dict[str, Any]:
         "scannedAt": now_iso(),
         "roles": roles,
         "roleLabels": ROLE_LABELS,
+        "dials": dials,
         "count": count,
         "totalBytes": total,
     }

@@ -37,8 +37,9 @@ stderr and the exit code through. The engine then decodes bytes that really are
 UTF-8 and the bug disappears — no engine downgrade, no renaming, nothing for the
 user to do.
 
-Only engines that actually embed the manifest get the shim, so 0.5.18 and older
-keep a byte-identical argv and environment.
+Only engines that actually embed the manifest *and* predate the engine-side fix
+(0.5.20) get the shim, so 0.5.18 and older — and 0.5.20 and newer — keep a
+byte-identical argv and environment.
 
 A ``.cmd`` + PowerShell wrapper is used rather than a compiled binary: the engine
 spawns ``nvidia-smi`` through ``_popen`` -> ``cmd.exe``, which honours ``PATHEXT``,
@@ -56,10 +57,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .util import version_key
+
 log = logging.getLogger(__name__)
 
 SHIM_NAME = "nvidia-smi.cmd"
 _SHIM_DIR_NAME = "nvsmi-shim"
+# 0.5.20 is the first release that re-encodes the ACP output itself (#262).
+_SHIM_MAX_VERSION_EXCLUSIVE = (0, 5, 20)
 
 # Re-encode the real nvidia-smi's ANSI output to UTF-8. Reading the child's raw
 # bytes matters: letting PowerShell convert them would already lose the encoding.
@@ -145,11 +150,19 @@ def exe_declares_utf8_manifest(exe: Path) -> bool:
 
 
 def needs_shim(engine: dict[str, Any] | None) -> bool:
-    """True only for engines carrying the manifest that causes the bug."""
+    """True only for engines that decode ``nvidia-smi`` output as UTF-8.
+
+    0.5.19 introduced the ``activeCodePage`` manifest and broke on ACP output.
+    0.5.20 keeps the manifest but re-encodes the ANSI bytes itself (#262), so
+    the shim is unnecessary from 0.5.20 on. An unknown version keeps the old
+    manifest probe, so a failed ``--version`` probe still fails safe.
+    """
     if sys.platform != "win32" or not engine:
         return False
     exe = str(engine.get("exePath") or "")
     if not exe:
+        return False
+    if version_key(str(engine.get("version") or "")) >= _SHIM_MAX_VERSION_EXCLUSIVE:
         return False
     path = Path(exe)
     return path.is_file() and exe_declares_utf8_manifest(path)

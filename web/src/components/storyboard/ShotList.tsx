@@ -24,6 +24,7 @@ export function ShotList({
   onChange,
   disabled = false,
   maxShots = MAX_SHOTS,
+  supportsChain = false,
 }: {
   shots: StoryboardShot[];
   globalFrames: number;
@@ -31,6 +32,8 @@ export function ShotList({
   disabled?: boolean;
   /** Server-reported ceiling; defaults to the compiled-in mirror. */
   maxShots?: number;
+  /** tela 0.5.22+: show per-shot chain/refs controls. */
+  supportsChain?: boolean;
 }) {
   const replace = (index: number, next: StoryboardShot) => {
     const copy = shots.slice();
@@ -96,6 +99,7 @@ export function ShotList({
             onDuplicate={() => duplicate(index)}
             onRemove={() => remove(index)}
             disabled={disabled}
+            supportsChain={supportsChain}
           />
         ))
       )}

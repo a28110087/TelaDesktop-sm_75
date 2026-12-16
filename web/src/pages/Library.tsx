@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderOpen, RefreshCw, Search, Star, Trash2, Wand2, X } from "lucide-react";
+import { FolderOpen, Play, RefreshCw, Search, Star, Trash2, Wand2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import type { LibraryItem, LibrarySort } from "../lib/types";
@@ -185,6 +185,38 @@ export function LibraryPage({
       onNavigate("#/generate");
     },
     onError: (error) => toast.error("无法复现", error instanceof ApiError ? error.message : String(error)),
+  });
+
+  const loadEmbedded = useMutation({
+    mutationFn: (item: LibraryItem) => api.libraryRenderspec(item.id),
+    onSuccess: async (result, item) => {
+      const title = `载入 · ${item.name}`;
+      const stamp = new Date().toISOString();
+      useWorkbench.getState().loadDraft({
+        id: "main",
+        title,
+        spec: result.spec,
+        createdAt: stamp,
+        updatedAt: stamp,
+      });
+      try {
+        await api.saveDraft("main", result.spec, title);
+      } catch {
+        // Autosave will retry; the in-memory draft is already usable.
+      }
+      toast.success("已载入内嵌参数", "来自成品里的 RenderSpec，可直接修改后重跑");
+      onNavigate("#/generate");
+    },
+    onError: (error) => toast.error("无法读取内嵌参数", error instanceof ApiError ? error.message : String(error)),
+  });
+
+  const replay = useMutation({
+    mutationFn: (item: LibraryItem) => api.libraryReplay(item.id),
+    onSuccess: (result) => {
+      toast.success("已提交 1:1 回放", "引擎会用成品里的 RenderSpec 直接重跑");
+      onNavigate(`#/queue/${result.job.id}`);
+    },
+    onError: (error) => toast.error("无法回放", error instanceof ApiError ? error.message : String(error)),
   });
 
   const reveal = useMutation({
@@ -399,6 +431,26 @@ export function LibraryPage({
                     loading={reproduce.isPending}
                   >
                     一键复现
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<Wand2 size={13} />}
+                    onClick={() => loadEmbedded.mutate(detail)}
+                    loading={loadEmbedded.isPending}
+                    disabled={replay.isPending}
+                  >
+                    载入内嵌参数
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<Play size={13} />}
+                    onClick={() => replay.mutate(detail)}
+                    loading={replay.isPending}
+                    disabled={loadEmbedded.isPending}
+                  >
+                    1:1 回放
                   </Button>
                   <Button
                     variant="secondary"

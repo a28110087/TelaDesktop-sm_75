@@ -239,7 +239,7 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | POST | `/api/engine/rollback` | 回滚到唯一备份 |
 | POST | `/api/engine/verify` | 校验 `{ version? }`（默认活动版本） |
 | DELETE | `/api/engine/versions/{version}` | 删除非活动版本；active / backup 返回 `ENGINE_IN_USE` |
-| GET | `/api/engine/capabilities?version=&refresh=` | flags 与子命令能力表 |
+| GET | `/api/engine/capabilities?version=&refresh=` | flags、子命令与 `textQuant`（`--help` 探测到的 text 精度值） |
 
 约定：
 
@@ -436,9 +436,26 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 | GET | `/api/spec/modes` | 生成模式元数据（`id` / `label` / `output` / `p0` / `requires`）与 `SPEC_VERSION` |
 | GET | `/api/spec/defaults?mode=` | 指定模式的默认 Spec（省略 `mode` 时用 `ref2va-multi`，即工作台的默认模式） |
 | POST | `/api/spec/normalize` | 归一化 Spec，返回自动吸附产生的 `issues` 与 `summary` |
-| POST | `/api/validate` | 30 条硬约束校验（后端权威），额外返回显存 / 耗时 `estimate` |
+| POST | `/api/validate` | 32 条硬约束校验（后端权威），额外返回显存 / 耗时 `estimate` |
 | POST | `/api/command/preview` | 生成 argv、展示串、`.ps1` / `.bat` 片段；`{ engineExe }` 可覆盖可执行文件 |
 | POST | `/api/command/export` | 导出脚本：`{ spec \| jobId, format: "ps1" \| "bat", path }` |
+
+`0.11.0` 新增的 Spec 字段（都可选，旧草稿缺省时按引擎默认）：
+
+| 字段 | 说明 |
+| --- | --- |
+| `refs[].promptOnly` | `--ref ...:prompt`，只进提示词编码器 |
+| `output.metadata` | `embed`（默认，省略 flag）/ `none`（`--metadata none`） |
+| `output.format` | `dub` 输出容器：`mp4` / `wav` / `flac` / `mp3` |
+| `sampling.guidance` / `sampling.slg` | `--guidance` / `--slg` 字符串 |
+| `dials[]` | `{ ref, strength?, hold? }`，序列化为 `--dial` |
+| `extend[]` | `{ path, frames?, at?, noAudio?, soft? }`，序列化为 `--extend` |
+| `extendFollowSource` | 为真时不写 `--width` / `--height` / `--size` |
+| `dub.source` | `--dub` 的源视频 |
+| `replay.from` | `mode=replay` 的 `--from` 源文件 |
+
+隐藏模式 `replay` / `dub` 也会出现在 `/api/spec/modes` 的 `modes` 列表中（`replay` 带
+`hidden: true`）；工作台不展示它们，分别由作品库「1:1 回放」与 `#/tools/dub` 创建。
 
 规则 22 的模型类阻断码（都在 `model.checkpoint` 字段上报，修复入口指向模型路径设置）：
 
@@ -816,6 +833,8 @@ id 前缀 `builtin:`，只读）。记录形状：`{ id, title, tags, text, mode
 | DELETE | `/api/library/{id}?delete_file=` | 移除索引；`delete_file=1` 连磁盘文件一起删 |
 | POST | `/api/library/scan` | 重新扫描输出目录，返回统计 |
 | GET | `/api/library/{id}/spec` | 取该作品的归一化 Spec（一键复现） |
+| GET | `/api/library/{id}/renderspec` | 读取成品内嵌的 RenderSpec，返回 `{ spec, source, issues }` |
+| POST | `/api/library/{id}/replay` | 创建 `mode=replay` 任务，引擎用 `--from <成品>` 1:1 重跑 |
 | GET | `/api/files/stream?path=` | 支持 `Range` 的文件流（206） |
 | GET | `/api/files/thumb?path=&size=` | 磁盘缓存的缩略图；图片走 GDI+，视频用 ffmpeg 抽帧；检测不到 ffmpeg 时视频 / 音频返回 415 |
 | GET | `/api/files/meta?path=` | 单文件探测 |
