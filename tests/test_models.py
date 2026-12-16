@@ -194,6 +194,16 @@ def test_nested_relative_checkpoint_is_not_engine_resolvable(tmp_path: Path) -> 
     assert missing_models(spec, catalog) == []
 
 
+def test_scan_groups_latent_upscaler_models(tmp_path: Path) -> None:
+    name = "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors"
+    _touch(tmp_path / "latent_upscale_models" / name)
+    catalog = scan_models(tmp_path)
+
+    assert catalog["roles"]["latent_upscaler"][0]["name"] == name
+    assert catalog["roles"]["latent_upscaler"][0]["role"] == "latent_upscaler"
+    assert catalog["roleLabels"]["latent_upscaler"] == "潜空间放大器"
+
+
 def test_top_level_file_in_secondary_root_is_not_engine_resolvable(tmp_path: Path) -> None:
     """A bare name in a merged root is still outside TELA_MODELS."""
     primary = tmp_path / "primary"
