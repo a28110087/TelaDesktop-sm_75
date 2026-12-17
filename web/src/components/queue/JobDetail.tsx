@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import { Clock, Cpu, FileText, Gauge, ScanEye } from "lucide-react";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { Job } from "../../lib/types";
 import { api } from "../../lib/api";
 import { Badge, Button, KeyValue, Progress } from "../ui";
@@ -56,27 +56,71 @@ function Elapsed({ startedAt }: { startedAt: string | null }) {
   return <span className="mono small">已运行 {formatDuration(seconds)}</span>;
 }
 
-/** Preload the next frame so a 4 fps swap does not flash an empty <img>. */
-function usePreloadedImage(src: string): string {
-  const [shown, setShown] = useState(src);
+/**
+ * Paint preview frames onto a canvas instead of swapping an <img> src.
+ *
+ * Every frame is a fresh 512x295 PNG (~300 kB, `no-store`), so swapping the
+ * src made the element paint empty while the next frame was fetched/decoded —
+ * a visible black flash at 4 fps. A canvas keeps the previous pixels until the
+ * new bitmap has been decoded, so a slow or failed frame simply leaves the last
+ * image on screen. Requests are aborted when a newer frame arrives, which also
+ * coalesces frame drops instead of queueing them.
+ */
+function usePreviewCanvas(src: string) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
-    if (!src || src === shown) return;
+    if (!src) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const controller = new AbortController();
     let cancelled = false;
-    const probe = new Image();
-    // Even on error show the URL: the browser's own retry/error state is more
-    // honest than freezing the previous frame forever.
-    probe.onload = () => {
-      if (!cancelled) setShown(src);
+    const draw = async () => {
+      let context: CanvasRenderingContext2D | null = null;
+      try {
+        const response = await fetch(src, { cache: "no-store", signal: controller.signal });
+        if (!response.ok) return;
+        const blob = await response.blob();
+        if (cancelled) return;
+        context = canvas.getContext("2d");
+        if (!context) return;
+        try {
+          const bitmap = await createImageBitmap(blob);
+          if (cancelled) {
+            bitmap.close();
+            return;
+          }
+          // Resize only after the decode succeeded, so the canvas never shows
+          // an empty frame while the next image is still in flight.
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          context.drawImage(bitmap, 0, 0);
+          bitmap.close();
+        } catch {
+          // Old WebView2 without createImageBitmap: decode through a blob URL.
+          const url = URL.createObjectURL(blob);
+          try {
+            const image = new Image();
+            image.src = url;
+            await image.decode();
+            if (cancelled) return;
+            canvas.width = image.naturalWidth || canvas.width;
+            canvas.height = image.naturalHeight || canvas.height;
+            context.drawImage(image, 0, 0);
+          } finally {
+            URL.revokeObjectURL(url);
+          }
+        }
+      } catch {
+        // Aborts and transient fetch failures keep the previous frame visible.
+      }
     };
-    probe.onerror = () => {
-      if (!cancelled) setShown(src);
-    };
-    probe.src = src;
+    void draw();
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [src, shown]);
-  return shown || src;
+  }, [src]);
+  return canvasRef;
 }
 
 /**
@@ -91,7 +135,7 @@ function PreviewCard({ job }: { job: Job }) {
   const preview = job.preview;
   // Hooks must run unconditionally: compute the URL before the early return.
   const src = preview ? api.jobPreviewUrl(job.id, preview.seq) : "";
-  const shown = usePreloadedImage(src);
+  const canvasRef = usePreviewCanvas(src);
   if (!preview) return null;
   if (job.status !== "running" && job.status !== "failed" && job.status !== "cancelled") return null;
   const live = preview.source === "taeh3";
@@ -125,13 +169,11 @@ function PreviewCard({ job }: { job: Job }) {
           className="job-preview-frame"
           style={{ "--preview-ar": aspect } as CSSProperties}
         >
-          <img
-            src={shown || undefined}
-            alt="采样过程预览"
-            width={preview.width || undefined}
-            height={preview.height || undefined}
-            loading="eager"
-            decoding="async"
+          <canvas
+            ref={canvasRef}
+            className="job-preview-canvas"
+            role="img"
+            aria-label="采样过程预览"
           />
         </div>
         <div className="job-preview-meta">

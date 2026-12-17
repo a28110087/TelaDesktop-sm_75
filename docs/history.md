@@ -38,20 +38,26 @@
 | `tests/` | `test_prompt_dub.py`（规范 / 校验 / 服务分支 / 内置模板）+ `test_api_prompt.py` 的 dub 请求 |
 | `web/src/lib/queries.ts` / `web/src/pages/Dub.tsx` | 修复「连续输入配音提示词时右侧预览命令闪烁」：预览与校验在配音页按 **300ms 防抖**，并给 `useValidation` / `useCommandPreview` 增加可选的 `keepPrevious`（`placeholderData: keepPreviousData`）。根因是查询键含整个 `spec`，每次按键都换键 → 无数据 → 右栏回落到「（准备中）」；工作台仍不启用该选项（其导出路径读预览，避免用旧命令）。 |
 | `web/src/components/queue/JobDetail.tsx` / `web/src/styles.css` | 采样预览框按画面比例自适应：用预览帧的 `width/height` 设置 `--preview-ar`，CSS 改为“高度上限 340px（窄屏 46vh）× 比例”推导宽度并保留 `object-fit: contain`，竖屏不再被塞进固定 16:9 画框。真机 480×832 渲染的 HUD 解码验证为 52×90 完整竖屏帧。 |
+| `web/src/components/queue/JobDetail.tsx`（`usePreviewCanvas`） | 采样预览从 `<img src>` 交换改为 canvas 绘制：`fetch`（`no-store`）→ `createImageBitmap` → 成功后 `drawImage`，并用 `AbortController` 取消被新帧取代的请求；旧 WebView2 回退 blob URL + `<img.decode>`。根因：每帧约 300 kB PNG 且 `no-store`，换源窗口会露出空元素，表现为换帧瞬间黑屏。 |
+| `app/runner.py` | 采样预览保持**约 4 fps**（跟随引擎 220 ms 关键帧动画，同一采样步内连续发布）；Kitty 一旦出帧（`kitty_seen`）不再回退 ANSI 半块图，首帧前等 `KITTY_GRACE_S=2.5s`。根因：Kitty 帧只在 APC 到达时有一帧，旧逻辑取不到就回退 ANSI，512×295 / 80×46 交替闪烁；改成「每步一帧」会丢掉动画手感，因此只去掉混用、保留 4 fps。改 `tests/test_runner.py` 的 `preview_anim` / `preview_kitty` 夹具与断言。 |
 
 ### 验证
 
 - `pytest` **1114 passed**；`tsc --noEmit` 通过。
 - `build.ps1` 完整流水线通过：45.44 MB 应用 + `TelaDesktop-Setup-0.12.2.exe`
-  （22,863,328 字节，SHA256 `5618EF895C251822C18CB9EC99A9EB9E5893F94FBB195BD34220515E853429B6`），
-  冒烟健康检查通过（pid 5424 / 端口 4903，RTX 5090 驱动 621.47），exe 与安装包
-  FileVersion/ProductVersion 均为 `0.12.2`；前端 bundle `index-D9eSYm3o.js` 757.95 kB /
-  `index-FI_9tIuS.css` 93.06 kB。
+  （22,875,170 字节，SHA256 `1757A1E965500F5F6DDFDB6BF55AF0F7CF79638F604D809D99A8323807E141BE`），
+  冒烟健康检查通过（pid 19212 / 端口 9069，RTX 5090 驱动 621.47），exe 与安装包
+  FileVersion/ProductVersion 均为 `0.12.2`；前端 bundle `index-CWKTivl9.js` 758.41 kB /
+  `index-BmxAtKV7.css` 93.12 kB。
 - 竖屏预览：用真实引擎跑了一次 480×832 / 5 帧 / 4 步的竖屏渲染，抓原始 stderr HUD，
   经 `app.preview.PreviewDecoder` 解码得到 **52×90** 帧，宽高比 0.578 与 480×832（0.577）
   一致，确认后端预览本身完整；问题只在固定 16:9 的展示框。
-- 预览防抖与自适应修复后 `tsc --noEmit` 通过并重新打包；**未做浏览器内人工复验**
-  （代码路径：防抖 + 保留上一份结果 + 比例驱动画框），需要在实际窗口里连续输入 / 竖屏任务确认手感。
+- 预览节奏：真实引擎 832×480 / 25 步 / `--preview vae:fps=4` 渲染 + 实时轮询 `/api/jobs`，
+  修复前 72 次预览事件里 6 帧是 80×46 的 ANSI 回退（其余 512×295）；修复后 72 次事件
+  **全部是 512×295 Kitty 帧**（约 3 帧/秒，`step` 随进度递增），既保留 4 fps 动画又无混用。
+- 预览防抖、自适应与按步刷新修复后 `tsc --noEmit`、全量 `pytest` 与重新打包均通过；
+  **未做浏览器内人工复验**（代码路径已用真实渲染 + 实时 API 事件验证），
+  需要在实际窗口里确认连续输入 / 横竖屏任务的观感。
 - **未跑真实配音**：`--dub` 真机出片仍未执行（同 0.11.0 的验证边界）；AI 优化只验证到
   FakeCloud / 本地 chat 回调与响应形状，未在真实模型上评估提示词质量。
 - `build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查（编辑后恢复并逐字节验证 `EF BB BF`）；

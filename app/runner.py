@@ -62,9 +62,13 @@ CREATE_NO_WINDOW = 0x08000000
 LOG_FLUSH_INTERVAL = 0.1
 LOG_BATCH_MAX = 40
 PROGRESS_MIN_INTERVAL = 0.25
-# One preview frame every ~240 ms.  TAEH3 redraws the HUD at ~220 ms; emitting
-# per sampling step (the old rule) threw away the engine's whole animation.
+# The preview is a ~4 fps video: the engine redraws its HUD (and animates the
+# TAEH3 keyframes) every ~220 ms, and the card follows that cadence. The only
+# thing that must not happen is mixing transports inside the stream.
 PREVIEW_MIN_INTERVAL = 0.24
+# When Kitty is configured the engine may need a moment before its first APC.
+# Wait it out instead of flashing the much smaller ANSI half-block frames.
+KITTY_GRACE_S = 2.5
 # A stage without a step counter is re-published at most this often so the
 # elapsed timer keeps ticking through long encodes without spamming SSE.
 PHASE_HEARTBEAT_S = 5.0
@@ -756,6 +760,12 @@ class JobRunner:
         last_preview_step: int | None = None
         last_preview_total: int | None = None
         last_preview_at = 0.0
+        # Once Kitty has produced a frame, the ANSI half-block fallback (80x46 vs
+        # 512x295) must never be mixed in again: alternating sizes/sharpness at
+        # 4 fps reads as flicker. Before the first APC the runner waits a short
+        # grace period instead of publishing the low-resolution fallback.
+        kitty_seen = False
+        kitty_grace_until = 0.0
         # ``--preview`` is advertised only by the render subcommand, so a future
         # ``refmod`` body must not get it.
         argv = [str(engine.get("exePath")), *list(engine.get("prefixArgs") or []), *body, *extra]
@@ -854,28 +864,44 @@ class JobRunner:
             )
             self._taskbar_update(pct)
 
-        def emit_preview(*, force: bool = False, step: int | None = None, total: int | None = None) -> None:
+        def emit_preview(*, force: bool = False, step: int | None = None, total: int | None = None) -> bool:
             """Take the newest decoded frame and persist it for the UI.
 
             Kitty frames win when both decoders produced one: the APC carries
             the TAEH3 image at 3-6x the resolution of the half-block fallback.
+            The stream must stay on one transport: once Kitty has delivered a
+            frame the ANSI fallback is skipped, and before the first APC the
+            runner waits a short grace period instead of publishing the much
+            smaller half-block image (the 512x295 -> 80x46 jump is the flicker).
             """
             nonlocal preview_seq, last_preview_step, last_preview_total, last_preview_at
+            nonlocal kitty_seen, kitty_grace_until
             if preview_decoder is None and kitty_decoder is None:
-                return
+                return False
             if step is not None:
                 last_preview_step = step
             if total is not None:
                 last_preview_total = total
-            frame = (
-                kitty_decoder.take()
-                if kitty_decoder is not None and preview_source == "taeh3"
-                else None
-            )
+            frame = None
+            if kitty_decoder is not None and preview_source == "taeh3":
+                frame = kitty_decoder.take()
+                if frame is not None:
+                    kitty_seen = True
+                elif kitty_seen:
+                    # A missing APC only means "no new Kitty frame yet"; the
+                    # low-resolution half-block frame is not an acceptable
+                    # substitute once the stream is already Kitty.
+                    return False
+                else:
+                    now = time.monotonic()
+                    if not kitty_grace_until:
+                        kitty_grace_until = now + KITTY_GRACE_S
+                    if now < kitty_grace_until:
+                        return False
             if frame is None and preview_decoder is not None:
                 frame = preview_decoder.take(force=force)
             if frame is None:
-                return
+                return False
             last_preview_at = time.monotonic()
             preview_seq += 1
             try:
@@ -893,22 +919,26 @@ class JobRunner:
                 )
             except Exception:  # noqa: BLE001 - preview must never fail a render
                 log.warning("could not store sampling preview", exc_info=True)
-                return
+                return False
             self.bus.publish("job.preview", {"jobId": job_id, **meta})
+            return True
 
         def maybe_emit_preview(*, force: bool = False) -> None:
-            """Emit at most one frame per ``PREVIEW_MIN_INTERVAL`` seconds.
+            """Publish the newest preview frame at the engine's ~4 fps cadence.
 
-            TAEH3 animates its keyframes at ~220 ms; the old "one frame per
-            sampling step" rule discarded that animation entirely.
+            The card plays the engine's keyframe animation as a short video; one
+            frame per sampling step turned it into a slideshow.
             """
             if preview_decoder is None and kitty_decoder is None:
                 return
-            if last_preview_step is None and not force:
+            if force:
+                emit_preview(force=True)
                 return
-            if not force and time.monotonic() - last_preview_at < PREVIEW_MIN_INTERVAL:
+            if last_preview_step is None:
                 return
-            emit_preview(force=force)
+            if time.monotonic() - last_preview_at < PREVIEW_MIN_INTERVAL:
+                return
+            emit_preview(force=False)
 
         def handle_line(line: str) -> None:
             nonlocal last_pct, last_progress_at, current_phase, last_phase_at

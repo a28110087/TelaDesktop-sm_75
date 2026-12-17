@@ -5305,6 +5305,14 @@ html[data-reduce-motion="true"] *::after {
   display: block;
 }
 
+/* Canvas keeps the previous frame until the next bitmap is decoded, so a slow
+   frame never flashes black between 4 fps updates. */
+.job-preview-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .job-preview-meta {
   display: flex;
   flex-direction: column;

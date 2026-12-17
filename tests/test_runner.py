@@ -100,8 +100,8 @@ FAKE_ENGINE = textwrap.dedent(
         sys.exit(0)
 
     if mode == "preview_anim":
-        # Three frames per step: the runner must not cap itself at one frame
-        # per sampling step any more (TAEH3 animates its keyframes).
+        # Three frames per step, like the engine's keyframe animation; the
+        # runner must keep publishing them (~4 fps) rather than one per step.
         for step in range(1, 3):
             print(f"step {step}/2", flush=True)
             for frame in range(3):
@@ -152,7 +152,16 @@ FAKE_ENGINE = textwrap.dedent(
                 flush=True,
             )
             print("", flush=True)
-            time.sleep(0.02)
+            # tela also paints the half-block rows around every APC; the runner
+            # must not mix those 32px frames into a Kitty preview.
+            for tick in range(5):
+                for row in range(8):
+                    print(
+                        f"\\x1b[38;2;{20 + row};30;40m" + "▀" * 32 + f"  step {step}/2\\x1b[0m",
+                        flush=True,
+                    )
+                print("", flush=True)
+                time.sleep(0.12)
         if out_path:
             Path(out_path).parent.mkdir(parents=True, exist_ok=True)
             Path(out_path).write_bytes(b"fake-mp4")
@@ -785,7 +794,11 @@ def test_preview_can_be_disabled(tmp_path: Path, fake_engine: Path) -> None:
 def test_preview_publishes_several_frames_per_step(
     tmp_path: Path, fake_engine: Path, monkeypatch
 ) -> None:
-    """TAEH3 animates keyframes inside one step; the runner must keep them."""
+    """TAEH3 animates keyframes inside one step; the runner must keep them.
+
+    The card is meant to play a ~4 fps preview video, not a slideshow: the
+    engine redraws its HUD (and animates keyframes) every ~220 ms.
+    """
     import app.runner as runner_module
 
     monkeypatch.setattr(runner_module, "PREVIEW_MIN_INTERVAL", 0.0)
@@ -820,6 +833,11 @@ def test_preview_kitty_frames_are_decoded(tmp_path: Path, fake_engine: Path) -> 
     assert done["status"] == "succeeded", done
     assert preview["transport"] == "kitty"
     assert (preview["width"], preview["height"]) == (4, 2)
+    # The half-block rows painted next to each APC must never be mixed in once
+    # Kitty has produced a frame: the 4x2 vs 32x16 swap reads as flicker.
+    previews = [payload for name, payload in events if name == "job.preview"]
+    assert previews
+    assert {(item["width"], item["height"]) for item in previews} == {(4, 2)}
     log = store.tail_log_text(job["id"], lines=100)
     # The APC payload is base64, not ANSI: it must never reach run.log.
     assert "\x1b_G" not in log
