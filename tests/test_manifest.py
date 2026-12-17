@@ -80,6 +80,9 @@ def test_bundled_manifest_targets_are_role_dirs() -> None:
         "diffusion_models",
         "text_encoders",
         "vae",
+        # TAEH3 lives in the engine's own preview directory; it is optional and
+        # deliberately not part of the renderable VAE role.
+        "vae_approx",
         "loras",
         "refmods",
     }

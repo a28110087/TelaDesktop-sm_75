@@ -477,6 +477,62 @@ def test_capabilities_probe_text_quant_values(manager: EngineManager, tmp_path: 
     assert manager.capabilities(refresh=True)["textQuant"] == []
 
 
+def test_capabilities_probe_preview_values(manager: EngineManager, tmp_path: Path, monkeypatch) -> None:
+    """``--preview`` alone is old news; the accepted *values* decide the mode."""
+    manager.install_zip(make_engine_zip(tmp_path / "0.5.22.zip", "0.5.22"))
+    monkeypatch.setattr(engine_module.paths, "capabilities_dir", lambda: tmp_path / "capabilities")
+    hud = (
+        "hud:   --preview <auto|on|off|linear|vae|path>[:fps=<N>] (default auto: live HUD "
+        "on TTY; auto-downloads 9.9 MB taeh3_decoder_int8.safetensors)\n"
+        "       --preview-scale <0.5..4> (default 1: scale live preview and final Kitty image)"
+    )
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, "Usage: tela render\n" + hud))
+
+    caps = manager.capabilities(refresh=True)
+    assert caps["previewVae"] is True
+    assert caps["previewFps"] is True
+    assert caps["previewKitty"] is True
+    assert caps["probeVersion"] == engine_module.CAPABILITY_PROBE_VERSION
+
+    # 0.4/0.5.18-era help only lists on|off: no ``vae`` value, no fps modifier.
+    monkeypatch.setattr(
+        engine_module,
+        "run_capture",
+        lambda *a, **k: (0, "Usage: tela render --preview <on|off>\n       --preview-scale <0.5..4>"),
+    )
+    old = manager.capabilities(refresh=True)
+    assert old["previewVae"] is False
+    assert old["previewFps"] is False
+    # No "Kitty" anywhere in the help text.
+    assert old["previewKitty"] is False
+
+
+def test_capabilities_probe_sampler_values(manager: EngineManager, tmp_path: Path, monkeypatch) -> None:
+    """The selectable sampler list comes from the engine's own help enum."""
+    manager.install_zip(make_engine_zip(tmp_path / "0.5.22.zip", "0.5.22"))
+    monkeypatch.setattr(engine_module.paths, "capabilities_dir", lambda: tmp_path / "capabilities")
+    help_text = (
+        "usage: tela render [--sampler <lcm|euler|piflow|res_multistep|res_2s|er_sde|"
+        "euler_ancestral|dpmpp_2m|dpmpp_2m_sde|dpmpp_3m_sde>]"
+    )
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, help_text))
+
+    caps = manager.capabilities(refresh=True)
+    assert caps["samplers"] == [
+        "lcm",
+        "euler",
+        "piflow",
+        "res_multistep",
+        "res_2s",
+        "er_sde",
+        "euler_ancestral",
+        "dpmpp_2m",
+        "dpmpp_2m_sde",
+        "dpmpp_3m_sde",
+    ]
+    assert caps["probeVersion"] == engine_module.CAPABILITY_PROBE_VERSION
+
+
 def test_preferred_cuda_asset_follows_the_driver_ceiling(monkeypatch) -> None:
     class _Gpu:
         def __init__(self, driver: str) -> None:

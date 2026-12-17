@@ -56,34 +56,70 @@ function Elapsed({ startedAt }: { startedAt: string | null }) {
   return <span className="mono small">已运行 {formatDuration(seconds)}</span>;
 }
 
+/** Preload the next frame so a 4 fps swap does not flash an empty <img>. */
+function usePreloadedImage(src: string): string {
+  const [shown, setShown] = useState(src);
+  useEffect(() => {
+    if (!src || src === shown) return;
+    let cancelled = false;
+    const probe = new Image();
+    // Even on error show the URL: the browser's own retry/error state is more
+    // honest than freezing the previous frame forever.
+    probe.onload = () => {
+      if (!cancelled) setShown(src);
+    };
+    probe.onerror = () => {
+      if (!cancelled) setShown(src);
+    };
+    probe.src = src;
+    return () => {
+      cancelled = true;
+    };
+  }, [src, shown]);
+  return shown || src;
+}
+
 /**
- * Latest low-resolution sampling preview.
+ * Live sampling preview.
  *
- * The image comes from tela's terminal HUD, so it is intentionally presented
- * as a thumbnail with an explicit "not the final frame" label.  It is hidden
- * after success because the real artifact card below is then authoritative.
+ * tela 0.5.22 decodes each sampling step through TAEH3 and animates up to eight
+ * keyframes (~220 ms) on its HUD; the runner keeps one frame per ~240 ms.  The
+ * card has to say which decoder produced the pixels: a linear projection is a
+ * rough colour estimate, not a neural preview, and must not be labelled "实时".
  */
 function PreviewCard({ job }: { job: Job }) {
   const preview = job.preview;
+  // Hooks must run unconditionally: compute the URL before the early return.
+  const src = preview ? api.jobPreviewUrl(job.id, preview.seq) : "";
+  const shown = usePreloadedImage(src);
   if (!preview) return null;
   if (job.status !== "running" && job.status !== "failed" && job.status !== "cancelled") return null;
+  const live = preview.source === "taeh3";
+  const linear = preview.source === "linear";
+  const running = job.status === "running";
   const step =
     typeof preview.step === "number" && typeof preview.total === "number"
       ? `第 ${preview.step} / ${preview.total} 步`
       : "采样预览";
+  const size =
+    preview.width && preview.height ? `${preview.width}×${preview.height}` : "等待首帧";
+  const fps = live && preview.fps ? ` · ${preview.fps} fps` : "";
+  const badge = live ? "TAEH3 实时" : linear ? "线性估算" : "引擎预览";
   return (
     <section className="wb-card job-preview-card">
       <header className="wb-card-head">
         <ScanEye size={15} />
         <h3>采样预览</h3>
-        <Badge tone="info">低清</Badge>
+        <Badge tone={live ? "success" : linear ? "warn" : "info"} dot={live && running}>
+          {badge}
+        </Badge>
         <span className="spacer" />
         <span className="muted small">{step}</span>
       </header>
       <div className="wb-card-body job-preview-body">
         <div className="job-preview-frame">
           <img
-            src={api.jobPreviewUrl(job.id, preview.seq)}
+            src={shown || undefined}
             alt="采样过程预览"
             width={preview.width || undefined}
             height={preview.height || undefined}
@@ -93,12 +129,17 @@ function PreviewCard({ job }: { job: Job }) {
         </div>
         <div className="job-preview-meta">
           <p className="muted small">
-            {job.status === "failed" || job.status === "cancelled"
+            {!running
               ? "任务结束前的最后一帧，不是最终产物。"
-              : "来自终端 HUD 的低清降噪预览，不是最终画质。"}
+              : live
+                ? "TAEH3 神经解码的采样关键帧，会随每一步刷新，不是最终画质。"
+                : linear
+                  ? "当前是线性估算预览（未找到 TAEH3 解码器或未启用），不是神经解码画质。"
+                  : "来自引擎终端 HUD 的采样预览，不是最终画质。"}
           </p>
           <p className="muted small mono">
-            {preview.width && preview.height ? `${preview.width}×${preview.height}` : "等待首帧"}
+            {size}
+            {fps}
             {preview.at ? ` · ${dateTime(preview.at)}` : ""}
           </p>
         </div>

@@ -33,6 +33,12 @@ FAKE_ENGINE = textwrap.dedent(
         mode = "crash"
     elif "--hud" in args:
         mode = "hud"
+    elif "--preview-anim" in args:
+        mode = "preview_anim"
+    elif "--preview-kitty" in args:
+        mode = "preview_kitty"
+    elif "--preview-linear" in args:
+        mode = "preview_linear"
     elif "--preview" in args:
         mode = "preview"
     elif "--stages" in args:
@@ -87,6 +93,66 @@ FAKE_ENGINE = textwrap.dedent(
             print("", flush=True)
             print(f"step {step}/2", flush=True)
             time.sleep(0.05)
+        if out_path:
+            Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(out_path).write_bytes(b"fake-mp4")
+        print("render complete", flush=True)
+        sys.exit(0)
+
+    if mode == "preview_anim":
+        # Three frames per step: the runner must not cap itself at one frame
+        # per sampling step any more (TAEH3 animates its keyframes).
+        for step in range(1, 3):
+            print(f"step {step}/2", flush=True)
+            for frame in range(3):
+                for row in range(8):
+                    print(
+                        f"\\x1b[38;2;{20 + row};{30 + frame};40m"
+                        + "▀" * 32
+                        + f"  step {step}/2\\x1b[0m",
+                        flush=True,
+                    )
+                print("", flush=True)
+                time.sleep(0.01)
+        if out_path:
+            Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(out_path).write_bytes(b"fake-mp4")
+        print("render complete", flush=True)
+        sys.exit(0)
+
+    if mode == "preview_linear":
+        # tela logs the downgrade on stderr; the metadata must follow it.
+        print("TAEH3 preview unavailable (fake); using linear preview", flush=True)
+        for step in range(1, 2):
+            for row in range(8):
+                print(f"\\x1b[38;2;{20 + row};30;40m" + "▀" * 32 + f"  step {step}/1\\x1b[0m", flush=True)
+            print("", flush=True)
+            print(f"step {step}/1", flush=True)
+            time.sleep(0.02)
+        if out_path:
+            Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(out_path).write_bytes(b"fake-mp4")
+        print("render complete", flush=True)
+        sys.exit(0)
+
+    if mode == "preview_kitty":
+        import base64
+
+        width, height = 4, 2
+        payload = base64.b64encode(bytes([255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]) * 2).decode("ascii")
+        for step in range(1, 3):
+            print(f"step {step}/2", flush=True)
+            print(
+                f"\\x1b_Ga=T,f=24,s={width},v={height},q=2,m=1;"
+                + payload[:8]
+                + "\\x1b\\\\"
+                + "\\x1b_Gm=0;"
+                + payload[8:]
+                + "\\x1b\\\\",
+                flush=True,
+            )
+            print("", flush=True)
+            time.sleep(0.02)
         if out_path:
             Path(out_path).parent.mkdir(parents=True, exist_ok=True)
             Path(out_path).write_bytes(b"fake-mp4")
@@ -177,6 +243,7 @@ def _runner(
     output_dir: Path | None = None,
     models_dir: Path | None = None,
     preview_args: list[str] | None = None,
+    preview_meta: dict | None = None,
 ):
     store = JobStore(tmp_path / "jobs")
     bus = EventBus()
@@ -198,6 +265,8 @@ def _runner(
         }
         if preview_args is not None:
             engine["previewArgs"] = list(preview_args)
+        if preview_meta is not None:
+            engine["preview"] = dict(preview_meta)
         return engine
 
     runner = JobRunner(
@@ -711,6 +780,66 @@ def test_preview_can_be_disabled(tmp_path: Path, fake_engine: Path) -> None:
     assert done["preview"] is None
     assert not store.preview_path(job["id"]).exists()
     assert not any(name == "job.preview" for name, _payload in events)
+
+
+def test_preview_publishes_several_frames_per_step(
+    tmp_path: Path, fake_engine: Path, monkeypatch
+) -> None:
+    """TAEH3 animates keyframes inside one step; the runner must keep them."""
+    import app.runner as runner_module
+
+    monkeypatch.setattr(runner_module, "PREVIEW_MIN_INTERVAL", 0.0)
+    runner, store, events, _out = _runner(
+        tmp_path,
+        fake_engine,
+        preview_meta={"source": "taeh3", "transport": "ansi", "fps": 4},
+    )
+    job = runner.submit(_spec(tmp_path), title="anim", extra_args=["--preview-anim"])
+    done = _wait(store, job["id"])
+    _wait_event(events, "job.finished")
+
+    previews = [payload for name, payload in events if name == "job.preview"]
+    assert done["status"] == "succeeded", done
+    assert len(previews) >= 4  # three frames per step, not one
+    assert done["preview"]["source"] == "taeh3"
+    assert done["preview"]["transport"] == "ansi"
+    assert done["preview"]["fps"] == 4
+
+
+def test_preview_kitty_frames_are_decoded(tmp_path: Path, fake_engine: Path) -> None:
+    runner, store, events, _out = _runner(
+        tmp_path,
+        fake_engine,
+        preview_meta={"source": "taeh3", "transport": "kitty", "fps": 4},
+    )
+    job = runner.submit(_spec(tmp_path), title="kitty", extra_args=["--preview-kitty"])
+    done = _wait(store, job["id"])
+    _wait_event(events, "job.finished")
+
+    preview = done["preview"]
+    assert done["status"] == "succeeded", done
+    assert preview["transport"] == "kitty"
+    assert (preview["width"], preview["height"]) == (4, 2)
+    log = store.tail_log_text(job["id"], lines=100)
+    # The APC payload is base64, not ANSI: it must never reach run.log.
+    assert "\x1b_G" not in log
+    assert "Gm=" not in log
+
+
+def test_preview_source_downgrades_when_the_engine_falls_back(
+    tmp_path: Path, fake_engine: Path
+) -> None:
+    runner, store, events, _out = _runner(
+        tmp_path,
+        fake_engine,
+        preview_meta={"source": "taeh3", "transport": "ansi", "fps": 4},
+    )
+    job = runner.submit(_spec(tmp_path), title="linear", extra_args=["--preview-linear"])
+    done = _wait(store, job["id"])
+    _wait_event(events, "job.finished")
+
+    assert done["status"] == "succeeded", done
+    assert done["preview"]["source"] == "linear"
 
 
 # -- system notification / taskbar (A6) -----------------------------------

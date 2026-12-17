@@ -1,10 +1,11 @@
 ﻿; Tela Desktop —— NSIS 安装脚本
 ;
 ; 用法（由 build.ps1 调用）：
-;   makensis /DAPP_VERSION=0.12.0 /DAPP_VERSION4=0.12.0.0 installer.nsi
+;   makensis /DAPP_VERSION=0.12.1 /DAPP_VERSION4=0.12.1.0 installer.nsi
 ;
 ; 说明：
-;   - 按用户安装到 %LOCALAPPDATA%\TelaStudio（APP_ID 保持不变以便原地升级），与 app/paths.py 的冻结布局一致；
+;   - 新安装默认装到 %LOCALAPPDATA%\TelaDesktop；APP_ID 仍为 TelaStudio（注册表/升级身份），
+;     已安装用户由 InstallDirRegKey 沿用原目录，不丢失 config/jobs/library/logs；
 ;   - 安装前检测 WebView2 Runtime；缺失时尝试运行 assets 下的离线安装包，
 ;     没有离线包则提示用户下载（应用仍可用 --browser 模式启动）；
 ;   - 若 build\payload\engines\tela 存在，则提供“内置 tela 引擎”可选组件；
@@ -23,10 +24,10 @@ RequestExecutionLevel user
 
 ; ---------- 版本回退（直接调用 makensis 时） ----------
 !ifndef APP_VERSION
-  !define APP_VERSION "0.12.0"
+  !define APP_VERSION "0.12.1"
 !endif
 !ifndef APP_VERSION4
-  !define APP_VERSION4 "0.12.0.0"
+  !define APP_VERSION4 "0.12.1.0"
 !endif
 
 ; ---------- 基本信息 ----------
@@ -49,7 +50,7 @@ RequestExecutionLevel user
 Name "${APP_NAME} ${APP_VERSION}"
 BrandingText "${APP_NAME} ${APP_VERSION}"
 OutFile "..\dist\TelaDesktop-Setup-${APP_VERSION}.exe"
-InstallDir "$LOCALAPPDATA\${APP_ID}"
+InstallDir "$LOCALAPPDATA\TelaDesktop"
 InstallDirRegKey HKCU "${APP_KEY}" "InstallDir"
 ShowInstDetails show
 ShowUninstDetails show

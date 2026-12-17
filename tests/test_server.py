@@ -139,6 +139,58 @@ def test_bootstrap_shape(app_env) -> None:
     assert payload["features"]["library"] is True
     assert payload["features"]["models"] is True
     assert payload["settings"]["resolved"]["dataRoot"].endswith("data")
+    # TAEH3 preview facts: no decoder in the empty model root, ANSI by default.
+    assert payload["preview"]["enabled"] is True
+    assert payload["preview"]["transport"] == "ansi"
+    assert payload["preview"]["fps"] == 4
+    assert payload["preview"]["taeh3"]["available"] is False
+    assert payload["preview"]["modelId"] == "vae-taeh3-preview"
+
+
+def test_preview_target_follows_engine_capabilities_and_assets(app_env) -> None:
+    """``vae`` is only used when the file exists; a disabled preview uses ``linear``."""
+    client, ctx, _tmp = app_env
+    client.get("/")
+    models = _tmp / "models"
+    models.mkdir(parents=True, exist_ok=True)
+    ctx.settings.update({"paths": {"models": str(models)}})
+    decoder = models / "vae_approx" / "taeh3_decoder_int8.safetensors"
+    decoder.parent.mkdir(parents=True, exist_ok=True)
+    decoder.write_bytes(b"x")
+    caps = {
+        "flags": ["--preview", "--preview-scale"],
+        "previewVae": True,
+        "previewFps": True,
+        "previewKitty": True,
+    }
+
+    args, meta = ctx._preview_target(caps)
+    assert args == ["--preview", "vae:fps=4", "--preview-scale", "3"]
+    assert meta == {"source": "taeh3", "transport": "ansi", "fps": 4}
+
+    ctx.settings.update({"ui": {"samplingPreviewTransport": "kitty"}})
+    args, meta = ctx._preview_target(caps)
+    assert args == ["--preview", "vae:fps=4", "--preview-scale", "2"]
+    assert meta["transport"] == "kitty"
+
+    # Missing decoder: ``vae`` would abort the render, so ask for ``linear``.
+    decoder.unlink()
+    args, meta = ctx._preview_target(caps)
+    assert args == ["--preview", "linear", "--preview-scale", "3"]
+    assert meta["source"] == "linear"
+
+    # Disabled preview still needs the HUD (step n/m) but must not pay for TAEH3.
+    ctx.settings.update({"ui": {"samplingPreview": False, "samplingPreviewTransport": "ansi"}})
+    args, meta = ctx._preview_target(caps)
+    assert args == ["--preview", "linear", "--preview-scale", "0.5"]
+    assert meta["source"] == "linear"
+
+    # 0.5.18-era engine: only on|off, and no --preview-scale.
+    ctx.settings.update({"ui": {"samplingPreview": True}})
+    args, meta = ctx._preview_target({"flags": ["--preview"], "previewVae": False})
+    assert args == ["--preview", "on"]
+    assert meta["source"] == "auto"
+    assert meta["transport"] == "ansi"
 
 
 def test_settings_patch_deep_merges(app_env) -> None:

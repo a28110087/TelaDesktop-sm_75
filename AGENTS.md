@@ -8,7 +8,7 @@
 4. `design.md` —— 架构、数据布局、引擎安装算法与 M0–M6 里程碑（约 112 KB，建议用 `grep` + 分段 `read`）。
 5. `features.md` —— 产品功能清单与 MVP 边界。
 
-当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）、素材槽「从作品库选」与提示词助手「素材理解」已交付（`0.10.2`）、受管引擎升级到 **tela 0.5.22** 并完成全部适配（`0.11.0`）、SelfLift 潜空间放大接入（`0.12.0`）**，版本 **`0.12.0`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）、素材槽「从作品库选」与提示词助手「素材理解」已交付（`0.10.2`）、受管引擎升级到 **tela 0.5.22** 并完成全部适配（`0.11.0`）、SelfLift 潜空间放大接入（`0.12.0`）、任务详情升级为 TAEH3 实时预览（`0.12.1`，ANSI / Kitty 双通道，含模型下载代理修复重打包）**，版本 **`0.12.1`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
 
 ---
 
@@ -17,7 +17,7 @@
 > 逐条交付记录、历史验证日志与每次构建的细节已归档到 `docs/history.md`。
 > 这里只保留「现在是怎样」和必须遵守的约束。
 
-- 应用版本：`0.12.0`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；0.10.2 补素材槽「从作品库选」与提示词助手「素材理解」；0.11.0 把受管/推荐引擎升到 **tela 0.5.22**，并一并交付引擎适配复核修复、故事板串接与 per-shot 参考（Task 0）、`:prompt`、RenderSpec 复现/回放、guidance/slg/dial、extend 续写与 dub 配音（Task 1–5）；0.12.0 接入 tela 0.5.20+ 的 SelfLift 两段式 `--latent-upscaler` 与规则 33（`V33`）；`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
+- 应用版本：`0.12.1`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；0.10.2 补素材槽「从作品库选」与提示词助手「素材理解」；0.11.0 把受管/推荐引擎升到 **tela 0.5.22**，并一并交付引擎适配复核修复、故事板串接与 per-shot 参考（Task 0）、`:prompt`、RenderSpec 复现/回放、guidance/slg/dial、extend 续写与 dub 配音（Task 1–5）；0.12.0 接入 tela 0.5.20+ 的 SelfLift 两段式 `--latent-upscaler` 与规则 33（`V33`）；0.12.1 把任务详情采样预览升级为 tela 0.5.22 的 TAEH3 实时预览（4 fps、ANSI / Kitty 双通道、可下载解码器、缺解码器回退 linear），并在同版本重打包中修复代理导致的模型下载失败（无 scheme 代理自动补 `http://`、SOCKS 支持 socksio、未知异常带真实原因）；`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
 - 已完成（M0–M4 + M5 故事板 + M5 RefMod + M6 提示词助手 + M6 平台化 · serve + M7 客户端自更新；逐条细节见 `docs/history.md`）：
   - **M0 外壳**：WebView2 桌面壳（失败降级到浏览器）、FastAPI 本地 API（会话 Cookie / Origin 白名单 / CSP / 单实例 / 日志 / SSE）、GPU 与 `tela doctor --json` 检测、设置与诊断包、PyInstaller onedir + NSIS 安装包。
   - **M1 建模与运行**：Spec 归一化与硬约束校验、`#/generate` 工作台（素材槽 / 六段式提示词 / 参数 / 校验 / 命令预览 / 草稿）、串行 JobRunner（子进程 + Job Object + 取消兜底）、`#/queue` 队列与失败诊断、`#/library` 作品库索引与一键复现。
@@ -34,13 +34,16 @@
   - **引擎升级 tela 0.5.18 → 0.5.22（`0.11.0`）**：`app/engine.py` 的发布资产选择改为**按驱动 CUDA 版本优先 `-cu134.zip`、回退 `-cu128.zip`、再回退 legacy `windows-x86_64.zip`**（`pick_windows_asset()` / `preferred_cuda_asset()`）；`doctor()` 兼容 0.5.22 的**对象型 `checkpoints`** 与复数 `vaes` / `text_encoders`（并修正「视频 VAE / 图像 VAE」文件名优先匹配）；`app/nvsmi.py` 的兼容层收敛到 **`< 0.5.20`**（0.5.20 起引擎自己把 ACP 输出转 UTF-8，manifest 仍在但不再需要 shim）；`app/diagnose.py` 的 `JOB_SHOTS_PROMPT_CODEPAGE` 只在 `< 0.5.19` 生效；前端「精度」面板按部件拆分候选值，新增 `text=w4a16`（仅 0.5.22+ 显示）。复核修复（2026-12-16）：`util.cuda_key()` 统一两段式 CUDA 比较（readiness 的 12.8 下限此前实际失效）、资产回退在 cu128 主机上不再越过 legacy 选 cu134、`doctor()` 按 `build.cuda_toolkit` 校验已安装包并尊重 `missing_components`、`capabilities.textQuant` 用 `--help` 探测 `w4a16`。
   - **backlog Task 1–3（`0.11.0`）**：`app/renderspec.py` 读取成品内嵌 RenderSpec（PNG tEXt / MP4 comment / safetensors / JSON），作品库新增「载入内嵌参数」与 `mode=replay` 的「1:1 回放」；`--ref ...:prompt` 进入素材槽（音频 / pinned / Remake 拒绝）；`--guidance` / `--slg` / `--dial` 进入专家模式（`V32` 语法与能力门控），模型根新增 `dials/` 扫描；输出区可选择写入 / 不写入渲染元数据。
   - **backlog Task 4–5（`0.11.0`）**：`--extend` 续写（源路径 / 锁定帧数 / `at` / `no-audio` / `soft`，可跟随源尺寸）进入专家模式；新 `dub` 模式与 `#/tools/dub` 配音页（单视频 + 提示词，只重生成音频；mp4 保留画面，wav/flac/mp3 纯音频）；`V32` 校验冲突输入、源类型与扩展名，产物收集支持 `.mp3`。
+  - **TAEH3 实时预览（`0.12.1`）**：0.5.22 的 `--preview on` 已经是「HUD + TAE 自动」，应用此前按「每步一帧、≤120px」消费它。现在按能力/资产选值：有 `--preview vae` 且 `find_taeh3()` 找到 `vae_approx/`（或 `vae/`）下的 `taeh3_decoder_int8.safetensors` / `taeh3.safetensors` → `--preview vae:fps=4`；缺文件或预览关闭 → `--preview linear`（绝不让 `vae` 硬失败、也不让 `on` 在渲染中联网下载）；0.5.18/0.5.19 → `on`。`app/preview.py` 新增 Kitty APC 解码（`TELA_PREVIEW_PROTO=kitty`，512/768 px 长边）与 `strip_apc()`；runner 改成 **约 4 帧/秒**（同一采样步可多次）并发布 `source` / `transport` / `fps`；`ui.samplingPreviewTransport=ansi|kitty`、设置页 TAEH3 状态与一键下载（清单条目 `vae-taeh3-preview`，约 9.9 MB）；前端预览卡标注「TAEH3 实时 / 线性估算」并预加载防闪。**Kitty 的前置条件**：引擎 advertises Kitty、设置选 `kitty`，且渲染子进程**不能带 `NO_COLOR`**（`supports_kitty_graphics()` 先判它）——`env_for_engine()` 因此按 transport 决定 `NO_COLOR` / `TELA_PREVIEW_PROTO`。
+  - **模型下载代理修复（`0.12.1` 重打包）**：`app/downloader.py` 的 `_normalize_proxy()` 给无 scheme 的代理（用户常填 `127.0.0.1:7890`）补 `http://`，否则 httpx 抛 `ValueError: Unknown scheme`，会绕过 `httpx.HTTPError` 分支落到服务层通用异常，界面只剩「下载过程异常」；SOCKS 代理缺 `socksio` 时改为 `MODEL_PROXY_UNSUPPORTED`（`requirements.txt` 新增 `socksio`、`TelaDesktop.spec` 加 hiddenimports）；`_transfer` 末尾把其他异常统一包成 `MODEL_DOWNLOAD_INTERNAL` 并带类型/文本；前端 toast 优先显示 `error.detail`。版本不另起，仍为 `0.12.1`。
+  - **采样器补全（`0.12.1` 重打包）**：`app/engine.py` 从 `tela render --help` 的 `--sampler <...>` 枚举解析 `capabilities.samplers`（`CAPABILITY_PROBE_VERSION=3`）；前端 `ParamsPanel` 用它渲染，0.5.22 的 10 个值全部可选（lcm / euler / piflow / res_multistep / res_2s / er_sde / euler_ancestral / dpmpp_2m / dpmpp_2m_sde / dpmpp_3m_sde），回滚旧引擎时只显示该引擎支持的值。
   - 仍未做：局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入、`tela quantize` 向导、serve 在线试调（backlog Task 6）、Ideogram 4.6 模型线（backlog Task 7）、独立示例工程。
-- 验证状态（最近一次，`0.12.0` 交付，2026-12-16）：`pytest` **1067 passed**（含 SelfLift、规则 33、0.5.22 适配与既有回归）；`tsc --noEmit` / `pnpm build` 通过；`build.ps1` 完整流水线通过（45.4 MB 应用 + 22,830,138 字节安装包，冒烟 health 通过，exe 与安装包 FileVersion/ProductVersion 均为 `0.12.0`）。真实引擎 `0.5.22`（cu134 / CUDA 13.4 / abi v5）已手工验证：SelfLift `256x256 5 帧 1+1` 冒烟 `exit=0`、`latent_upscaler src=256x256 dst=512x512`、成品 RenderSpec 含 `steps=2` 与 `latent-upscaler=...:1+1:x2` 且应用回填一致；此前 0.5.22 的 t2v、Ref2VA、中文 `--shots`、RefMod、`tela serve` 与引擎安装/回滚回归均通过。73 帧 A/B 因桌面占用显存未跑，真实自更新闭环仍未实跑。
-- 产物（2026-12-16 重建，**`0.12.0`**；未内置引擎；含 SelfLift 与规则 33；前端 bundle `index--bUQnp6M.js` 749.37 kB / `index-ChyrkYro.css` 92.89 kB）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 45.4 MB，FileVersion/ProductVersion 均为 `0.12.0`）。
-  - `dist\TelaDesktop-Setup-0.12.0.exe` —— NSIS 安装包（22,830,138 字节，SHA256 `B06B7B07FD56B0EF99C2CB2228926992EF1561886A2AD51A16A22D0E3E437B69`）。
-  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.12.0.exe` —— 工作区外的发布副本（同一构建）。
-  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
+- 验证状态（最近一次，`0.12.1` 重打包，2026-12-17）：`pytest` **1083 passed**（TAEH3 / Kitty / 门控 + 代理归一化 / 非法 scheme / SOCKS 缺 socksio / 未知异常包装 / 跨盘转存回退 / 采样器枚举）；`tsc --noEmit` 与 `pnpm build` 通过（`index-COuCjwcI.js` 752.08 kB / `index-ChyrkYro.css` 92.89 kB）；`build.ps1` 完整流水线通过（45.42 MB 应用 + 22,846,098 字节安装包，冒烟健康检查通过，exe 与安装包版本均为 `0.12.1`）。打包后端到端实测：TAEH3 解码器下载 `complete`（9,902,232 字节），跨盘 `D:` → `F:` 转存走复制回退（单测覆盖 EXDEV），`socks5://` 代理缺少服务器时返回「下载中断」而不是 ImportError，「127.0.0.1:7890」自动补 scheme 后可用。真实引擎 TAEH3 观感与 Kitty 端到端仍待在 GUI 里实跑。
+- 产物（2026-12-17 重打包，**`0.12.1`**；未内置引擎；含 TAEH3 实时预览、下载代理 / 跨盘转存修复、默认安装目录 `TelaDesktop`；前端 bundle `index-COuCjwcI.js` 752.08 kB / `index-ChyrkYro.css` 92.89 kB）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 45.42 MB，FileVersion/ProductVersion 均为 `0.12.1`）。
+  - `dist\TelaDesktop-Setup-0.12.1.exe` —— NSIS 安装包（22,846,098 字节，SHA256 `D48DECAFF015F644F9D7D06074AE821E0BD6EF2C3A1F5C3D2E08AB1EC1A77E1C`）。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.12.1.exe` —— 工作区外的发布副本（同一构建）。
+  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` / `0.12.0` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 
@@ -88,7 +91,7 @@ app/                     Python 后端
   library.py             作品库索引（SQLite）、元数据旁车、收藏标签、一键复现 spec
   thumbs.py              GDI+ / ffmpeg 缩略图渲染 + 按 path/mtime/size 的磁盘缓存
   runner.py              串行 JobRunner：子进程 + Job Object、日志流、进度、取消
-  preview.py             tela ANSI 半块 HUD → PNG 的采样预览解码（标准库 zlib）
+  preview.py             TAEH3 / ANSI 半块 / Kitty APC → PNG 的实时预览解码（标准库 zlib）
   winjob.py              Windows Job Object 包装（runner 与 llama-server 共用）
   deps.py                运行时依赖：llama.cpp / FFmpeg 检测、安装、卸载
   depservice.py          依赖安装后台线程 + 进度状态机
@@ -315,7 +318,7 @@ engines/tela/
 
 - `TelaDesktop.spec` 使用 onedir + `console=False`（windowed）；`web/dist` 作为 `web/dist` 数据打入 `_internal`。
 - PyInstaller 通过 `build.ps1` 调用；`build/version_info.txt` 由模板生成，不要手写进 spec。
-- 安装器按用户安装到 `%LOCALAPPDATA%\TelaStudio`，与 `app/paths.py` 的 frozen 布局一致。**`APP_ID` 保持 `TelaStudio` 不变**：安装目录就是升级身份，产品改名只影响显示名与可执行文件名（`TelaDesktop.exe`），这样老用户原地升级且草稿/队列/设置不丢。
+- 安装器新装默认到 `%LOCALAPPDATA%\TelaDesktop`，与 `app/paths.py` 的 frozen 布局一致。**`APP_ID` 仍保持 `TelaStudio` 不变**（注册表/升级身份）：已安装用户由 `InstallDirRegKey` 沿用原目录原地升级，不迁移数据、草稿/队列/设置不丢；只是全新安装的默认目录名改为 `TelaDesktop`。
 - 应用图标：`installer\icon.ico`（多尺寸 ICO，7 档 16–256）同时供 PyInstaller（`TelaDesktop.spec` 的 `icon=`）与 NSIS（`MUI_ICON`/`MUI_UNICON`）使用；前端 favicon 是 `web\public\icon.png`。两者由同一张源图生成，换图时一起替换。
 - 打包产物的 exe 同目录必须带 `installer\TelaDesktop.exe.config`：`build.ps1` 在 PyInstaller 之后把它复制成 `dist\TelaDesktop\TelaDesktop.exe.config`，NSIS 的 `File /r` 会一并打包。缺它时 .NET Framework 会把某些路径（实测部分 `F:` 目录被判定为 Internet 区域）上的 `Python.Runtime.dll` 当远程程序集拒绝加载，pywebview 建 WebView2 窗口失败并降级到浏览器，日志报 `Failed to resolve Python.Runtime.Loader.Initialize`。配置里开 `loadFromRemoteSources`；应用只加载自身目录内的 DLL。
 - 内置引擎可选：只有 `build\payload\engines\tela` 存在时，NSIS 才编译“内置 tela 引擎”组件；安装到 `$INSTDIR\engines\tela`。
@@ -340,8 +343,9 @@ engines/tela/
 - 安装事件：`engine.install.started`、`engine.state`、`engine.install.finished`、`engine.install.failed`、`engine.install.cancelled`、`engine.changed`。
 - 任务事件：`job.created`、`job.started`、`job.log`、`job.progress`、`job.preview`、`job.finished`、`job.failed`、`job.cancelled`。
   日志按 100ms 批量合并推送，进度 250ms 或百分点变化 ≥1 才推；**不要在循环里逐行 publish**，否则 SSE 会被高频日志淹没。
-  `job.preview` 每采样步最多一帧，只带 `seq` / `step` / `total` / `width` / `height` / `at`；图片走
+  `job.preview` **约 4 帧/秒**（同一采样步内可多次，适配 TAEH3 的 220ms 关键帧动画），带 `seq` / `step` / `total` / `width` / `height` / `source` / `transport` / `fps` / `at`；图片走
   `GET /api/jobs/{id}/preview`（`image/png`，`no-store`），不要把 base64 塞进 SSE。
+  Kitty APC（`ESC_G`）不是 CSI：日志清洗必须先 `strip_apc()`，否则 base64 会灌进 `run.log`。
 - 前端 `useServerEvents()` 负责把 SSE 映射到 Zustand live store 与 TanStack Query 失效；不要在多个组件里重复创建 EventSource。
 
 ### 5.7 设置与用户数据
@@ -491,6 +495,13 @@ pnpm build
   打包后 WebView 界面的完整点击流程、引擎加载中 `/free` 返回 500 时前端的提示（后端只保证
   按钮在 `ready` 后才可用）。引擎**加载中也会回 HTTP 200**（`ready:false`），所以就绪判定必须
   看 `ready === true`，不能只看状态码。
+- **TAEH3 实时预览的边界（`0.12.1`，引擎 `0.5.22`）**：应用只经子进程拿 HUD 像素，`tela_get_preview_frames()` 是 C API 用不上。
+  - `--preview vae` 在缺 `vae_approx/taeh3*.safetensors` 时**会让渲染失败**；`--preview on` 会在渲染中下载 9.9 MB。所以只在前述文件存在时用 `vae`，否则 `linear`。
+  - `--preview on` 在 0.5.22 已是「HUD + TAE 自动」，旧代码等于已经吃到 TAEH3，只是按步截断。
+  - ANSI 半块受 `fit_preview_grid()` 限制（scale 4、16:9 约 160×90）；要更清楚只能 Kitty（`TELA_PREVIEW_PROTO=kitty`，长边 256×scale），但 `supports_kitty_graphics()` **先判 `NO_COLOR`**，所以 `env_for_engine()` 必须按 transport 去掉 `NO_COLOR`。
+  - Kitty APC 是 `ESC_G ... ESC\`，不是 CSI：`_clean_output_line()` 不先 `strip_apc()` 就会把 base64 写进 `run.log`。
+  - 4 fps 下 `preview.png` 被反复 `os.replace`，与 `FileResponse` 有 Windows 共享冲突；`JobStore.set_preview()` 已做 3 次 20ms 重试。
+  - 未验证：真机 GUI 里的 TAEH3 观感 / Kitty 端到端（构建已通过，尚未实际渲染）、TAEH3 的显存与步时增量、低显存下引擎自行 `disabling TAE preview` 的触发阈值。
 - **Task 6/7 仍待办（不在 `0.11.0`）**：serve `/v1/videos` 在线试调（API Key 注入 / 代理 /
   保存成品）与 Ideogram 4.6 模型线（family 分支、专用夹具、三种真机图）都未实现；不要给
   `#/serve` 加试调入口，也不要把 Ideogram 加进模型清单/模式校验，直到按 backlog 计划实现。

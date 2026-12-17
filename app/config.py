@@ -100,6 +100,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         # ``standard`` keeps the terminal preview at 90x90 (scale 3);
         # ``high`` uses the engine maximum (scale 4, about 120x120).
         "samplingPreviewQuality": "standard",
+        # How the engine ships preview pixels: ``ansi`` = truecolor half-block
+        # rows (~160x90, works everywhere), ``kitty`` = base64 RGB images
+        # (~512x288, sharper, more pipe traffic).  Kitty needs the engine to
+        # advertise it and ``NO_COLOR`` to stay unset for that child.
+        "samplingPreviewTransport": "ansi",
     },
     "library": {
         # Write a `<name>.json` sidecar next to every indexed artefact (E05).
@@ -212,8 +217,16 @@ class SettingsStore:
             "TELA_MODELS": str(self.models_dir()),
             "TELA_CACHE": str(self.cache_dir()),
             "TELA_OUTPUT_DIR": str(self.output_dir()),
-            "NO_COLOR": "1",
         }
+        # The preview transport is an env decision, not a flag: tela picks Kitty
+        # graphics from TELA_PREVIEW_PROTO, but it refuses Kitty whenever
+        # NO_COLOR is set.  Pin ANSI otherwise so a terminal that exports
+        # TERM_PROGRAM=WezTerm cannot inject APC blobs into the log pipe.
+        if self.sampling_preview_enabled() and self.sampling_preview_transport() == "kitty":
+            env["TELA_PREVIEW_PROTO"] = "kitty"
+        else:
+            env["NO_COLOR"] = "1"
+            env["TELA_PREVIEW_PROTO"] = "ansi"
         # Managed tools are not on the user's system PATH. Pass them explicitly
         # to every child (tela, doctor, ffprobe) so a one-click install works
         # without a restart or an environment edit.
@@ -333,15 +346,28 @@ class SettingsStore:
         value = str(self.section("ui").get("samplingPreviewQuality") or "").strip().lower()
         return "high" if value == "high" else "standard"
 
-    def preview_scale(self) -> str:
+    def sampling_preview_transport(self) -> str:
+        """``ansi`` (half-block HUD) or ``kitty`` (base64 RGB APC)."""
+        value = str(self.section("ui").get("samplingPreviewTransport") or "").strip().lower()
+        return "kitty" if value == "kitty" else "ansi"
+
+    def preview_scale(self, *, transport: str | None = None) -> str:
         """Value for ``--preview-scale``.
 
         Even when previews are disabled the HUD must stay on: it is what carries
         ``step n/m``.  The smallest scale keeps that progress stream cheap.
+
+        Kitty images cap their long edge at ``256 * scale``, so the two
+        transports need different scales to land near the same payload budget:
+        ANSI uses 3/4 (~120/160 px wide), Kitty uses 2/3 (512/768 px edge).
         """
         if not self.sampling_preview_enabled():
             return "0.5"
-        return "4" if self.sampling_preview_quality() == "high" else "3"
+        transport = transport or self.sampling_preview_transport()
+        high = self.sampling_preview_quality() == "high"
+        if transport == "kitty":
+            return "3" if high else "2"
+        return "4" if high else "3"
 
     def serve_port(self) -> int:
         """Default port for the ``tela serve`` console (UI form initial value)."""

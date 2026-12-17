@@ -69,6 +69,7 @@ from .modelfiles import (
 )
 from .netutil import bind_origins, lan_addresses
 from .presets import PresetError, PresetStore
+from .preview import find_taeh3
 from .prompts import PromptService
 from .promptlib import PromptLibrary, PromptLibraryError
 from .queueio import export_jobs, plan_import
@@ -123,6 +124,11 @@ log = logging.getLogger(__name__)
 
 COOKIE_NAME = "tela_session"
 STARTED_AT = time.time()
+# TAEH3 keyframes arrive ~220 ms apart; 4 fps matches the engine's own HUD
+# animation without turning the SSE stream or the PNG writes into a firehose.
+PREVIEW_FPS = 4
+# Manifest id of the optional TAEH3 preview decoder (``vae_approx/``).
+TAEH3_MODEL_ID = "vae-taeh3-preview"
 
 
 # ----------------------------------------------------------------------
@@ -826,7 +832,7 @@ class AppContext:
         if not exe:
             return None
         version = str(active.get("version") or "")
-        preview_args: list[str] = []
+        caps: dict[str, Any] | None = None
         if version:
             caps = self.engine.cached_capabilities(version)
             if caps is None:
@@ -834,22 +840,111 @@ class AppContext:
                     caps = self.engine.capabilities(version)
                 except EngineError:
                     caps = None
-            if caps and "--preview" in (caps.get("flags") or []):
-                preview_args = ["--preview", "on"]
-                # ``--preview-scale`` is newer than ``--preview``; only append
-                # it when the engine advertises it.  A disabled preview still
-                # uses the smallest scale because the HUD is what carries the
-                # ``step n/m`` progress lines today.
-                if "--preview-scale" in (caps.get("flags") or []):
-                    try:
-                        preview_args += ["--preview-scale", self.settings.preview_scale()]
-                    except Exception:  # noqa: BLE001 - settings read must not block renders
-                        preview_args += ["--preview-scale", "3"]
+        preview_args, preview_meta = self._preview_target(caps)
         return {
             "exePath": exe,
             "version": version,
             "prefixArgs": [],
             "previewArgs": preview_args,
+            "preview": preview_meta,
+        }
+
+    def _preview_target(self, caps: dict[str, Any] | None) -> tuple[list[str], dict[str, Any]]:
+        """Choose ``--preview`` / ``--preview-scale`` for the active engine.
+
+        Three failure modes are deliberately avoided here:
+
+        * ``vae`` **aborts the render** when TAEH3 is missing, so it is only
+          used after ``find_taeh3()`` proves the file the engine would open;
+        * ``on`` lets the engine *download* TAEH3 (9.9 MB from Hugging Face)
+          mid-render, which can stall on a restricted network — when the file is
+          absent the app asks for ``linear`` instead;
+        * a disabled preview must not pay for TAEH3 decoding, so it also asks
+          for ``linear`` (the HUD itself has to stay on: it carries ``step n/m``).
+        """
+        caps = caps or {}
+        flags = set(caps.get("flags") or [])
+        if "--preview" not in flags:
+            return [], {"source": "none", "transport": "none", "fps": 0}
+        try:
+            enabled = self.settings.sampling_preview_enabled()
+        except Exception:  # noqa: BLE001 - a broken setting must not block renders
+            enabled = False
+        transport = "ansi"
+        if enabled:
+            try:
+                transport = self.settings.sampling_preview_transport()
+            except Exception:  # noqa: BLE001
+                transport = "ansi"
+        if transport == "kitty" and not caps.get("previewKitty"):
+            transport = "ansi"
+
+        supports_vae = bool(caps.get("previewVae"))
+        if not enabled:
+            value, source = ("linear" if supports_vae else "on"), "linear"
+        elif supports_vae:
+            if find_taeh3(self.settings.model_roots()) is not None:
+                value = "vae" + (f":fps={PREVIEW_FPS}" if caps.get("previewFps") else "")
+                source = "taeh3"
+            else:
+                value, source = "linear", "linear"
+        else:
+            # 0.5.18/0.5.19 only understand ``on|off``; ``on`` is the closest
+            # thing to "HUD + whatever preview the engine can draw".
+            value, source = "on", "auto"
+
+        # Kitty only ever carries a TAEH3-decoded image; a linear preview has
+        # no RGB frame to send, so fall back to half-blocks *before* choosing
+        # the scale (Kitty and ANSI need different scales).
+        if source != "taeh3":
+            transport = "ansi"
+        args = ["--preview", value]
+        if "--preview-scale" in flags:
+            try:
+                args += ["--preview-scale", self.settings.preview_scale(transport=transport)]
+            except Exception:  # noqa: BLE001 - settings read must not block renders
+                args += ["--preview-scale", "3"]
+        return args, {
+            "source": source,
+            "transport": transport,
+            "fps": PREVIEW_FPS if source == "taeh3" else 0,
+        }
+
+    def preview_info(self) -> dict[str, Any]:
+        """Filesystem + capability facts for the preview settings card.
+
+        Deliberately cache-only: bootstrap must not spend 30 s on ``--help``.
+        ``None`` means "not probed yet", which the UI renders as "unknown"
+        instead of pretending the engine cannot do it.
+        """
+        try:
+            roots = self.settings.model_roots()
+        except Exception:  # noqa: BLE001 - bootstrap must not fail on a bad path
+            roots = [self.settings.models_dir()]
+        taeh3 = find_taeh3(roots)
+        version = ""
+        try:
+            version = str((self.engine.public_state().get("active") or {}).get("version") or "")
+        except EngineError:
+            version = ""
+        caps = self.engine.cached_capabilities(version) if version else None
+        try:
+            size = taeh3.stat().st_size if taeh3 else 0
+        except OSError:
+            size = 0
+        return {
+            "enabled": bool(self.settings.sampling_preview_enabled()),
+            "transport": self.settings.sampling_preview_transport(),
+            "fps": PREVIEW_FPS,
+            "engineVersion": version,
+            "engineSupportsVae": bool(caps.get("previewVae")) if caps else None,
+            "engineSupportsKitty": bool(caps.get("previewKitty")) if caps else None,
+            "taeh3": {
+                "available": taeh3 is not None,
+                "path": str(taeh3) if taeh3 else "",
+                "sizeBytes": size,
+            },
+            "modelId": TAEH3_MODEL_ID,
         }
 
     def _serve_engine(self) -> dict[str, Any] | None:
@@ -1549,6 +1644,7 @@ def create_app(ctx: AppContext) -> FastAPI:
                     log.exception("doctor refresh failed during bootstrap")
         settings_data = settings_public.get("settings", {})
         ui = settings_data.get("ui", {}) if isinstance(settings_data, dict) else {}
+        preview_state = ctx.preview_info()
         return {
             "app": {
                 "name": "Tela Desktop",
@@ -1562,6 +1658,7 @@ def create_app(ctx: AppContext) -> FastAPI:
             },
             "hardware": hardware,
             "engine": engine_state,
+            "preview": preview_state,
             "engineInstall": ctx.service.snapshot(),
             "deps": await run_in_threadpool(ctx.deps.public),
             "depInstall": ctx.depservice.snapshot(),

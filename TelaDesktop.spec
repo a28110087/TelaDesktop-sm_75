@@ -29,6 +29,9 @@ datas = [
 
 hiddenimports = [
     *webview_hidden,
+    # httpx imports socksio lazily inside a function, so PyInstaller's static
+    # analysis cannot see it; without it a SOCKS proxy download raises ImportError.
+    *collect_submodules("socksio"),
     *collect_submodules("uvicorn"),
     "webview.platforms.edgechromium",
     "webview.platforms.winforms",

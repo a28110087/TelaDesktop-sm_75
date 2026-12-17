@@ -805,13 +805,26 @@ id 前缀 `builtin:`，只读）。记录形状：`{ id, title, tags, text, mode
   未知值 → `400 JOB_POLICY_INVALID`。
 - `nameTemplate` 写入 `spec.output.nameTemplate`，入队时由 `default_output_path()` 渲染成最终文件名（见 §4 规则 29）。
 - `POST /api/queue/import` 的坏 spec 是**单条跳过**：该条进 `skipped`，其余照常入队，不整批失败。
-- **采样预览**：`render` 任务运行中，runner 把 tela 的 ANSI 半块 HUD 解码成一张低清 PNG，
-  每个采样步最多写一次 `<jobDir>/preview.png`，并在任务详情里带
-  `preview: { seq, step, total, width, height, at }`。它是降噪缩略图，不是最终画质；
-  `GET /api/jobs/{id}/preview` 只服务这张由任务 id 推导出的文件。
-  设置 `ui.samplingPreview` 关闭后不再解码（引擎仍带 `--preview on --preview-scale 0.5` 以保留进度），
-  `ui.samplingPreviewQuality` 取 `standard`（scale 3，约 90×90）或 `high`（scale 4，约 120×120）。
-  `--preview` / `--preview-scale` 仍是 runner 运行时追加，不出现在命令预览或导出的脚本里。
+- **采样实时预览（TAEH3）**：`render` 任务运行中，runner 解码 tela 的预览流成 PNG，
+  **约 4 帧/秒**（同一采样步内可多次），写入 `<jobDir>/preview.png`，任务详情带
+  `preview: { seq, step, total, width, height, source, transport, fps, at }`：
+  - `source`：`taeh3` = TAEH3 神经解码；`linear` = 线性估算（缺
+    `vae_approx/taeh3*.safetensors`、引擎运行时降级、或预览已关闭）；`auto` = 0.5.18/0.5.19
+    旧引擎的 HUD 预览。
+  - `transport`：`ansi`（truecolor 半块，约 120–160 px 宽）或 `kitty`（base64 RGB，
+    512/768 px 长边）。Kitty 需要 `ui.samplingPreviewTransport=kitty`、引擎 advertises
+    Kitty、且渲染子进程不带 `NO_COLOR`；任一条件不满足都回退 `ansi`。
+  - `fps`：TAEH3 的发布节流（4），其他来源为 0。图片本身走
+    `GET /api/jobs/{id}/preview`（`image/png`、`no-store`），只服务由任务 id 推导出的文件。
+  - 参数选择：装了 TAEH3 且引擎 advertises `--preview vae` → `--preview vae:fps=4`；
+    否则（或预览关闭）→ `--preview linear`。`--preview vae` 在缺文件时会**让渲染失败**，
+    `--preview on` 会在渲染中联网下载 9.9 MB，所以两者都不能盲用。
+  - 关闭 `ui.samplingPreview` 时仍带 `--preview linear --preview-scale 0.5`：HUD 必须留着
+    （它是 `step n/m` 的来源），但不再加载 TAEH3。`ui.samplingPreviewQuality` 取
+    `standard` / `high`；ANSI 用 scale 3/4，Kitty 用 2/3。
+  - 解码器是可选清单条目 `vae-taeh3-preview`（`sfumato-ai/TAEH3` →
+    `vae_approx/taeh3_decoder_int8.safetensors`，约 9.9 MB），设置页可一键下载。
+  - `--preview` / `--preview-scale` 仍是 runner 运行时追加，不出现在命令预览或导出的脚本里。
 - 导出端点用 `JobStore.list()`（不带 spec）拿列表，再逐条 `get()` 回填 spec；两次读取之间被删掉的任务直接不导出。
 - **非 ASCII 素材 / 输出路径**（`app/pathalias.py`）：入队时把参考素材、首尾帧、`--audio`、
   画布 / 遮罩与 `-o` 改写成任务私有 ASCII 工作区的路径（同卷硬链接、跨卷复制），
@@ -907,7 +920,7 @@ id 前缀 `builtin:`，只读）。记录形状：`{ id, title, tags, text, mode
 | `job.started` | 子进程启动（带 `pid`、`engineVersion`） |
 | `job.log` | 日志批次（100ms 合并推送） |
 | `job.progress` | 进度（250ms 或百分点变化 ≥1 才推） |
-| `job.preview` | 采样预览更新（`seq` / `step` / `total` / `width` / `height` / `at`；每个采样步最多一帧；图片本身走 `GET /api/jobs/{id}/preview`） |
+| `job.preview` | 采样实时预览更新（`seq` / `step` / `total` / `width` / `height` / `source` / `transport` / `fps` / `at`；约 4 帧/秒，同一采样步内可多次；图片本身走 `GET /api/jobs/{id}/preview`） |
 | `job.finished` | 成功，带 `artifacts` 与耗时 |
 | `job.failed` | 失败，带中文诊断 `error` |
 | `job.cancelled` | 取消完成 |

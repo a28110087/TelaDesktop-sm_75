@@ -77,7 +77,20 @@ const EMPTY_LATENT: LatentUpscale = {
   targetHeight: 0,
   splitSigma: null,
 };
-const SAMPLERS = ["lcm", "euler", "piflow"];
+// Full 0.5.22 enum. Older rollback engines advertise fewer values, so the
+// Select narrows to `caps.samplers` once the capability probe answers.
+const SAMPLERS = [
+  "lcm",
+  "euler",
+  "piflow",
+  "res_multistep",
+  "res_2s",
+  "er_sde",
+  "euler_ancestral",
+  "dpmpp_2m",
+  "dpmpp_2m_sde",
+  "dpmpp_3m_sde",
+];
 const PIX_FMTS = ["yuv420p", "yuv444p", "rgb24"];
 const AUDIO_MODES = [
   { value: "forced", label: "沿用 guide 音轨（forced）" },
@@ -113,6 +126,9 @@ export function ParamsPanel({
     staleTime: 60_000,
   });
   const caps = capabilitiesQuery.data?.capabilities;
+  // Prefer the engine's own enum: a rolled-back 0.5.18 build rejects
+  // `res_2s` / `dpmpp_*` at argument parsing.
+  const samplerOptions = caps?.samplers?.length ? caps.samplers : SAMPLERS;
   // Prefer the probed help text: a build can report 0.5.22 without listing
   // `text=w4a16` (custom/forked build), and older caches have no field yet.
   const supportsW4a16 = caps?.textQuant
@@ -701,8 +717,8 @@ export function ParamsPanel({
             <label className="field" data-field="sampling.sampler">
               <span className="field-label">sampler</span>
               <Select value={spec.sampling.sampler} onChange={(event) => setSampling("sampler", event.target.value)}>
-                {SAMPLERS.includes(spec.sampling.sampler) ? null : <option value={spec.sampling.sampler}>{spec.sampling.sampler}</option>}
-                {SAMPLERS.map((sampler) => (
+                {samplerOptions.includes(spec.sampling.sampler) ? null : <option value={spec.sampling.sampler}>{spec.sampling.sampler}</option>}
+                {samplerOptions.map((sampler) => (
                   <option key={sampler} value={sampler}>
                     {sampler}
                   </option>

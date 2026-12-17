@@ -14,13 +14,24 @@ preview must never fail a render.
 
 from __future__ import annotations
 
+import base64
 import re
 import struct
 import time
 import zlib
+from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 
 RGB = tuple[int, int, int]
+
+# TAEH3 is the tiny neural decoder tela 0.5.20+ uses for its live preview.  The
+# engine looks for it under ``vae_approx/`` first and then ``vae/`` (one level,
+# exact filename), so the app only has to mirror that lookup to decide whether
+# ``--preview vae`` is safe: that value *fails the render* when the file is
+# missing, while ``on`` silently downloads it (and can stall on a bad network).
+TAEH3_FILENAMES = ("taeh3_decoder_int8.safetensors", "taeh3.safetensors")
+TAEH3_SUBDIRS = ("vae_approx", "vae")
 
 # tela's HUD uses ``▀`` for two vertically stacked pixels.  ``▄`` and ``█``
 # are accepted too so a future HUD tweak does not blank the feature.
@@ -28,6 +39,8 @@ _BLOCK_CHARS = "▀▄█"
 _BLOCK_SET = frozenset(_BLOCK_CHARS)
 _CELL_RE = re.compile(r"\x1b\[([0-9;]*)m|([▀▄█])")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*(?:\x07|\x1b\\)")
+# Kitty graphics: ``ESC_G<header>;<base64>ESC\\`` (ST) or BEL terminated.
+_APC_RE = re.compile(r"\x1b_G([^;\x1b]*);([^\x1b]*)(?:\x1b\\|\x07)")
 
 _DEFAULT_FG: RGB = (244, 239, 231)
 _DEFAULT_BG: RGB = (0, 0, 0)
@@ -158,7 +171,39 @@ def parse_halfblock_row(raw: str, *, min_run: int = 24) -> tuple[list[RGB], list
     return top, bottom
 
 
-def encode_png(width: int, height: int, rgb: bytes) -> bytes:
+def find_taeh3(roots: Iterable[str | Path]) -> Path | None:
+    """First TAEH3 checkpoint the engine would accept, in engine lookup order.
+
+    Mirrors ``vae_approx/`` before ``vae/`` and the INT8 decoder before the
+    full checkpoint.  A missing file is not an error: it only means the runner
+    must ask for ``--preview linear`` instead of ``vae``.
+    """
+    for root in roots:
+        base = Path(root)
+        for subdir in TAEH3_SUBDIRS:
+            for name in TAEH3_FILENAMES:
+                candidate = base / subdir / name
+                try:
+                    if candidate.is_file() and candidate.stat().st_size > 0:
+                        return candidate
+                except OSError:
+                    continue
+    return None
+
+
+def strip_apc(text: str) -> str:
+    """Remove Kitty graphics APC sequences from an engine output chunk.
+
+    tela emits the high-resolution preview as ``ESC_G ... ESC\\`` blocks.  They
+    are *not* ANSI CSI and would otherwise land in ``run.log`` as megabytes of
+    base64 (the current log cleaner only strips CSI/OSC).
+    """
+    if "\x1b_G" not in text:
+        return text
+    return _APC_RE.sub("", text)
+
+
+def encode_png(width: int, height: int, rgb: bytes, *, level: int = 3) -> bytes:
     """Encode raw RGB24 as a PNG using only the standard library."""
     if width <= 0 or height <= 0 or len(rgb) < width * height * 3:
         return b""
@@ -174,7 +219,7 @@ def encode_png(width: int, height: int, rgb: bytes) -> bytes:
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
 
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    idat = zlib.compress(bytes(raw), level=3)
+    idat = zlib.compress(bytes(raw), level=max(0, min(9, int(level))))
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 
@@ -302,3 +347,116 @@ class PreviewDecoder:
             min_rows=self.min_rows,
             max_rows=self.max_rows,
         )
+
+
+class KittyPreviewDecoder:
+    """Decode tela's Kitty-graphics preview into PNG frames.
+
+    With ``TELA_PREVIEW_PROTO=kitty`` the engine writes the *decoded* TAEH3
+    frame as a base64 RGB24 Kitty image (long edge capped at ``256 * scale``)
+    instead of a half-block grid.  That is 3-6x the linear resolution of the
+    ANSI path, at the cost of a much heavier write: one ``ESC_G`` block per
+    redraw, split into 4 KiB chunks.
+
+    ``feed`` returns the chunk with every APC removed so the runner can keep
+    using its normal log/progress handling; ``take`` returns the newest frame.
+    Best-effort by design: a malformed header or a truncated payload drops that
+    frame and never raises.
+    """
+
+    def __init__(self, *, max_pixels: int = 4_000_000, png_level: int = 1) -> None:
+        self.max_pixels = max_pixels
+        self.png_level = png_level
+        self._carry = ""
+        self._chunks: list[str] = []
+        self._width = 0
+        self._height = 0
+        self._pending: PreviewFrame | None = None
+
+    def reset(self) -> None:
+        self._carry = ""
+        self._chunks = []
+        self._width = 0
+        self._height = 0
+        self._pending = None
+
+    def feed(self, raw: str) -> str:
+        """Consume APC blocks in ``raw`` and return the non-APC remainder."""
+        if not raw:
+            return ""
+        if "\x1b_G" not in raw and not self._carry:
+            return raw
+        buf = self._carry + raw
+        self._carry = ""
+        out: list[str] = []
+        pos = 0
+        while True:
+            start = buf.find("\x1b_G", pos)
+            if start < 0:
+                out.append(buf[pos:])
+                break
+            out.append(buf[pos:start])
+            st = buf.find("\x1b\\", start)
+            bel = buf.find("\x07", start)
+            if bel >= 0 and (st < 0 or bel < st):
+                end, step = bel, 1
+            else:
+                end, step = st, 2
+            if end < 0:
+                # Incomplete APC: keep it for the next chunk.  Bound the carry
+                # so a truncated stream cannot grow without limit.
+                self._carry = buf[start:]
+                if len(self._carry) > 8 * 1024 * 1024:
+                    self._carry = ""
+                break
+            self._consume(buf[start + 3 : end])
+            pos = end + step
+        return "".join(out)
+
+    def take(self) -> PreviewFrame | None:
+        frame = self._pending
+        self._pending = None
+        return frame
+
+    # -- internals -------------------------------------------------------
+    def _consume(self, payload: str) -> None:
+        header, _, data = payload.partition(";")
+        opts: dict[str, str] = {}
+        for part in header.split(","):
+            key, _, value = part.partition("=")
+            if key:
+                opts[key] = value
+        if opts.get("a") == "d":
+            self._chunks = []
+            return
+        try:
+            if opts.get("s"):
+                self._width = int(opts["s"])
+            if opts.get("v"):
+                self._height = int(opts["v"])
+        except ValueError:
+            self._chunks = []
+            return
+        if not data:
+            return
+        self._chunks.append(data)
+        if opts.get("m", "0") == "1":
+            return
+        self._finish()
+
+    def _finish(self) -> None:
+        width, height = self._width, self._height
+        chunks = self._chunks
+        self._chunks = []
+        if width <= 0 or height <= 0 or width * height > self.max_pixels:
+            return
+        try:
+            raw = base64.b64decode("".join(chunks), validate=False)
+        except (ValueError, TypeError):
+            return
+        expected = width * height * 3
+        if len(raw) < expected:
+            return
+        png = encode_png(width, height, raw[:expected], level=self.png_level)
+        if png:
+            self._pending = PreviewFrame(png=png, width=width, height=height)

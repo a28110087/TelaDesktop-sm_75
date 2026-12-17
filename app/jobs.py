@@ -418,25 +418,44 @@ class JobStore:
         seq: int,
         step: int | None = None,
         total: int | None = None,
+        source: str = "",
+        transport: str = "",
+        fps: int = 0,
     ) -> dict[str, Any]:
-        """Store the latest low-res sampling preview and its step metadata.
+        """Store the latest sampling preview and its provenance metadata.
 
         The PNG is overwritten in place (one frame per job, not a history);
         ``job.json`` gets a small metadata block so a page reload can build the
-        image URL without waiting for an SSE event.
+        image URL without waiting for an SSE event.  ``source`` records whether
+        the pixels came from the TAEH3 decoder or the linear projection, and
+        ``transport`` whether they arrived as half-blocks or a Kitty image —
+        the job detail must not call a linear estimate "实时预览".
         """
         job_id = _sanitize_id(job_id)
         if not png:
             raise JobError("空的预览图", "JOB_PREVIEW_INVALID")
         if not self._snapshot_path(job_id).is_file():
             raise JobError(f"任务不存在：{job_id}", "JOB_NOT_FOUND")
-        atomic_write_bytes(self.preview_path(job_id), png)
+        # ``os.replace`` fails with PermissionError while /api/jobs/{id}/preview
+        # is serving the old file on Windows.  At 4 fps that race is common
+        # enough to matter, so retry briefly instead of dropping the frame.
+        for attempt in range(3):
+            try:
+                atomic_write_bytes(self.preview_path(job_id), png)
+                break
+            except PermissionError:
+                if attempt == 2:
+                    raise
+                time.sleep(0.02)
         meta = {
             "seq": max(1, int(seq)),
             "step": step,
             "total": total,
             "width": max(1, int(width)),
             "height": max(1, int(height)),
+            "source": str(source or ""),
+            "transport": str(transport or ""),
+            "fps": max(0, int(fps)),
             "at": now_iso(),
         }
         self._patch(job_id, {"preview": meta})

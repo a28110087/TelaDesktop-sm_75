@@ -377,3 +377,87 @@ def test_locked_metadata_does_not_mask_a_hash_mismatch(
             downloader.run(entry)
 
     assert info.value.code == "MODEL_HASH_MISMATCH"
+
+
+def test_proxy_without_scheme_is_normalized() -> None:
+    """Users paste ``127.0.0.1:7890``; httpx would call that an unknown scheme."""
+    from app.downloader import _client, _normalize_proxy
+
+    assert _normalize_proxy("127.0.0.1:7890") == "http://127.0.0.1:7890"
+    assert _normalize_proxy("") == ""
+    assert _normalize_proxy("socks5://127.0.0.1:1080") == "socks5://127.0.0.1:1080"
+    client = _client("127.0.0.1:7890", 5)
+    client.close()
+
+
+def test_invalid_proxy_scheme_is_a_download_error() -> None:
+    from app.downloader import _client
+
+    with pytest.raises(DownloadError) as info:
+        _client("ftp://127.0.0.1:21", 5)
+    assert info.value.code == "MODEL_PROXY_INVALID"
+    assert "http://" in info.value.detail
+
+
+def test_socks_proxy_without_socksio_is_actionable(monkeypatch) -> None:
+    import sys
+
+    from app.downloader import _client
+
+    # ``sys.modules[name] = None`` makes the lazy ``import socksio`` raise
+    # ImportError even though the real package is installed for the tests.
+    monkeypatch.setitem(sys.modules, "socksio", None)
+    with pytest.raises(DownloadError) as info:
+        _client("socks5://127.0.0.1:1080", 5)
+    assert info.value.code == "MODEL_PROXY_UNSUPPORTED"
+    assert "http://" in info.value.detail
+
+
+def test_unexpected_client_error_is_wrapped_not_opaque(tmp_path: Path, monkeypatch) -> None:
+    """A non-httpx exception must not reach the service's generic handler."""
+    import app.downloader as downloader_module
+
+    with FakeHub() as hub:
+        hub.add("/owner/repo/resolve/main/dit/a.safetensors", b"q" * 100)
+        downloader = _downloader(tmp_path, hub)
+        monkeypatch.setattr(
+            downloader_module,
+            "_client",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
+        )
+        with pytest.raises(DownloadError) as info:
+            downloader.run(_entry(hub))
+
+    assert info.value.code == "MODEL_DOWNLOAD_INTERNAL"
+    assert "RuntimeError" in info.value.detail
+    assert "boom" in info.value.detail
+
+
+def test_cross_drive_move_falls_back_to_copy(tmp_path: Path, monkeypatch) -> None:
+    """``os.replace`` cannot rename across volumes (Windows WinError 17)."""
+    import app.downloader as downloader_module
+
+    src = tmp_path / "downloads" / "vae.part"
+    src.parent.mkdir()
+    src.write_bytes(b"x" * 4096)
+    dst = tmp_path / "models" / "vae_approx" / "vae.safetensors"
+    dst.parent.mkdir(parents=True)
+
+    real_replace = downloader_module.os.replace
+    calls = {"n": 0}
+
+    def replace_once(a, b):
+        if calls["n"] == 0:
+            calls["n"] += 1
+            # EXDEV is what Windows reports as WinError 17 / ERROR_NOT_SAME_DEVICE.
+            import errno
+
+            raise OSError(errno.EXDEV, "different drive", str(a))
+        return real_replace(a, b)
+
+    monkeypatch.setattr(downloader_module.os, "replace", replace_once)
+    downloader_module._move_into_place(src, dst)
+
+    assert dst.read_bytes() == b"x" * 4096
+    assert not src.exists()
+    assert not (dst.parent / "vae.safetensors.incoming").exists()

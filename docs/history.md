@@ -16,6 +16,103 @@
 
 ---
 
+## 0.12.1 补充：模型下载代理修复（2026-12-17）
+
+> 仍发布 **`0.12.1`**（不另起版本）：TAEH3 解码器下载报「模型下载失败 / 下载过程异常」。
+> 根因是 httpx 对**无 scheme 的代理**（`127.0.0.1:7890`）抛 `ValueError`、对 **SOCKS 代理**
+> 缺 `socksio` 时抛 `ImportError`；两者都不是 `httpx.HTTPError`，绕过下载器的错误分支，
+> 落到服务层通用 `except`，界面只剩一句「下载过程异常」。另：默认 `~/.tela/models` 不可写时
+> 会明确报「无法写入模型目录」，这条路径本身正常。
+
+### 交付追加
+
+- `app/downloader.py`
+  - 新增 `_normalize_proxy()`：`host:port` 自动补 `http://`；`_client()` 对 SOCKS scheme 先探测
+    `socksio`，缺失时抛 `MODEL_PROXY_UNSUPPORTED`（「请改用 http:// 代理」）。
+  - `_client()` 把 `ValueError` / `TypeError` 包成 `MODEL_PROXY_INVALID`。
+  - `_transfer()` 末尾把其余异常包成 `MODEL_DOWNLOAD_INTERNAL`，message 带异常类型，
+    detail 带 `Type: text`，不再冒泡到服务层通用分支。
+  - `_reset_partial()` 的 `meta_path.unlink`、`_persist_state()` 都加了 OSError 兜底，
+    文件被占用不再把一次可解释的失败变成「内部异常」。
+- `app/downloads.py`：通用异常的 detail 改为 `f"{type(exc).__name__}: {exc}"`。
+- 前端 `useEvents.ts`：下载失败 toast 优先显示 `error.detail`（HTTP 403 / 代理错误 / 异常类型）。
+- 依赖：`requirements.txt` 增加 `socksio>=0.1,<2`；`TelaDesktop.spec` 用
+  `collect_submodules("socksio")` 打进包（httpx 是函数内延迟导入，静态分析看不到）。
+- 跨盘转存：`app/downloader.py` 新增 `_move_into_place()`。下载目录在应用数据盘、
+  模型根常在另一个盘时，`os.replace` 会报 Windows 17 / POSIX `EXDEV`；现在回退为
+  「复制到目标目录旁的 `.incoming` → 同卷原子改名」，失败保留 `.part` 便于续传，
+  OSError 统一包成 `MODEL_TARGET_NOT_WRITABLE`。
+- 安装器默认目录改为 `%LOCALAPPDATA%\TelaDesktop`（`APP_ID` 仍为 `TelaStudio`，
+  已装用户按注册表 `InstallDir` 原地升级）。
+- 采样器下拉补全：`app/engine.py` 从 `tela render --help` 的 `--sampler <...>` 枚举解析出
+  `capabilities.samplers`（`CAPABILITY_PROBE_VERSION=3`），前端 `ParamsPanel` 用引擎列表渲染，
+  0.5.22 的 10 个值（lcm / euler / piflow / res_multistep / res_2s / er_sde / euler_ancestral /
+  dpmpp_2m / dpmpp_2m_sde / dpmpp_3m_sde）全部可选；回滚旧引擎时自动只剩其支持的值。
+- 采样预览画框：高度保持 `240px`，画框改为 16:9（`calc(240px * 16 / 9)` ≈ 426.7px），
+  图像 `object-fit: contain` 水平垂直居中；窄屏（≤760px）按 16:9 等比缩放。
+- 版本保持 `0.12.1`，只重打包；BOM 已恢复。
+
+### 验证追加
+
+- `pytest` **1083 passed**（新增代理归一化、非法 scheme、SOCKS 缺 socksio、未知异常包装四条）。
+- `tsc --noEmit` / `pnpm build` 通过（`index-COuCjwcI.js` 752.08 kB）。
+- 打包后端到端实测：设置可写模型根后，`POST /api/models/downloads` 成功下载
+  `taeh3_decoder_int8.safetensors`（9,902,232 字节，`state=complete`）；`socks5://` 代理指向
+  不存在的服务时返回「下载中断」（而不是 ImportError），`127.0.0.1:7890` 自动补 scheme 后可下载。
+
+---
+
+## 0.12.1 任务详情 TAEH3 实时预览（2026-12-17）
+
+> 应用 `0.12.0` → `0.12.1`：把任务详情的采样预览从「每步一张半块缩略图」升级为
+> tela 0.5.22 的 TAEH3 神经预览（约 4 fps），并补 ANSI / Kitty 双通道、能力与资产门控、
+> 缺解码器回退 linear、解码器一键下载与前端来源标注。接口见 `docs/api.md` §6/§9，
+> 使用说明见 `docs/usage.md`「任务队列」。
+
+### 0.12.1 交付
+
+- **参数选择**（`app/server.py::_preview_target`）：能力含 `--preview vae` 且
+  `find_taeh3()` 在模型根 `vae_approx/`、`vae/` 找到 `taeh3_decoder_int8.safetensors` /
+  `taeh3.safetensors` → `--preview vae:fps=4`；缺文件或 `ui.samplingPreview=false` →
+  `--preview linear`；旧引擎（无 `vae`/`linear` 取值）→ `--preview on`。`--preview vae`
+  缺文件会让渲染失败、`on` 会在渲染中联网下载 9.9 MB，两者都被显式避开。
+- **能力探测**（`app/engine.py`）：从 `--help` 的 `--preview <...>` 行解析
+  `previewVae` / `previewFps` / `previewKitty`；`CAPABILITY_PROBE_VERSION=2` 让旧缓存失效一次。
+- **解码**（`app/preview.py`）：新增 `KittyPreviewDecoder`（`TELA_PREVIEW_PROTO=kitty`，
+  分块 base64 RGB、长边 `256*scale`）、`strip_apc()`、`find_taeh3()`；`encode_png(level=...)`。
+- **运行**（`app/runner.py`）：预览发布从「每采样步最多一帧」改为 **约 4 帧/秒**
+  （`PREVIEW_MIN_INTERVAL=0.24`），同一采样步可多次；Kitty 优先、ANSI 半块兜底；从日志识别
+  `TAEH3 ... using linear preview` / `disabling TAE preview` 并翻转 `source`；`source` /
+  `transport` / `fps` 写入 `job.preview`。`_clean_output_line()` 先剥 APC，避免 base64 进 `run.log`。
+- **环境**（`app/config.py`）：`ui.samplingPreviewTransport=ansi|kitty`；Kitty 需要去掉
+  `NO_COLOR`（否则引擎拒绝 Kitty），其余情况固定 `NO_COLOR=1` + `TELA_PREVIEW_PROTO=ansi`。
+- **存储**（`app/jobs.py`）：`set_preview()` 增加 `source` / `transport` / `fps`；PNG 覆盖写加了
+  3 次 20 ms 重试，缓解与 `FileResponse` 的 Windows 共享冲突。
+- **资产**：`resources/models/manifest.json` 新增可选条目 `vae-taeh3-preview`
+  （`sfumato-ai/TAEH3` → `vae_approx/taeh3_decoder_int8.safetensors`，约 9.9 MB）；
+  设置页显示就绪状态并可一键下载（复用 `/api/models/downloads`）；`bootstrap.preview` 暴露
+  `engineSupportsVae` / `engineSupportsKitty` / `taeh3`。
+- **前端**：任务详情预览卡按 `source` 标注「TAEH3 实时 / 线性估算 / 引擎预览」，显示
+  尺寸与 fps，用预加载 `Image` 防 4 fps 闪白；设置页新增「采样预览传输」与「TAEH3 预览解码器」。
+- **版本**：四处同步 `0.12.1`；`build.ps1` / `installer.nsi` 的 UTF-8 BOM 已检查恢复。
+  `dist\` 尚未重新打包（仍是 `0.12.0`）。
+
+### 0.12.1 验证
+
+- `pytest` **1083 passed**（含：`find_taeh3` 查找顺序、Kitty 分块/截断 APC、`strip_apc`、
+  `previewVae/Fps/Kitty` 能力探测、`vae:fps=4` / `linear` / `on` 四组门控、4 fps 多帧发布、
+  Kitty 帧解码、日志降级翻转 `source`、bootstrap `preview` 形状；以及下载代理归一化 /
+  非法 scheme / SOCKS 缺 socksio / 未知异常包装）。
+- `tsc --noEmit` / `pnpm build` 通过（bundle `index-COuCjwcI.js` 752.08 kB / `index-ChyrkYro.css` 92.89 kB）。
+- `build.ps1` 完整流水线通过（`0.12.1` 重打包）：PyInstaller 45.42 MB 应用、冒烟健康检查通过、
+  NSIS 安装包 `dist\TelaDesktop-Setup-0.12.1.exe`（22,846,098 字节，
+  SHA256 `D48DECAFF015F644F9D7D06074AE821E0BD6EF2C3A1F5C3D2E08AB1EC1A77E1C`），
+  发布副本 `F:\TelaStudio-发布\TelaDesktop-Setup-0.12.1.exe`，exe / 安装包版本均为 `0.12.1`。
+- **未验证**：真机 GUI 里的 TAEH3 主观画质与 Kitty 端到端（本机模型根已有
+  `vae_approx/taeh3.safetensors`，可直接跑一个 render 观察），以及 TAEH3 的显存/步时增量。
+
+---
+
 ## 0.12.0 SelfLift 潜空间放大接入（2026-12-16）
 
 > 应用 `0.12.0`，基于 tela 0.5.22 的 `--latent-upscaler` 两段式；规则数 32 → 33（新增 `V33_LATENT_*`）。
@@ -270,7 +367,7 @@
   增补：标签顺序、抽帧、格式转换、音频、缓存、注入、路径 403、关键帧缺失等。
 - `docs/api.md` / `docs/usage.md` / `features.md` / `AGENTS.md` 同步。
 
-### 0.12.2 验证
+### 素材理解验证
 
 - `pytest` **968 passed**。
 - `tsc --noEmit` 通过；Vite build 通过（`index-DAUP0Eva.js` 722.29 kB /

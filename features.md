@@ -208,7 +208,7 @@ app/
 | C07 | 提示词库 | P1 | **已交付（`0.10.0`）**：工作台提示词卡片「提示词库」；片段/整段保存到 `config/prompts/<id>.json`（标题 / 正文 / 标签）、按标题/正文/标签搜索、标签筛选、追加或替换插入当前提示词、导入/导出 JSON；内置 6 条官方模板（H3 三字段/六段式、角色参考、单镜、台词、负面提示词），只读。**不做**：版本历史、云端同步、按模式自动推荐。 |
 | C08 | 负面提示词 | P1 | 仅 `cfg > 1.0` 可用；否则灰显并注明原因 |
 | C09 | 基础参数 | P0 | checkpoint / preset；size 预设 + 自定义（强制 32 倍数、宽高比锁定）；**时长**按模式决定控件——多数模式是 1–15 秒下拉预设，**长视频是手动输入（1–300 秒，默认 30 秒）**；帧数由时长推导并吸附到 `1` 或 `17k+5`（@24fps）；seed（0 / -1 / 自定义 / 随机）；输出路径、格式、命名模板、CRF、pix-fmt |
-| C10 | 采样参数 | P0 | sampler（lcm / euler / piflow）、steps、cfg、shift（V/A）、knots；按 checkpoint 自动填推荐值；一键"恢复推荐" |
+| C10 | 采样参数 | P0 | sampler（0.5.22 的 10 个：lcm / euler / piflow / res_multistep / res_2s / er_sde / euler_ancestral / dpmpp_2m / dpmpp_2m_sde / dpmpp_3m_sde；下拉按引擎 `--help` 裁剪，旧引擎不显示不支持的值）、steps、cfg、shift（V/A）、knots；按 checkpoint 自动填推荐值；一键"恢复推荐" |
 | C11 | 精度参数 | P0 | 分部件设置 `dit / attn / attn-dense / attn-sparse / vae-video-enc / vae-video-dec / text`；按架构与 checkpoint 过滤非法选项；每项附含义与显存影响 |
 | C12 | 加速与缓存 | P1 | `spark`（topk / warmup / min-rows / tau）、`step-cache`（reuse / tea / taylor + thresh）、`cuda-graph`、`ref-cache`、`ref-tokens`、`ref-mask`、`ref-vlm-drop`、`qkv-chunk`、`preload-codecs`、`encode-cache` |
 | C13 | LoRA 与适配器 | P1 | 多 LoRA（文件 / 强度 / fold·branch·ref）；INT4/NVFP4 自动加 `:branch`；`none`；`--dwd-adapter`；`--image-vae auto/off/path` |
@@ -223,7 +223,7 @@ app/
 | C22 | 专家模式 | P1 | 原始 flags 文本区（每行一个），原样追加到 argv 末尾；未知 flag 由校验规则 27 拦下。**未实现**：解析回填表单 |
 | C23 | 运行控制 | P0 | 开始 / 取消（终止整棵进程树）；串行 GPU 独占；重试以复制出的新任务形式提供。**未实现**：运行中锁定关键参数、强制结束、复制为新任务之外的编辑控制 |
 | C24 | 日志面板 | P0 | stdout+stderr 合并写入 `jobs/<id>/run.log`；分级过滤、搜索、暂停滚动、复制；runner 剥 ANSI/OSC 控制码、把 `\r` 当换行、日志里丢弃 HUD 帧（像素由采样预览单独解码）。**未实现**：日志导出、分级着色 |
-| C25 | 进度显示 | P1 | 解析 HUD/日志中的 step/frame/百分比行 → 阶段 + 进度；解析失败时只显示"已运行 mm:ss + 最近活动时间"，**不伪造百分比**。runner 在引擎能力含 `--preview` 时**显式追加 `--preview on`**（真机 0.4.27 在非 TTY 管道下 `auto` 不输出任何进度）。**已实现采样预览**：能力含 `--preview-scale` 时按设置追加（标准 3 / 高清 4），把 ANSI 半块 HUD 解码成 90–120px 的 PNG，任务详情按采样步显示；设置可关闭。速度 / ETA 未解析 |
+| C25 | 进度显示 | P1 | 解析 HUD/日志中的 step/frame/百分比行 → 阶段 + 进度；解析失败时只显示"已运行 mm:ss + 最近活动时间"，**不伪造百分比**。runner 按引擎能力追加 `--preview vae:fps=4` / `linear` / `on`（真机 0.4.27 在非 TTY 管道下 `auto` 不输出任何进度）。**已实现实时预览**：TAEH3 神经解码（缺解码器回退线性估算），约 4 帧/秒，ANSI 半块 120–160 px 或 Kitty 512–768 px；设置可选传输方式、清晰度、可一键下载 9.9 MB 解码器。速度 / ETA 未解析 |
 | C26 | 资源监控 | P1 | **未实现**：运行中不轮询 nvidia-smi，也没有显存曲线/利用率/温度/功耗面板；`job.json` 不记峰值显存。显存只有开跑前的**预估**（C19） |
 | C27 | 失败诊断 | P0 | 11 类规则映射为中文可行动建议：OOM、磁盘满、权限、缺 VAE、缺文本编码器、缺模型、GPU 不支持、驱动过旧、缺 ffmpeg、权重损坏、参数非法；未命中时回退到通用建议 + 原始错误（可展开） |
 | C28 | 结果预览 | P0 | 图片：直接内嵌显示；视频：WebView2 内嵌原生 `<video controls>`（播放/暂停、进度、倍速、全屏都来自浏览器原生控件，应用没写自定义播放器），解码失败时给「用系统播放器打开」；新结果自动聚焦。**未实现**：图片缩放/平移/1:1/像素信息、视频逐帧 |

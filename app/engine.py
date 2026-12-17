@@ -50,6 +50,10 @@ CUDA_ASSET_SUFFIXES = ("-cu134.zip", "-cu128.zip")
 _CUDA134_MIN_DRIVER_CUDA = "13.0"
 SUMS_ASSET_NAME = "SHA256SUMS.txt"
 GITHUB_REPO = "sfumato-ai/tela"
+# Bump when ``capabilities()`` learns a new value-level field.  Old cache files
+# were written by an older probe; without the bump an upgraded app keeps
+# serving them and the new fields look "unsupported" until a manual refresh.
+CAPABILITY_PROBE_VERSION = 3
 
 
 class EngineError(Exception):
@@ -401,7 +405,7 @@ class EngineManager:
             mtime = exe.stat().st_mtime
         except OSError:
             mtime = 0
-        if cached and not refresh and cached.get("exeMtime") == mtime:
+        if cached and not refresh and cached.get("exeMtime") == mtime and cached.get("probeVersion") == CAPABILITY_PROBE_VERSION:
             # Older cache files predate this capability; compute it on read so
             # an upgrade does not hide the control until the probe is refreshed.
             cached.setdefault("latentUpscaler", version_key(version) >= (0, 5, 20))
@@ -416,6 +420,18 @@ class EngineManager:
             )
         flags = sorted(set(re.findall(r"--[a-z0-9][a-z0-9-]*", out)))
         subcommands = [c for c in ("render", "refmod", "serve", "doctor", "quantize") if re.search(rf"\b{c}\b", out)]
+        # The HUD line is the only place the accepted ``--preview`` *values* are
+        # visible; ``--preview`` alone exists since 0.4 and says nothing about
+        # ``vae`` / ``linear`` / ``:fps=``.  Older builds only know ``on|off``.
+        preview_line = next((line for line in out.splitlines() if "--preview <" in line), "")
+        # The sampler enum is the only authoritative list of accepted values;
+        # the UI must not offer a sampler the installed engine rejects.
+        sampler_match = re.search(r"--sampler\s+<([^>]+)>", out)
+        samplers = (
+            [item.strip() for item in sampler_match.group(1).split("|") if item.strip()]
+            if sampler_match
+            else []
+        )
         data = {
             "version": version,
             "abi": None,
@@ -429,9 +445,17 @@ class EngineManager:
             # ``tela render --help`` deliberately omits --latent-upscaler even
             # though the engine accepts it. Gate by version, not by help text.
             "latentUpscaler": version_key(version) >= (0, 5, 20),
+            # ``--preview vae`` hard-fails a render when the TAEH3 file is
+            # missing, so only offer it when the help text proves the value is
+            # accepted. ``linear`` arrived with the same HUD rewrite.
+            "previewVae": ("linear" in preview_line and "vae" in preview_line),
+            "previewFps": "fps=" in preview_line,
+            "previewKitty": "kitty" in out.lower(),
+            "samplers": samplers,
             "helpChars": len(out),
             "probedAt": now_iso(),
             "exeMtime": mtime,
+            "probeVersion": CAPABILITY_PROBE_VERSION,
         }
         atomic_write_json(cache_path, data)
         return data

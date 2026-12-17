@@ -413,11 +413,12 @@ class ModelDownloadService:
             log.warning("model download %s failed: %s", model_id, exc.message)
         except Exception as exc:  # pragma: no cover - defensive
             log.exception("model download %s crashed", model_id)
+            detail = f"{type(exc).__name__}: {exc}"
             self._finish(
                 entry,
                 "failed",
                 "下载过程异常",
-                error={"code": "MODEL_DOWNLOAD_INTERNAL", "message": "下载过程异常", "detail": str(exc)},
+                error={"code": "MODEL_DOWNLOAD_INTERNAL", "message": "下载过程异常", "detail": detail},
             )
         else:
             with self._lock:

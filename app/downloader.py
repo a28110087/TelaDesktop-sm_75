@@ -20,10 +20,12 @@ Design constraints that matter on a 30 GB transfer over a home connection:
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import logging
 import os
 import re
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -76,15 +78,47 @@ def _safe_id(model_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", str(model_id or ""))[:80] or "model"
 
 
+def _normalize_proxy(proxy: str | None) -> str:
+    """Accept ``host:port`` as ``http://host:port``.
+
+    httpx rejects a scheme-less proxy with ``ValueError: Unknown scheme``, which
+    used to escape the downloader's ``httpx.HTTPError`` handler and surface as
+    the opaque "下载过程异常" toast.  Users routinely paste ``127.0.0.1:7890``.
+    """
+    value = str(proxy or "").strip()
+    if not value:
+        return ""
+    if "://" not in value:
+        return "http://" + value
+    return value
+
+
 def _client(proxy: str | None, timeout: float):
     import httpx
 
-    return httpx.Client(
-        timeout=httpx.Timeout(timeout, connect=min(timeout, 20.0)),
-        follow_redirects=True,
-        proxy=proxy or None,
-        headers={"User-Agent": "TelaDesktop/model-downloader"},
-    )
+    value = _normalize_proxy(proxy)
+    if value.lower().startswith(("socks4://", "socks4a://", "socks5://", "socks5h://")):
+        try:
+            import socksio  # noqa: F401  (httpx imports it lazily for SOCKS)
+        except ImportError as exc:
+            raise DownloadError(
+                "MODEL_PROXY_UNSUPPORTED",
+                "代理类型不受支持",
+                "SOCKS 代理需要 socksio 组件；请改用 http:// 代理，或安装 0.12.1 重打包及之后的版本。",
+            ) from exc
+    try:
+        return httpx.Client(
+            timeout=httpx.Timeout(timeout, connect=min(timeout, 20.0)),
+            follow_redirects=True,
+            proxy=value or None,
+            headers={"User-Agent": "TelaDesktop/model-downloader"},
+        )
+    except (ValueError, TypeError) as exc:
+        raise DownloadError(
+            "MODEL_PROXY_INVALID",
+            "代理地址无效",
+            f"{exc}；请在设置 → 下载里填写 http://host:port",
+        ) from exc
 
 
 def _etag_md5(value: str) -> str:
@@ -107,6 +141,43 @@ def _resolve_tail(url: str) -> str:
     if index < 0:
         return path.lower()
     return path[index:].lower().rstrip("/")
+
+
+def _move_into_place(src: Path, dst: Path) -> None:
+    """Move a finished ``.part`` onto the model root, across drives if needed.
+
+    ``os.replace`` cannot rename between volumes: Windows raises
+    ``WinError 17`` (ERROR_NOT_SAME_DEVICE) and POSIX raises ``EXDEV``.  The
+    download directory lives under the app data root while the model root is
+    often another drive, so copy next to the destination first and only then
+    rename within that volume — that keeps the final file atomic and leaves the
+    ``.part`` intact for a retry if the copy fails.
+    """
+    try:
+        os.replace(src, dst)
+        return
+    except OSError as exc:
+        same_device = getattr(exc, "winerror", None) == 17 or getattr(exc, "errno", None) == errno.EXDEV
+        if not same_device:
+            raise
+
+    staging = dst.with_name(dst.name + ".incoming")
+    try:
+        with src.open("rb") as source, staging.open("wb") as sink:
+            shutil.copyfileobj(source, sink, CHUNK)
+            sink.flush()
+            os.fsync(sink.fileno())
+        os.replace(staging, dst)
+    except BaseException:
+        try:
+            staging.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    try:
+        src.unlink(missing_ok=True)
+    except OSError:
+        log.debug("could not remove cross-drive partial %s", src)
 
 
 class ModelDownloader:
@@ -388,7 +459,10 @@ class ModelDownloader:
                 part.unlink(missing_ok=True)
             except OSError:
                 pass
-            meta_path.unlink(missing_ok=True)
+            try:
+                meta_path.unlink(missing_ok=True)
+            except OSError:
+                log.debug("could not remove stale download metadata %s", meta_path)
             log.info("discarded partial for %s: source changed", entry.get("id"))
             return True
         return False
@@ -475,6 +549,15 @@ class ModelDownloader:
         except httpx.HTTPError as exc:
             # Keep .part so the next attempt resumes instead of re-downloading.
             raise DownloadError("MODEL_DOWNLOAD_FAILED", "下载中断", str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - surface the real cause, never "内部异常"
+            # Anything else (proxy parser, SOCKS support, a future httpx change)
+            # must still be a DownloadError: the service maps unknown exceptions
+            # to the opaque "下载过程异常" message.
+            raise DownloadError(
+                "MODEL_DOWNLOAD_INTERNAL",
+                f"下载失败（{type(exc).__name__}）",
+                f"{type(exc).__name__}: {exc}",
+            ) from exc
 
         size = part.stat().st_size
         if total and size != total:
@@ -514,7 +597,16 @@ class ModelDownloader:
             verified = "md5"
 
         self._checkpoint()
-        os.replace(part, target)
+        try:
+            _move_into_place(part, target)
+        except OSError as exc:
+            # Cross-drive copy can fail on a full/locked target volume; keep
+            # the .part so the next attempt resumes instead of re-downloading.
+            raise DownloadError(
+                "MODEL_TARGET_NOT_WRITABLE",
+                "无法写入模型文件",
+                f"{target}: {exc}",
+            ) from exc
         # The metadata file is only resume bookkeeping. Another thread (a
         # ``status()`` poll, or the next attempt's ``_reset_partial``) may still
         # hold it open, and Windows then refuses the unlink with ``PermissionError``
@@ -578,7 +670,12 @@ class ModelDownloader:
                 pass
 
     def _persist_state(self, entry: dict[str, Any], state: str, message: str) -> None:
-        _write_state(self.state_path(entry), entry["id"], state, message)
+        try:
+            _write_state(self.state_path(entry), entry["id"], state, message)
+        except OSError:
+            # A locked/removed incomplete dir must not turn a clean failure (or
+            # a pause) into the opaque "下载过程异常" path.
+            log.debug("could not persist download state for %s", entry.get("id"))
 
     def _emit(self, entry: dict[str, Any], payload: dict[str, Any]) -> None:
         if self.emit:

@@ -5281,9 +5281,11 @@ html[data-reduce-motion="true"] *::after {
 }
 
 .job-preview-frame {
-  flex: 0 0 240px;
-  width: 240px;
+  /* Fixed 240px height with a 16:9 frame: 240 * 16 / 9 ≈ 426.7px wide. */
+  flex: 0 0 auto;
+  width: calc(240px * 16 / 9);
   height: 240px;
+  max-width: 100%;
   margin-inline: auto;
   display: grid;
   place-items: center;
@@ -5297,6 +5299,7 @@ html[data-reduce-motion="true"] *::after {
   width: 100%;
   height: 100%;
   object-fit: contain;
+  object-position: center;
   display: block;
 }
 
@@ -5312,8 +5315,9 @@ html[data-reduce-motion="true"] *::after {
 @media (max-width: 760px) {
   .job-preview-frame {
     flex-basis: auto;
-    width: min(240px, 100%);
-    height: min(240px, 60vw);
+    width: min(100%, calc(240px * 16 / 9));
+    height: auto;
+    aspect-ratio: 16 / 9;
   }
 }
 

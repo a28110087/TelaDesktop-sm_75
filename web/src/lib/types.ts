@@ -166,6 +166,8 @@ export interface Capabilities {
   flagCount: number;
   subcommands: string[];
   textQuant?: string[];
+  /** Values accepted by ``--sampler``, probed from ``tela render --help``. */
+  samplers?: string[];
   /** 0.5.20+: `--latent-upscaler` is accepted but omitted from `--help`. */
   latentUpscaler?: boolean;
   helpChars: number;
@@ -270,7 +272,7 @@ export interface SettingsFile {
   };
   download: { mirror: string; proxy: string };
   serve: { port: number; allowLan: boolean };
-  ui: { theme: string; language: string; onboarded?: boolean; startPage?: string; reduceMotion?: boolean; logFontSize?: number; checkOnStart?: boolean; checkAppUpdate?: boolean; preventSleep?: boolean; notify?: boolean; samplingPreview?: boolean; samplingPreviewQuality?: string };
+  ui: { theme: string; language: string; onboarded?: boolean; startPage?: string; reduceMotion?: boolean; logFontSize?: number; checkOnStart?: boolean; checkAppUpdate?: boolean; preventSleep?: boolean; notify?: boolean; samplingPreview?: boolean; samplingPreviewQuality?: string; samplingPreviewTransport?: string };
   library: { sidecar: boolean };
 }
 
@@ -346,6 +348,8 @@ export interface Bootstrap {
   };
   hardware: Hardware;
   engine: EngineState;
+  /** TAEH3 preview decoder + transport facts for the settings card. */
+  preview: PreviewInfo;
   engineInstall: InstallState;
   deps: { llama: DepInfo; ffmpeg: DepInfo };
   depInstall: DepInstallState;
@@ -365,6 +369,20 @@ export interface Bootstrap {
 export interface EngineEnvelope {
   engine: EngineState;
   install: InstallState;
+}
+
+/** Sampling-preview capabilities reported by the backend at bootstrap. */
+export interface PreviewInfo {
+  enabled: boolean;
+  /** ``ansi`` (half-block HUD) or ``kitty`` (RGB image APC). */
+  transport: string;
+  fps: number;
+  engineVersion: string;
+  /** ``null`` when the engine's capability cache has not been probed yet. */
+  engineSupportsVae: boolean | null;
+  engineSupportsKitty: boolean | null;
+  taeh3: { available: boolean; path: string; sizeBytes: number };
+  modelId: string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1103,13 +1121,18 @@ export interface JobProgress {
   activityAt: string | null;
 }
 
-/** Latest low-resolution sampling preview decoded from tela's terminal HUD. */
+/** Latest sampling preview decoded from tela's live HUD. */
 export interface JobPreview {
   seq: number;
   step: number | null;
   total: number | null;
   width: number;
   height: number;
+  /** ``taeh3`` (neural decoder), ``linear`` (cheap projection) or ``auto``. */
+  source?: string;
+  /** ``ansi`` half-blocks or ``kitty`` RGB image. */
+  transport?: string;
+  fps?: number;
   at: string | null;
 }
 

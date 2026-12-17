@@ -43,7 +43,7 @@ from .diagnose import diagnose, engine_missing, engine_unavailable
 from .events import EventBus
 from .jobs import JobError, JobStore
 from .jobprobe import classify_line, parse_progress, stage_of
-from .preview import PreviewDecoder
+from .preview import KittyPreviewDecoder, PreviewDecoder, strip_apc
 from .refmods import target_path as refmod_target_path
 from .spec import prepare_spec
 from .util import atomic_write_json, now_iso
@@ -62,6 +62,9 @@ CREATE_NO_WINDOW = 0x08000000
 LOG_FLUSH_INTERVAL = 0.1
 LOG_BATCH_MAX = 40
 PROGRESS_MIN_INTERVAL = 0.25
+# One preview frame every ~240 ms.  TAEH3 redraws the HUD at ~220 ms; emitting
+# per sampling step (the old rule) threw away the engine's whole animation.
+PREVIEW_MIN_INTERVAL = 0.24
 # A stage without a step counter is re-published at most this often so the
 # elapsed timer keeps ticking through long encodes without spamming SSE.
 PHASE_HEARTBEAT_S = 5.0
@@ -91,8 +94,13 @@ _HUD_BLOCK_RE = re.compile(r"[\u2580-\u259f]")
 
 
 def _clean_output_line(raw: str) -> str:
-    """Strip terminal control codes from one tela output chunk."""
-    return _OSC_RE.sub("", _ANSI_RE.sub("", raw)).strip()
+    """Strip terminal control codes from one tela output chunk.
+
+    Kitty graphics (``ESC_G ... ESC\\``) are *not* CSI: without the explicit
+    strip a kitty-transport render would append megabytes of base64 to
+    ``run.log`` whenever the engine decides to emit an image.
+    """
+    return strip_apc(_OSC_RE.sub("", _ANSI_RE.sub("", raw))).strip()
 
 
 def _is_hud_frame(line: str) -> bool:
@@ -721,6 +729,7 @@ class JobRunner:
         body = stored_argv[1:] if stored_argv else []
         body = self._preview_body(body)
         extra = list(engine.get("previewArgs") or []) if body[:1] == ["render"] else []
+        preview_meta = dict(engine.get("preview") or {})
         # A preview is only meaningful for a render body; ``refmod`` has no
         # ``--preview`` flag.  Reading the setting per job means toggling it
         # applies to the next render without a restart.
@@ -728,14 +737,25 @@ class JobRunner:
             preview_enabled = bool(self._preview_enabled_provider())
         except Exception:  # noqa: BLE001 - a broken setting must not block a render
             preview_enabled = False
-        preview_decoder = PreviewDecoder() if body[:1] == ["render"] and preview_enabled else None
+        preview_decoder = (
+            PreviewDecoder() if body[:1] == ["render"] and preview_enabled else None
+        )
+        # Kitty is an *additive* transport: the engine still paints the
+        # half-block rows around each image.  Keeping the ANSI decoder alive
+        # costs little and means a missing/renamed TELA_PREVIEW_PROTO falls back
+        # to the text preview instead of showing nothing at all.
+        kitty_decoder = (
+            KittyPreviewDecoder()
+            if preview_decoder is not None and preview_meta.get("transport") == "kitty"
+            else None
+        )
+        preview_source = str(preview_meta.get("source") or "auto")
+        preview_transport = str(preview_meta.get("transport") or "ansi")
+        preview_fps = int(preview_meta.get("fps") or 0)
         preview_seq = 0
         last_preview_step: int | None = None
         last_preview_total: int | None = None
-        last_emitted_step: int | None = None
-        # Force the HUD on: with a pipe (no TTY) ``auto`` prints no progress at
-        # all, while ``on`` yields ``step n/m`` frames that jobprobe can read.
-        # runner.handle_line strips the ANSI/block frames before logging.
+        last_preview_at = 0.0
         # ``--preview`` is advertised only by the render subcommand, so a future
         # ``refmod`` body must not get it.
         argv = [str(engine.get("exePath")), *list(engine.get("prefixArgs") or []), *body, *extra]
@@ -835,17 +855,28 @@ class JobRunner:
             self._taskbar_update(pct)
 
         def emit_preview(*, force: bool = False, step: int | None = None, total: int | None = None) -> None:
-            """Decode the newest pending HUD frame and persist it for the UI."""
-            nonlocal preview_seq, last_preview_step, last_preview_total, last_emitted_step
-            if preview_decoder is None:
+            """Take the newest decoded frame and persist it for the UI.
+
+            Kitty frames win when both decoders produced one: the APC carries
+            the TAEH3 image at 3-6x the resolution of the half-block fallback.
+            """
+            nonlocal preview_seq, last_preview_step, last_preview_total, last_preview_at
+            if preview_decoder is None and kitty_decoder is None:
                 return
             if step is not None:
                 last_preview_step = step
             if total is not None:
                 last_preview_total = total
-            frame = preview_decoder.take(force=force)
+            frame = (
+                kitty_decoder.take()
+                if kitty_decoder is not None and preview_source == "taeh3"
+                else None
+            )
+            if frame is None and preview_decoder is not None:
+                frame = preview_decoder.take(force=force)
             if frame is None:
                 return
+            last_preview_at = time.monotonic()
             preview_seq += 1
             try:
                 meta = self.store.set_preview(
@@ -856,16 +887,40 @@ class JobRunner:
                     step=last_preview_step,
                     total=last_preview_total,
                     seq=preview_seq,
+                    source=preview_source,
+                    transport=preview_transport,
+                    fps=preview_fps,
                 )
             except Exception:  # noqa: BLE001 - preview must never fail a render
                 log.warning("could not store sampling preview", exc_info=True)
                 return
-            last_emitted_step = last_preview_step
             self.bus.publish("job.preview", {"jobId": job_id, **meta})
+
+        def maybe_emit_preview(*, force: bool = False) -> None:
+            """Emit at most one frame per ``PREVIEW_MIN_INTERVAL`` seconds.
+
+            TAEH3 animates its keyframes at ~220 ms; the old "one frame per
+            sampling step" rule discarded that animation entirely.
+            """
+            if preview_decoder is None and kitty_decoder is None:
+                return
+            if last_preview_step is None and not force:
+                return
+            if not force and time.monotonic() - last_preview_at < PREVIEW_MIN_INTERVAL:
+                return
+            emit_preview(force=force)
 
         def handle_line(line: str) -> None:
             nonlocal last_pct, last_progress_at, current_phase, last_phase_at
             nonlocal last_preview_step, last_preview_total
+            nonlocal preview_source, preview_transport, preview_fps
+            lowered = line.lower()
+            # The engine reports a runtime downgrade in the log stream only.
+            # Mirror it into the preview metadata so the UI never labels a
+            # linear projection as a TAEH3 frame.
+            if ("taeh3" in lowered and "linear preview" in lowered) or "disabling tae preview" in lowered:
+                preview_source = "linear"
+                preview_transport, preview_fps = "ansi", 0
             progress = parse_progress(line)
             if progress:
                 now = time.time()
@@ -879,13 +934,9 @@ class JobRunner:
                     publish_progress(phase, progress.get("step"), progress.get("total"), pct)
                 step = progress.get("step")
                 if step is not None:
-                    # The HUD draws the image *around* this line, so only take a
-                    # frame that is already closed by its blank line.  A step
-                    # line in the middle of a frame must not publish a crop.
                     last_preview_step = step
                     last_preview_total = progress.get("total")
-                    if step != last_emitted_step:
-                        emit_preview()
+                    maybe_emit_preview()
             else:
                 # No step/percentage token: still report the stage tela is in
                 # (loading / encode / decode / save) so elapsed-time mode has a
@@ -922,24 +973,21 @@ class JobRunner:
             # line ending first: splitting ``"row\r\n"`` would otherwise hand
             # the preview decoder an empty chunk and flush a one-row frame.
             for chunk in raw.rstrip("\r\n").split("\r"):
+                # Kitty images arrive as ESC_G blocks that must never reach the
+                # log cleaner (they are base64, not CSI). ``feed`` returns the
+                # chunk without them so progress/log handling stays unchanged.
+                if kitty_decoder is not None:
+                    chunk = kitty_decoder.feed(chunk)
                 if preview_decoder is not None:
                     preview_decoder.feed(chunk)
-                    # The blank line after a HUD frame is the completion signal.
-                    # Emit at most one preview per sampling step; the final one
-                    # is forced after the process exits.
-                    if (
-                        not chunk.strip()
-                        and last_preview_step is not None
-                        and last_preview_step != last_emitted_step
-                    ):
-                        emit_preview()
+                maybe_emit_preview()
                 cleaned = _clean_output_line(chunk)
                 if cleaned:
                     handle_line(cleaned)
 
         if preview_decoder is not None:
             preview_decoder.tick(force=True)
-            emit_preview(force=True)
+        emit_preview(force=True)
         flush(force=True)
         try:
             exit_code = process.wait(timeout=10)

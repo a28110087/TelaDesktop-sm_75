@@ -153,7 +153,7 @@ export function BatchModal({
             <Input
               value={samplersText}
               onChange={(event) => setSamplersText(event.target.value)}
-              placeholder="euler,lcm"
+              placeholder="euler,lcm,dpmpp_2m"
               spellCheck={false}
             />
           </label>

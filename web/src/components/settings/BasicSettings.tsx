@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Accessibility,
   BadgeInfo,
+  Download,
   ExternalLink,
   FileText,
   Info,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { api, ApiError } from "../../lib/api";
+import { useDownloads } from "../../lib/queries";
 import type { Bootstrap } from "../../lib/types";
 import { useUiStore } from "../../stores/ui";
 import { toast } from "../../stores/toasts";
@@ -48,6 +50,22 @@ export function GeneralSettings({ bootstrap }: { bootstrap: Bootstrap }) {
   const [confirmReset, setConfirmReset] = useState(false);
   const settings = bootstrap.settings.settings;
   const engine = bootstrap.engine.active;
+  const downloads = useDownloads();
+  const taeh3ModelId = bootstrap.preview.modelId;
+  const taeh3Download = downloads.data?.downloads.models.find((item) => item.id === taeh3ModelId);
+  const taeh3Ready =
+    bootstrap.preview.taeh3.available || taeh3Download?.state === "complete";
+  const taeh3Busy = taeh3Download?.state === "running" || taeh3Download?.state === "queued";
+
+  const startTaeh3 = useMutation({
+    mutationFn: () => api.startDownloads({ modelIds: [taeh3ModelId] }),
+    onSuccess: () => {
+      toast.info("已开始下载 TAEH3 预览解码器");
+      void queryClient.invalidateQueries({ queryKey: ["downloads"] });
+    },
+    onError: (error) =>
+      toast.error("下载启动失败", error instanceof ApiError ? error.message : String(error)),
+  });
 
   const save = useMutation({
     mutationFn: (patch: Record<string, unknown>) => api.saveSettings(patch),
@@ -188,7 +206,8 @@ export function GeneralSettings({ bootstrap }: { bootstrap: Bootstrap }) {
               <div className="setting-row-text">
                 <span className="setting-label">采样预览清晰度</span>
                 <span className="setting-desc">
-                  标准约 90×90，高清约 120×120；高清会让渲染期间的终端输出更大。
+                  半块字符：标准约 120 宽、高清约 160 宽；Kitty 图像：标准 512 px、高清 768 px 长边。
+                  清晰度越高，渲染期间的终端输出越多。
                 </span>
               </div>
               <Select
@@ -200,6 +219,53 @@ export function GeneralSettings({ bootstrap }: { bootstrap: Bootstrap }) {
                 <option value="standard">标准</option>
                 <option value="high">高清</option>
               </Select>
+            </div>
+            <div className="setting-row is-static">
+              <div className="setting-row-text">
+                <span className="setting-label">采样预览传输</span>
+                <span className="setting-desc">
+                  半块字符兼容所有引擎；Kitty 图像走 base64 RGB，画面更清楚，但渲染期间输出量更大。
+                  {bootstrap.preview.engineSupportsKitty === false
+                    ? " 当前引擎不支持 Kitty，会自动回退半块字符。"
+                    : ""}
+                </span>
+              </div>
+              <Select
+                value={settings.ui.samplingPreviewTransport ?? "ansi"}
+                onChange={(event) =>
+                  save.mutate({ ui: { samplingPreviewTransport: event.target.value } })
+                }
+                style={{ width: 170 }}
+                disabled={settings.ui.samplingPreview === false}
+              >
+                <option value="ansi">半块字符</option>
+                <option value="kitty">Kitty 图像</option>
+              </Select>
+            </div>
+            <div className="setting-row is-static">
+              <div className="setting-row-text">
+                <span className="setting-label">TAEH3 预览解码器</span>
+                <span className="setting-desc">
+                  {taeh3Ready
+                    ? "已就绪：任务详情会显示 TAEH3 神经解码的实时预览。"
+                    : "未安装（约 9.9 MB）：预览会退回线性估算，装好后下一次渲染自动生效。"}
+                  {taeh3Busy && typeof taeh3Download?.pct === "number"
+                    ? ` 下载中 ${taeh3Download.pct.toFixed(0)}%。`
+                    : ""}
+                </span>
+              </div>
+              {taeh3Ready ? (
+                <Badge tone="success">已就绪</Badge>
+              ) : (
+                <Button
+                  size="sm"
+                  icon={<Download size={14} />}
+                  loading={taeh3Busy || startTaeh3.isPending}
+                  onClick={() => startTaeh3.mutate()}
+                >
+                  {taeh3Busy ? "下载中" : "下载"}
+                </Button>
+              )}
             </div>
           </div>
         </CardBody>

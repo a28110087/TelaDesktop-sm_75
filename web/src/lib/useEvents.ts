@@ -27,6 +27,9 @@ interface JobEventPayload {
   seq?: number;
   width?: number;
   height?: number;
+  source?: string | null;
+  transport?: string | null;
+  fps?: number | null;
   at?: string | null;
   error?: { code?: string; message?: string; detail?: string; hint?: string } | null;
   durationS?: number | null;
@@ -157,6 +160,9 @@ function patchJobPreviewQueries(queryClient: QueryClient, payload: JobEventPaylo
     total: typeof payload.total === "number" ? payload.total : null,
     width: typeof payload.width === "number" ? payload.width : 0,
     height: typeof payload.height === "number" ? payload.height : 0,
+    source: typeof payload.source === "string" ? payload.source : "",
+    transport: typeof payload.transport === "string" ? payload.transport : "",
+    fps: typeof payload.fps === "number" ? payload.fps : 0,
     at: typeof payload.at === "string" ? payload.at : null,
   };
   const apply = (job: Job | undefined): Job | undefined => (job ? { ...job, preview } : job);
@@ -395,8 +401,10 @@ export function useServerEvents(): void {
         void queryClient.invalidateQueries({ queryKey: ["bootstrap"] });
         void queryClient.invalidateQueries({ queryKey: ["downloads"] });
       } else if (state === "failed") {
-        const error = payload.error as { message?: string } | null | undefined;
-        toast.error("模型下载失败", error?.message || label || undefined);
+        const error = payload.error as { message?: string; detail?: string } | null | undefined;
+        // Prefer ``detail``: it carries the real cause (HTTP 403, invalid proxy,
+        // exception type). Falling back to the generic message hid the reason.
+        toast.error("模型下载失败", error?.detail || error?.message || label || undefined);
         void queryClient.invalidateQueries({ queryKey: ["downloads"] });
       }
     };

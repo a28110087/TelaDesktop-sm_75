@@ -2,7 +2,7 @@
 
 Frozen layout (per-user install)::
 
-    %LOCALAPPDATA%\\TelaStudio\\        <- APP_ID, kept stable across the rename
+    %LOCALAPPDATA%\\TelaDesktop\\       <- default install dir (data root too)
         TelaDesktop.exe
         _internal\\            PyInstaller onedir payload
         engines\\tela\\...     managed engine versions
@@ -12,9 +12,10 @@ Source layout uses ``<repo>/.devdata`` for the same tree, overridable with
 ``TELA_DATA_DIR``.
 
 ``APP_NAME``/``APP_TITLE`` are the product name shown to users. ``APP_ID`` is the
-install identity and deliberately still ``TelaStudio``: keeping the install
-directory stable upgrades an existing per-user install in place instead of
-orphaning its config, drafts and job history.
+install identity and deliberately still ``TelaStudio``: the registry key survives
+the directory rename, so an existing per-user install is upgraded in its old
+directory (``InstallDirRegKey``) instead of orphaning its config, drafts and job
+history.
 """
 
 from __future__ import annotations

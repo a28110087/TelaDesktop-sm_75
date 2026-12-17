@@ -286,6 +286,21 @@
       "packs": [],
       "license": "见仓库",
       "homepage": "https://huggingface.co/HikariDawn/CodecOPSD-H3-Ref2VA"
+    },
+    {
+      "id": "vae-taeh3-preview",
+      "role": "vae",
+      "label": "TAEH3 实时预览解码器（约 9.9 MB，可选）",
+      "optional": true,
+      "repo": "sfumato-ai/TAEH3",
+      "file": "taeh3_decoder_int8.safetensors",
+      "target": "vae_approx",
+      "sizeBytes": 9900000,
+      "sha256": "",
+      "precision": "int8",
+      "packs": [],
+      "license": "见仓库",
+      "homepage": "https://huggingface.co/sfumato-ai/TAEH3"
     }
   ]
 }

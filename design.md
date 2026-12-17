@@ -1026,10 +1026,14 @@ assign_to_job_object(proc)        # 失败仅告警，降级为 taskkill
 > 以及非空时才注入的 `HTTP_PROXY` / `HTTPS_PROXY`。
 
 - **实现现状**：runner 在引擎能力含 `--preview` 时**显式追加 `--preview on`**。真机 `tela 0.4.27` 实测：管道（非 TTY）下 `auto` 不输出任何进度，只有 `on` 才给 `step n/m` HUD。不传 `--preview off` 的顾虑（可能与未来版本行为冲突）仍然成立，所以只用 `on`，不用 `off`。
-- **实现现状（采样预览）**：能力含 `--preview-scale` 时按设置追加 `3`（标准）或 `4`（高清），
-  `app/preview.py` 把 ANSI truecolor 半块行解码成 PNG，按采样步写入 `<jobDir>/preview.png` 并发布
-  `job.preview`；`GET /api/jobs/{id}/preview` 只服务该任务的文件。像素流不会进入 `run.log`，
-  解析失败或设置关闭时只是没有预览，不影响渲染。分辨率约 90×90 / 120×120，属降噪缩略图。
+- **实现现状（采样预览，`0.12.1`）**：按引擎能力与资产选值——0.5.22 且模型根
+  `vae_approx/`（或 `vae/`）有 `taeh3*.safetensors` 时追加 `--preview vae:fps=4`；
+  缺文件或设置关闭时追加 `--preview linear`（HUD 仍承载 `step n/m`）；旧引擎回退 `on`。
+  `app/preview.py` 同时支持 ANSI truecolor 半块与 Kitty APC 两种传输，约 4 帧/秒写入
+  `<jobDir>/preview.png` 并发布 `job.preview`（含 `source` / `transport` / `fps`）；
+  `GET /api/jobs/{id}/preview` 只服务该任务的文件。像素流不会进入 `run.log`，
+  解析失败或设置关闭时只是没有预览，不影响渲染。ANSI 约 120–160 px 宽，Kitty 512/768 px
+  长边，都是采样预览而不是最终画质。
 - 输出按字节读取 → `utf-8` 解码（`errors="replace"`）→ 去 ANSI → 按 `\r` / `\n` 切行（支持进度行回车刷新）。
 - 日志同时写 `run.log`（带时间戳与 stream 标记）与环形缓冲。
 
@@ -1832,7 +1836,8 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 ### 8.2 PyInstaller 要点
 
 > **实现现状（2026-12-09）**：以 `TelaDesktop.spec` 为准。主要差异：
-> ① 产物名是 **`TelaDesktop`**（不是 `TelaStudio`），`APP_ID`/安装目录才是 `TelaStudio`；
+> ① 产物名是 **`TelaDesktop`**，`APP_ID` 仍是 `TelaStudio`（注册表/升级身份）；新装默认目录
+> `%LOCALAPPDATA%\TelaDesktop`，已装用户沿用注册表里的原目录；
 > ② 图标是 `installer/icon.ico`（不是 `resources/icons/app.ico`）；
 > ③ `--add-data` 只有 `web/dist` 与 `resources/models/manifest.json` 两项；
 > ④ **没有** `payload/engines` 与 `payload/ffmpeg`（内置引擎由 NSIS 侧可选打包，ffmpeg 不内置）；
