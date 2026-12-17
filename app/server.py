@@ -2052,6 +2052,7 @@ def create_app(ctx: AppContext) -> FastAPI:
                 payload.action,
                 payload.options,
                 render_busy=ctx._render_busy(),
+                ffmpeg=_ffmpeg_for_thumbs(ctx),
             )
         )
 

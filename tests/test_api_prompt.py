@@ -112,6 +112,29 @@ def test_optimize_rejects_empty_brief(api) -> None:
     assert response.json()["error"]["code"] == "PROMPT_EMPTY_BRIEF"
 
 
+def test_optimize_dub_returns_sound_prompt(api) -> None:
+    client, _ctx, _tmp = api
+    response = client.post(
+        "/api/prompt/optimize",
+        json={
+            "spec": {
+                "mode": "dub",
+                "dub": {"source": ""},
+                "prompt": {"text": "rain on a tin roof"},
+            },
+            "brief": "rain on a tin roof",
+            "action": "polish",
+            "options": {"existingPrompt": "rain on a tin roof", "durationSeconds": 3},
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["prompt"]["format"] == "dub"
+    assert body["prompt"]["h3Mode"] == "DUB"
+    assert body["prompt"]["sections"] == {}
+    assert body["meta"]["dub"] == {"durationSeconds": 3.0, "source": ""}
+
+
 def test_optimize_rejects_unsupported_mode(api) -> None:
     client, _ctx, _tmp = api
     response = client.post(

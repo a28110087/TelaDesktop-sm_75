@@ -289,7 +289,7 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | POST | `/api/llm/test` | 用 1 条短消息自检；返回 `{ ok, reply, model, elapsedMs }` |
 | PUT | `/api/llm/credentials` | 保存云端 API Key：`{ apiKey }`；不回显 |
 | DELETE | `/api/llm/credentials` | 清除云端 API Key |
-| POST | `/api/prompt/optimize` | 生成 H3 提示词：`{ spec, brief, action, options }` |
+| POST | `/api/prompt/optimize` | 生成提示词：`{ spec, brief, action, options }`；`spec.mode=dub` 时走 `--dub` 声音规范，返回 `format: "dub"` |
 | POST | `/api/prompt/optimize/cancel` | 取消当前生成：`{ requestId? }` |
 | POST | `/api/prompt/assets/understand` | 理解一项参考素材：`{ spec, label, note?, force? }`；返回 `{ asset }` |
 
@@ -299,6 +299,12 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 `options.assetBriefs` 是已编辑好的素材理解条目
 （`[{ label, kind?, name?, text }]`），后端只接受当前 `spec` 实际存在的标签，
 最多 12 条 / 每条 1200 字符 / 合计 6000 字符，超出会截断并在 `meta.assetBriefsTruncated` 标出。
+
+`spec.mode=dub` 时 `target` 与 `assetBriefs` 会被忽略：配音没有参考槽，也不需要 H3 字段。
+该路径把 `existingPrompt`（或 `brief`）改写成一段声音描述，`prompt` 形状为
+`{ text, format: "dub", h3Mode: "DUB", sections: {}, missing: [], warnings, charCount }`，
+`meta.dub.durationSeconds` 是台词预算用的时长（`options.durationSeconds` → 源视频 ffprobe →
+`null`）。首轮缺少 `<d>[Language]` 标签时会自动重试一次，`meta.repaired` 标出。
 
 响应：
 

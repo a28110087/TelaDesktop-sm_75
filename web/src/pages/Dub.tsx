@@ -1,9 +1,10 @@
 import { useMutation } from "@tanstack/react-query";
-import { Film, Mic, Play, Plus, Sparkles, Trash2, TriangleAlert } from "lucide-react";
+import { Film, Mic, Play, Plus, Sparkles, Trash2, TriangleAlert, Wand2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { diffusionOptions, roleOptions } from "../components/storyboard/ModelCard";
 import { PathPicker } from "../components/PathPicker";
+import { DubPromptDialog } from "../components/prompt/DubPromptDialog";
 import {
   Badge,
   Button,
@@ -21,6 +22,14 @@ import { toast } from "../stores/toasts";
 import type { Spec } from "../lib/types";
 
 /**
+ * Validation and the command preview are keyed by the whole spec, so without a
+ * pause every keystroke would start a new query with no data and flash the
+ * right rail back to "（准备中）". Debounce the backend round-trips and keep the
+ * previous answer on screen while the next one is in flight.
+ */
+const PREVIEW_DEBOUNCE_MS = 300;
+
+/**
  * `#/tools/dub` — regenerate only the audio track of an existing video.
  *
  * The engine is invoked with `--dub <source>` and *without* size/frames, so the
@@ -32,9 +41,20 @@ export function DubPage({ onNavigate }: { onNavigate: (hash: string) => void }) 
   usePageMeta("配音", "保留画面，只重新生成声音");
   const [spec, setSpec] = useState<Spec | null>(null);
   const [error, setError] = useState("");
+  const [aiOpen, setAiOpen] = useState(false);
   const modelsQuery = useModels();
-  const validation = useValidation(spec);
-  const preview = useCommandPreview(spec, Boolean(spec));
+  const [debounced, setDebounced] = useState<Spec | null>(null);
+  const validation = useValidation(debounced, { keepPrevious: true });
+  const preview = useCommandPreview(debounced, Boolean(debounced), { keepPrevious: true });
+
+  useEffect(() => {
+    if (!spec) {
+      setDebounced(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setDebounced(spec), PREVIEW_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [spec]);
 
   useEffect(() => {
     let cancelled = false;
@@ -278,9 +298,22 @@ export function DubPage({ onNavigate }: { onNavigate: (hash: string) => void }) 
               )}
             </div>
 
-            <label className="field">
-              <span className="field-label">提示词</span>
+            <div className="field">
+              <div className="field-head">
+                <label className="field-label" htmlFor="dub-prompt-text">
+                  提示词
+                </label>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<Wand2 size={12} />}
+                  onClick={() => setAiOpen(true)}
+                >
+                  AI 优化
+                </Button>
+              </div>
               <textarea
+                id="dub-prompt-text"
                 className="input textarea"
                 rows={7}
                 value={spec.prompt.text}
@@ -291,7 +324,11 @@ export function DubPage({ onNavigate }: { onNavigate: (hash: string) => void }) 
                 }
                 placeholder="描述这段画面应该出现的声音、台词、环境声与音乐…"
               />
-            </label>
+              <span className="field-hint">
+                只写声音层；台词用 <code className="mono">&lt;d&gt;[语言] … &lt;/d&gt;</code>，按源视频时长
+                2–3 个词/秒。画面由源视频锁定，不重绘。
+              </span>
+            </div>
 
             <div className="form-grid-2">
               <label className="field">
@@ -403,6 +440,20 @@ export function DubPage({ onNavigate }: { onNavigate: (hash: string) => void }) 
           </CardBody>
         </Card>
       </div>
+
+      {aiOpen && (
+        <DubPromptDialog
+          spec={spec}
+          onClose={() => setAiOpen(false)}
+          onApply={(text) => {
+            patch((draft) => {
+              draft.prompt.text = text;
+            });
+            setAiOpen(false);
+            toast.success("已应用优化后的配音提示词", "可继续修改或直接开始配音");
+          }}
+        />
+      )}
     </div>
   );
 }

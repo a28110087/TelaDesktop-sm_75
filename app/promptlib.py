@@ -136,6 +136,14 @@ Sound: rain against glass, bags shifting, a short breath before the reply.
 """.strip(),
     ),
     _builtin(
+        "builtin:dub",
+        "配音 · 声音层",
+        ["内置", "配音", "声音"],
+        """
+A narrow wet alley behind a restaurant kitchen at night. Steady rain hammers a metal awning and drips into a puddle; a wooden back door creaks open, boots step onto wet concrete, and a plastic crate scrapes across the ground. A man (S1), close to the camera with a low, tired voice, says quietly: <d>[Chinese] 雨太大了，先回去吧。</d> Ambient sound only.
+""".strip(),
+    ),
+    _builtin(
         "builtin:negative",
         "负面提示词 · 通用",
         ["内置", "负面提示词"],

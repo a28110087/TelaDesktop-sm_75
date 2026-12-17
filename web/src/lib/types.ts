@@ -1345,8 +1345,8 @@ export interface AssetUnderstanding {
 
 export interface PromptSectionResult {
   text: string;
-  format: "base" | "ref2va";
-  h3Mode: H3Mode;
+  format: "base" | "ref2va" | "dub";
+  h3Mode: H3Mode | "DUB";
   sections: Record<string, string>;
   missing: string[];
   warnings: string[];

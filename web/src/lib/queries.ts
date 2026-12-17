@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { fetchJobPreservingProgress } from "./useEvents";
 import { specKey } from "./spec";
@@ -129,26 +129,40 @@ export function useDrafts() {
   return useQuery({ queryKey: ["drafts"], queryFn: api.drafts, staleTime: 5_000 });
 }
 
-export function useValidation(spec: Spec | null) {
+export function useValidation(
+  spec: Spec | null,
+  options: { keepPrevious?: boolean } = {},
+) {
   return useQuery({
     queryKey: ["validate", specKey(spec)],
     queryFn: () => api.validate(spec as Spec),
     enabled: Boolean(spec),
     staleTime: 10_000,
     retry: 0,
-    // No placeholderData: showing the previous spec's verdict while the new one
-    // loads makes the summary footer describe the wrong spec, and callers that
-    // adopt `data.spec` would revert the change they just made.
+    // No placeholderData by default: showing the previous spec's verdict while
+    // the new one loads makes the summary footer describe the wrong spec, and
+    // callers that adopt `data.spec` would revert the change they just made.
+    // Display-only pages (the dub page) opt in so the issue list and badge do
+    // not blink to "empty" on every keystroke.
+    placeholderData: options.keepPrevious ? keepPreviousData : undefined,
   });
 }
 
-export function useCommandPreview(spec: Spec | null, enabled = true) {
+export function useCommandPreview(
+  spec: Spec | null,
+  enabled = true,
+  options: { keepPrevious?: boolean } = {},
+) {
   return useQuery({
     queryKey: ["preview", specKey(spec)],
     queryFn: () => api.preview(spec as Spec),
     enabled: Boolean(spec) && enabled,
     staleTime: 10_000,
     retry: 0,
+    // Same reasoning as useValidation: the workbench keeps the default (its
+    // export path reads the preview), the dub page keeps the last command on
+    // screen instead of flashing "（准备中）" between keystrokes.
+    placeholderData: options.keepPrevious ? keepPreviousData : undefined,
   });
 }
 

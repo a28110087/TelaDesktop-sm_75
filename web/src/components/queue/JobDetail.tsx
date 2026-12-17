@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import { Clock, Cpu, FileText, Gauge, ScanEye } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import type { Job } from "../../lib/types";
 import { api } from "../../lib/api";
 import { Badge, Button, KeyValue, Progress } from "../ui";
@@ -97,6 +97,10 @@ function PreviewCard({ job }: { job: Job }) {
   const live = preview.source === "taeh3";
   const linear = preview.source === "linear";
   const running = job.status === "running";
+  // The preview PNG keeps the render's aspect (portrait stays portrait); drive
+  // the frame from it instead of assuming 16:9, so a vertical clip is shown
+  // whole instead of sitting in a wide letterbox.
+  const aspect = preview.width > 0 && preview.height > 0 ? preview.width / preview.height : 16 / 9;
   const step =
     typeof preview.step === "number" && typeof preview.total === "number"
       ? `第 ${preview.step} / ${preview.total} 步`
@@ -117,7 +121,10 @@ function PreviewCard({ job }: { job: Job }) {
         <span className="muted small">{step}</span>
       </header>
       <div className="wb-card-body job-preview-body">
-        <div className="job-preview-frame">
+        <div
+          className="job-preview-frame"
+          style={{ "--preview-ar": aspect } as CSSProperties}
+        >
           <img
             src={shown || undefined}
             alt="采样过程预览"

@@ -161,6 +161,61 @@ RefMod 有独立的三步构建器（见下方「RefMod」）；局部重绘与�
 - 只允许一个源视频；参考素材、首尾帧、RefMod、`--audio file` 会被校验阻断。
 - 任务仍走本地 JobRunner 与队列；右侧显示命令预览与阻断项。
 
+### 提示词怎么写（`--dub` 规范）
+
+依据 tela 文档（`docs/cli.md` 的 `--dub`、`skills/tela/tasks/minimax-h3/v2v-edit.md`、
+`skills/tela/models/minimax-h3.md`）与 MiniMax-H3 官方 base 提示词指南整理。
+
+**机制决定的写法**
+
+- 画面 100% 锁定（`mask_video = 0`），只解码 BigVGAN 音频，所以**只写声音**：不写运镜、换装、
+  改光或任何画面重建指令。
+- `--dub` 不产生 `<Video N>` / `<Audio N>` 引用槽，文本编码器只读提示词；谁在说话、说什么语言、
+  该有什么声音，必须由提示词交代。
+- 时长与尺寸来自源视频；提示词里不写分辨率、画幅、帧数或 `At MM:SS.mmm` 时间轴。
+- 台词按 **2–3 个词/秒** 预算（73 帧 ≈ 3.0 s → 6–9 词；124 帧 ≈ 5.2 s → 10–15 词）。
+  口型是锁死的，只能在源视频本来就在说话的片段配台词。
+
+**格式**
+
+- 紧凑式：1–3 句英文散文。不要套六段式 / 三字段，那是 Ref2VA / T2VA 的引用记账格式。
+- 顺序建议：场景锚点（一句）→ 环境声 / 房间音 → 按画面顺序的拟音 → 非语言人声 → 台词 →
+  画面内音乐（角色能听到的收音机 / 手机 / 电视）。
+
+**台词**
+
+- 必须写成 `<d>[语言] 原文</d>`，语言用英文名（`[Chinese]`、`[English]`）；缺标签时引擎会生成乱码。
+- 说话人用稳定 ID `(S1)` / `(S2)`，语气、距离与是否画外写在标签外：
+  `A man in his forties (S1), close to the camera with a low, tired voice, says: <d>[Chinese] …</d>`。
+- 原话逐字保留；不要翻译、缩写或替用户编台词。
+
+**不要写**
+
+- `<Picture N>` / `<Video N>` / `<Audio N>`（配音没有引用槽，应用侧 `V19` 也会阻断）。
+- 分辨率 / 画幅 / 像素 / 时长数字。
+- mask、wireframe、参考图、叠加层之类，即使是否定句。
+- 「去掉某某」这类描述；只写最终听到的声音。
+- 抽象词（`cinematic`、`epic`、`8K`）。
+- 想「不要音乐」时正面写 `ambient sound only`，不要依赖负面提示词：默认 `cfg = 1.0`，
+  `--prompt-neg` 不生效。
+
+**示例**
+
+```text
+A narrow wet alley behind a restaurant kitchen at night. Steady rain hammers a metal awning and drips into a puddle; a wooden back door creaks open, boots step onto wet concrete, and a plastic crate scrapes across the ground. A man (S1), close to the camera with a low, tired voice, says quietly: <d>[Chinese] 雨太大了，先回去吧。</d> Ambient sound only.
+```
+
+### AI 优化
+
+提示词区标题栏的 **AI 优化** 会把输入框里已有的描述按上面的规范改写（需在
+设置 → 提示词助手 配置云端 OpenAI 兼容端点或本地 llama.cpp）：
+
+- 只改写法，保留场景、说话人与台词；中文描述翻成英文，引号里的台词保留原文。
+- 时长优先取源视频的 ffprobe 结果，失败时用通用预算（约 3 秒），据此给出台词词数上限。
+- 结果先预览再「应用」写回提示词框；警告会标出缺 `<d>` 标签、引用标签、分辨率、台词超长等问题。
+- 首轮漏了台词标签会自动重试一次（`meta.repaired`）。
+- 提示词库内置 **「配音 · 声音层」** 模板，可作为起点。
+
 ## RefMod
 
 工具页的「RefMod 构建」卡片进入 `#/tools/refmod`，是一个三步向导，不是弹窗：
@@ -369,6 +424,8 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
 - **采样实时预览（TAEH3）**：运行中的 `render` 任务会解码 tela 的实时预览，约 4 帧/秒
   显示在任务详情里。tela 0.5.22 用 TAEH3 神经解码器把每步的潜变量解成真实颜色，
   ANSI 半块约 120–160 px 宽；设置里把传输方式切到 Kitty 可拿到 512/768 px 长边的清晰图。
+  预览卡按画面比例自适应：横屏保持宽幅，竖屏（9:16）得到窄高的框，画面完整显示、不裁切；
+  画框高度上限 340 px（窄屏 46vh），宽度随比例计算并在列宽内收窄。
   缺 `vae_approx/taeh3_decoder_int8.safetensors` 时自动退回线性估算（预览卡会标注「线性估算」），
   设置页可一键下载（约 9.9 MB）。它不是最终画质；设置页「任务详情显示采样预览」可关闭，
   关闭后只保留进度，也不会再加载 TAEH3。

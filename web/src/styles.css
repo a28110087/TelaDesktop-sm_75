@@ -5281,11 +5281,13 @@ html[data-reduce-motion="true"] *::after {
 }
 
 .job-preview-frame {
-  /* Fixed 240px height with a 16:9 frame: 240 * 16 / 9 ≈ 426.7px wide. */
+  /* Aspect-driven, height-capped frame: landscape renders stay wide, portrait
+     renders get a tall narrow frame, and neither crops nor letterboxes. */
+  --preview-max-h: 340px;
   flex: 0 0 auto;
-  width: calc(240px * 16 / 9);
-  height: 240px;
+  width: min(100%, calc(var(--preview-max-h) * var(--preview-ar, 1.7778)));
   max-width: 100%;
+  aspect-ratio: var(--preview-ar, 1.7778);
   margin-inline: auto;
   display: grid;
   place-items: center;
@@ -5314,10 +5316,7 @@ html[data-reduce-motion="true"] *::after {
 
 @media (max-width: 760px) {
   .job-preview-frame {
-    flex-basis: auto;
-    width: min(100%, calc(240px * 16 / 9));
-    height: auto;
-    aspect-ratio: 16 / 9;
+    --preview-max-h: 46vh;
   }
 }
 
@@ -7115,6 +7114,16 @@ html[data-reduce-motion="true"] *::after {
   word-break: break-all;
   max-height: 220px;
   overflow: auto;
+}
+
+/* 配音 · AI 优化弹窗：来源 / 结果 / 警告纵向排列。 */
+.dub-ai {
+  display: grid;
+  gap: 12px;
+}
+
+.dub-ai-result {
+  max-height: 260px;
 }
 
 @media (max-width: 980px) {

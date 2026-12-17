@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import assetvision, paths
+from . import assetvision, media, paths, prompt_dub
 from .config import SettingsStore
 from .events import EventBus
 from .llm_cloud import CloudProvider
@@ -162,6 +162,7 @@ class PromptService:
         options: dict[str, Any] | None = None,
         *,
         render_busy: bool = False,
+        ffmpeg: str | Path | None = None,
     ) -> dict[str, Any]:
         options = options or {}
         action = str(action or "draft")
@@ -184,6 +185,7 @@ class PromptService:
                 options,
                 started=started,
                 render_busy=render_busy,
+                ffmpeg=ffmpeg,
             )
         finally:
             self._active_id = ""
@@ -200,9 +202,20 @@ class PromptService:
         *,
         started: float,
         render_busy: bool,
+        ffmpeg: str | Path | None = None,
     ) -> dict[str, Any]:
         self._phase(request_id, "prepare", "准备提示词…", started)
         prepared, _notices = prepare_spec(spec or {})
+        if str(prepared.get("mode") or "") == "dub":
+            return self._run_dub(
+                request_id,
+                prepared,
+                brief,
+                options,
+                started=started,
+                render_busy=render_busy,
+                ffmpeg=ffmpeg,
+            )
         override = str(options.get("target") or "").strip()
         if override in {"T2VA", "I2VA", "FL2VA", "L2VA", "Ref2VA"}:
             target = override
@@ -237,16 +250,7 @@ class PromptService:
 
         config = self.settings.section("promptAssistant")
         provider = str(config.get("provider") or "off")
-        if provider == "off":
-            raise LlmError("LLM_DISABLED", "提示词助手未启用", "请在设置 → 提示词助手启用")
-        if provider == "local":
-            if render_busy:
-                raise LlmError("LLM_RENDER_BUSY", "渲染任务进行中，本地模型暂不可用", "可切换到云端或等待渲染结束")
-            if self.local is None:
-                raise LlmError("LLM_NOT_INSTALLED", "未配置本地 llama.cpp")
-        else:
-            if not self.cloud.configured():
-                raise LlmError("LLM_NOT_CONFIGURED", "尚未配置云端模型", "请在设置中填写 Base URL 与模型名")
+        self._require_provider(config, provider, render_busy)
 
         compact = self._should_compact(
             config, provider, target, brief, options, extra=asset_text
@@ -309,6 +313,136 @@ class PromptService:
         meta["assetBriefsTruncated"] = briefs_truncated
         self._phase(request_id, "done", "生成完成", started)
         return {"requestId": request_id, "prompt": prompt, "meta": meta}
+
+    # -- dub soundtrack prompts ----------------------------------------
+    def _run_dub(
+        self,
+        request_id: str,
+        prepared: dict[str, Any],
+        brief: str,
+        options: dict[str, Any],
+        *,
+        started: float,
+        render_busy: bool,
+        ffmpeg: str | Path | None,
+    ) -> dict[str, Any]:
+        """Rewrite a dubbing brief into the ``--dub`` soundtrack prompt.
+
+        ``--dub`` locks the picture and regenerates only audio, so this path has
+        no H3 fields, reference labels or keyframes: one compact sound paragraph
+        per the spec digest in ``app/prompt_dub.py``.
+        """
+        config = self.settings.section("promptAssistant")
+        provider = str(config.get("provider") or "off")
+        self._require_provider(config, provider, render_busy)
+
+        existing = str(options.get("existingPrompt") or "").strip()
+        if not existing:
+            existing = " ".join(str(brief or "").split())
+        if not existing:
+            raise LlmError(
+                "PROMPT_EMPTY_BRIEF",
+                "请先在提示词框写一句描述",
+                "配音优化需要一段声音描述作为输入",
+            )
+
+        source = str((prepared.get("dub") or {}).get("source") or "").strip()
+        seconds = self._dub_seconds(options, source, ffmpeg)
+        messages = prompt_dub.build_messages(
+            existing=existing,
+            seconds=seconds,
+            source_name=Path(source).name if source else "",
+        )
+        self._phase(request_id, "generating", "生成配音提示词…", started)
+        result = self._chat(provider, messages, config, started)
+        prompt = prompt_dub.finalize(result.content, seconds=seconds)
+        if not prompt["text"].strip():
+            raise LlmError(
+                "PROMPT_EMPTY_RESULT",
+                "模型没有返回可用提示词",
+                "请重试，或换一个模型 / 调高本地上下文",
+            )
+
+        repaired = False
+        if prompt_dub.needs_dialogue_repair(prompt["warnings"]) and MAX_REPAIR_ATTEMPTS:
+            self._phase(request_id, "repairing", "补齐台词标签…", started)
+            repair_messages = [
+                *messages,
+                {"role": "assistant", "content": result.content},
+                {
+                    "role": "user",
+                    "content": (
+                        "Your previous answer described speech but was missing the required "
+                        "<d>[Language] ... </d> dialogue tags (and stable (S1)/(S2) speaker ids). "
+                        "Rewrite the complete prompt, keep the same content, and put every spoken "
+                        "line inside <d>[Language] ... </d> with the delivery described outside it. "
+                        "Return prompt text only."
+                    ),
+                },
+            ]
+            repaired_result = self._chat(provider, repair_messages, config, started)
+            repaired_prompt = prompt_dub.finalize(repaired_result.content, seconds=seconds)
+            if len(repaired_prompt["warnings"]) < len(prompt["warnings"]):
+                prompt = repaired_prompt
+                result = repaired_result
+                repaired = True
+
+        elapsed = int((time.perf_counter() - started) * 1000)
+        meta = result.as_meta()
+        meta["elapsedMs"] = elapsed
+        meta["repaired"] = repaired
+        meta["assetsUsed"] = 0
+        meta["assetBriefsTruncated"] = False
+        meta["dub"] = {"durationSeconds": seconds, "source": source}
+        self._phase(request_id, "done", "生成完成", started)
+        return {"requestId": request_id, "prompt": prompt, "meta": meta}
+
+    def _dub_seconds(
+        self,
+        options: dict[str, Any],
+        source: str,
+        ffmpeg: str | Path | None,
+    ) -> float | None:
+        """Dialogue budget anchor: caller hint → ffprobe → unknown."""
+        try:
+            hinted = float(options.get("durationSeconds") or 0)
+        except (TypeError, ValueError):
+            hinted = 0.0
+        if hinted > 0:
+            return hinted
+        if not source:
+            return None
+        path = Path(source)
+        if not path.is_file():
+            return None
+        info = media.probe_video(path, ffprobe=_ffprobe_for(ffmpeg))
+        try:
+            duration = float(info.get("durationS") or 0)
+        except (TypeError, ValueError):
+            return None
+        return duration if duration > 0 else None
+
+    def _require_provider(
+        self,
+        config: dict[str, Any],
+        provider: str,
+        render_busy: bool,
+    ) -> None:
+        """Raise the same configuration errors for every generation path."""
+        if provider == "off":
+            raise LlmError("LLM_DISABLED", "提示词助手未启用", "请在设置 → 提示词助手启用")
+        if provider == "local":
+            if render_busy:
+                raise LlmError(
+                    "LLM_RENDER_BUSY",
+                    "渲染任务进行中，本地模型暂不可用",
+                    "可切换到云端或等待渲染结束",
+                )
+            if self.local is None:
+                raise LlmError("LLM_NOT_INSTALLED", "未配置本地 llama.cpp")
+            return
+        if not self.cloud.configured():
+            raise LlmError("LLM_NOT_CONFIGURED", "尚未配置云端模型", "请在设置中填写 Base URL 与模型名")
 
     # -- asset understanding -------------------------------------------
     def understand_asset(

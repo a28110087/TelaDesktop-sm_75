@@ -16,6 +16,49 @@
 
 ---
 
+## 0.12.2 补充：配音提示词规范与 AI 优化（2026-12-17，重打包）
+
+> 仍发布 **`0.12.2`**（不另起版本，与 `0.12.1 重打包` 同例）：`#/tools/dub` 此前只有一句
+> placeholder，没有书写规范，也没有 AI 入口。本次按 tela 文档整理 `--dub` 的声音层写法，
+> 落到文档、页面提示与内置模板，并新增配音专用的 AI 优化（沿用提示词助手的云端 / 本地通道）。
+> 引擎仍为 `0.5.22`，`--dub` 的 argv 不变；版本号在 `app/` / `web/` / `build.ps1` / NSIS 四处
+> 均为 `0.12.2`。
+
+### 交付
+
+| 文件 | 改动 |
+| --- | --- |
+| `app/prompt_dub.py` | 新增 `--dub` 规范（英文系统提示）、`build_messages` / `finalize` / `validate`：引用标签、分辨率、H3 字段名、`<d>[语言]` 标签、`(S1)`、空台词、2–3 词/秒预算、正文中文占比；`needs_dialogue_repair()` |
+| `app/prompts.py` | `optimize()` 新增 `ffmpeg`；`mode=dub` 走 `_run_dub()`（时长取 `options.durationSeconds` → 源视频 ffprobe → 未知；缺 `<d>` 自动重试一次）；抽 `_require_provider()`；`meta.dub` |
+| `app/server.py` | `/api/prompt/optimize` 传入 `_ffmpeg_for_thumbs(ctx)` |
+| `app/promptlib.py` | `builtin:dub`「配音 · 声音层」模板（内置 6 → 7） |
+| 前端 | `web/src/components/prompt/DubPromptDialog.tsx`（状态徽标 / 现有描述 / 生成 / 预览 / 警告 / 应用）+ `Dub.tsx` 提示词区「AI 优化」按钮与规范 hint；`PromptSectionResult` 支持 `format: "dub"`、`h3Mode: "DUB"` |
+| `docs/usage.md` | 「配音」新增「提示词怎么写（`--dub` 规范）」「AI 优化」两节 |
+| `docs/api.md` | `/api/prompt/optimize` 的 dub 分支、响应形状、`meta.dub`、`PROMPT_EMPTY_RESULT` |
+| `tests/` | `test_prompt_dub.py`（规范 / 校验 / 服务分支 / 内置模板）+ `test_api_prompt.py` 的 dub 请求 |
+| `web/src/lib/queries.ts` / `web/src/pages/Dub.tsx` | 修复「连续输入配音提示词时右侧预览命令闪烁」：预览与校验在配音页按 **300ms 防抖**，并给 `useValidation` / `useCommandPreview` 增加可选的 `keepPrevious`（`placeholderData: keepPreviousData`）。根因是查询键含整个 `spec`，每次按键都换键 → 无数据 → 右栏回落到「（准备中）」；工作台仍不启用该选项（其导出路径读预览，避免用旧命令）。 |
+| `web/src/components/queue/JobDetail.tsx` / `web/src/styles.css` | 采样预览框按画面比例自适应：用预览帧的 `width/height` 设置 `--preview-ar`，CSS 改为“高度上限 340px（窄屏 46vh）× 比例”推导宽度并保留 `object-fit: contain`，竖屏不再被塞进固定 16:9 画框。真机 480×832 渲染的 HUD 解码验证为 52×90 完整竖屏帧。 |
+
+### 验证
+
+- `pytest` **1114 passed**；`tsc --noEmit` 通过。
+- `build.ps1` 完整流水线通过：45.44 MB 应用 + `TelaDesktop-Setup-0.12.2.exe`
+  （22,863,328 字节，SHA256 `5618EF895C251822C18CB9EC99A9EB9E5893F94FBB195BD34220515E853429B6`），
+  冒烟健康检查通过（pid 5424 / 端口 4903，RTX 5090 驱动 621.47），exe 与安装包
+  FileVersion/ProductVersion 均为 `0.12.2`；前端 bundle `index-D9eSYm3o.js` 757.95 kB /
+  `index-FI_9tIuS.css` 93.06 kB。
+- 竖屏预览：用真实引擎跑了一次 480×832 / 5 帧 / 4 步的竖屏渲染，抓原始 stderr HUD，
+  经 `app.preview.PreviewDecoder` 解码得到 **52×90** 帧，宽高比 0.578 与 480×832（0.577）
+  一致，确认后端预览本身完整；问题只在固定 16:9 的展示框。
+- 预览防抖与自适应修复后 `tsc --noEmit` 通过并重新打包；**未做浏览器内人工复验**
+  （代码路径：防抖 + 保留上一份结果 + 比例驱动画框），需要在实际窗口里连续输入 / 竖屏任务确认手感。
+- **未跑真实配音**：`--dub` 真机出片仍未执行（同 0.11.0 的验证边界）；AI 优化只验证到
+  FakeCloud / 本地 chat 回调与响应形状，未在真实模型上评估提示词质量。
+- `build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查（编辑后恢复并逐字节验证 `EF BB BF`）；
+  全量构建在 workspace-write 沙箱里会因 pnpm/Vite 写临时文件 `EPERM`，需 `danger-full-access`。
+
+---
+
 ## 0.12.2 未剪枝 Comfy-Org 检查点（2026-12-17）
 
 > `0.12.1` → `0.12.2`：tela 0.5.21 起可在加载时把未剪枝 Comfy-Org H3 检查点的 AdaLN
