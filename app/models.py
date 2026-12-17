@@ -64,25 +64,33 @@ def infer_quant(name: str) -> str:
 # check has to read those tiny tensors — a few hundred bytes each.
 TELA_QUANT_DESCRIPTORS = ("int8_tensorwise",)
 
+# How the DiT encodes its AdaLN projection. tela < 0.5.21 only opened the
+# *pruned* shape (``adaln_t_table``); 0.5.21 added load-time rank-8 projection
+# for Comfy-Org's *unpruned* checkpoints, which keep ``time_embedder`` and the
+# full-width ``adaln_proj.linear`` rows instead. Keeping the three states apart
+# matters: a half export with only ``time_embedder`` must still be rejected.
+DIT_LAYOUT_PRUNED = "pruned"
+DIT_LAYOUT_UNPRUNED = "unpruned"
+DIT_LAYOUT_UNSUPPORTED = "unsupported"
 
-def read_dit_compat(path: Path) -> bool | None:
-    """Whether this checkpoint is a DiT the tela engine can load.
 
-    Reads the safetensors header plus the small ``comfy_quant`` payloads
-    (~0.7 ms per file), never the weights. Two independent requirements:
+def read_dit_layout(path: Path) -> str | None:
+    """Classify a DiT checkpoint by the layout its AdaLN weights use.
 
-    * ``adaln_t_table`` must exist — ComfyUI-native exports of the same family
-      carry ``time_embedder`` instead and die with
-      ``no tensor model.diffusion_model.adaln_t_table``;
-    * every ``comfy_quant`` descriptor must be one tela understands. A file can
-      pass the first test and still be rejected, e.g. Sulphur_3 reports
-      ``{"format": "int8_tensorwise", "orig_dtype": ..., "per_row": true}``
-      without convrot, which fails with
-      ``qkv_proj.comfy_quant is not {"format": "int8_tensorwise", "convrot": true,
-      "convrot_groupsize": 256}``.
+    Mirrors the engine's own probe (``native/src/models/h3/adaln_prune.h``):
 
-    Returns ``None`` when the file cannot be read (unknown rather than broken),
-    so an odd file is never silently hidden.
+    * ``pruned`` — has ``adaln_t_table``; loadable by every tela release.
+    * ``unpruned`` — no ``adaln_t_table`` but a full ``time_embedder`` plus the
+      non-block tensors a complete Comfy-Org checkpoint carries. tela 0.5.21+
+      projects the AdaLN layers to rank-8 at load time.
+    * ``unsupported`` — neither shape, or a quant descriptor tela rejects. A
+      file with only ``time_embedder`` (a ComfyUI partial export) lands here,
+      not in ``unpruned``: the engine needs ``token_refiner.final_norm.weight``
+      and ``condition_proj.weight`` to build the weights at all.
+
+    Every ``comfy_quant`` descriptor must still be tela's INT8 convrot scheme
+    (Sulphur_3-style per-row INT8 is rejected at load time). Returns ``None``
+    when the header cannot be read, so an odd file is never silently hidden.
     """
     try:
         with path.open("rb") as handle:
@@ -94,36 +102,106 @@ def read_dit_compat(path: Path) -> bool | None:
                 return None
             header = json.loads(handle.read(length))
             header.pop("__metadata__", None)
-            if not (
-                "model.diffusion_model.adaln_t_table" in header or "adaln_t_table" in header
+            # The engine picks the tensor prefix the same way: an unprefixed
+            # header means an unprefixed checkpoint, everything else is
+            # ``model.diffusion_model.``.
+            root = (
+                ""
+                if ("adaln_t_table" in header or "time_embedder.proj_in.weight" in header)
+                else "model.diffusion_model."
+            )
+            if (root + "adaln_t_table") in header:
+                layout = DIT_LAYOUT_PRUNED
+            elif (
+                root + "time_embedder.proj_in.weight" in header
+                and root + "token_refiner.final_norm.weight" in header
+                and root + "condition_proj.weight" in header
             ):
-                return False
+                layout = DIT_LAYOUT_UNPRUNED
+            else:
+                return DIT_LAYOUT_UNSUPPORTED
             data_start = 8 + length
             for key, spec in header.items():
                 if not key.endswith("comfy_quant"):
                     continue
                 offsets = spec.get("data_offsets") or ()
                 if len(offsets) != 2:
-                    return False
+                    return DIT_LAYOUT_UNSUPPORTED
                 start, end = offsets
                 size = end - start
                 if size <= 0 or size > 4096:
-                    return False
+                    return DIT_LAYOUT_UNSUPPORTED
                 handle.seek(data_start + start)
                 text = handle.read(size).rstrip(b"\x00").decode("utf-8", "replace")
                 try:
                     descriptor = json.loads(text)
                 except ValueError:
-                    return False
+                    return DIT_LAYOUT_UNSUPPORTED
                 if descriptor.get("format") not in TELA_QUANT_DESCRIPTORS:
-                    return False
+                    return DIT_LAYOUT_UNSUPPORTED
                 # tela's int8 path is convrot-based; a non-convrot file (even
                 # with a matching format string) is rejected at load time.
                 if not descriptor.get("convrot"):
-                    return False
+                    return DIT_LAYOUT_UNSUPPORTED
     except (OSError, ValueError, struct.error):
         return None
-    return True
+    return layout
+
+
+# LoRA headers are read on demand (selected files only), so a tiny memo keeps a
+# debounced validation pass from re-reading multi-GB files on every keystroke.
+_ADALN_LORA_CACHE: dict[tuple[str, int, int], bool | None] = {}
+_ADALN_LORA_LOCK = threading.Lock()
+
+
+def lora_targets_adaln(path: Path) -> bool | None:
+    """Whether a LoRA file carries ``adaln_proj.linear`` factors.
+
+    The engine rejects those LoRAs on an unpruned H3 checkpoint (the AdaLN
+    rows are synthesized at load time, so there is nothing to fold onto).
+    Only the safetensors header is read. ``None`` means it could not be read.
+    """
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    key = (str(path).lower(), stat.st_mtime_ns, stat.st_size)
+    with _ADALN_LORA_LOCK:
+        if key in _ADALN_LORA_CACHE:
+            return _ADALN_LORA_CACHE[key]
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(8)
+            if len(raw) < 8:
+                result: bool | None = None
+            else:
+                (length,) = struct.unpack("<Q", raw)
+                if length <= 0 or length > 64 * 1024 * 1024:
+                    result = None
+                else:
+                    header = json.loads(handle.read(length))
+                    header.pop("__metadata__", None)
+                    result = any(
+                        str(name).endswith(
+                            (
+                                "adaln_proj.linear.weight",
+                                "adaln_proj.linear.bias",
+                                "adaln_proj.linear.lora_A.weight",
+                                "adaln_proj.linear.lora_B.weight",
+                                "adaln_proj.linear.lora_down.weight",
+                                "adaln_proj.linear.lora_up.weight",
+                                "adaln_proj.linear.diff_b",
+                            )
+                        )
+                        for name in header
+                    )
+    except (OSError, ValueError, struct.error):
+        result = None
+    with _ADALN_LORA_LOCK:
+        if len(_ADALN_LORA_CACHE) > 64:
+            _ADALN_LORA_CACHE.clear()
+        _ADALN_LORA_CACHE[key] = result
+    return result
 
 
 def _normalise_roots(roots: Path | str | Sequence[Path | str]) -> list[Path]:
@@ -209,11 +287,17 @@ def scan_models(roots: Path | str | Sequence[Path | str]) -> dict[str, Any]:
                         ),
                     }
                     if role == "diffusion":
-                        # Cheap header-only check (~0.7 ms) so the dropdown can
-                        # avoid offering checkpoints the engine cannot load at
-                        # all; without it the user only finds out from a failed
-                        # job ("no tensor ...adaln_t_table").
-                        entry["engineLoadable"] = read_dit_compat(path)
+                        # Header-only probe (~0.7 ms) so the dropdown can
+                        # avoid offering checkpoints no tela release can open.
+                        # The layout is kept separately from the boolean: an
+                        # unpruned checkpoint needs tela >= 0.5.21, and that
+                        # gate lives in validation (which knows the engine
+                        # version) rather than in the scan.
+                        layout = read_dit_layout(path)
+                        entry["ditLayout"] = layout
+                        entry["engineLoadable"] = (
+                            None if layout is None else layout != DIT_LAYOUT_UNSUPPORTED
+                        )
                     roles[role].append(entry)
     for items in roles.values():
         # Primary-root entries win the bare-name lookup in ``find_model``, so

@@ -812,7 +812,14 @@ export function StoryboardPage({
 
         <Card className="storyboard-side">
           <CardBody>
-            <ModelCard spec={spec} onChange={setSpec} onNavigate={onNavigate} />
+            <ModelCard
+              spec={spec}
+              onChange={setSpec}
+              onNavigate={onNavigate}
+              supportsUnpruned={
+                !engineVersion || compareVersion(engineVersion, "0.5.21") >= 0
+              }
+            />
 
             {/* Optional, board-wide references. The engine takes --ref next to
                 --shots, so one set of pictures/videos applies to every shot;

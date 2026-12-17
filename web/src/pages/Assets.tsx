@@ -251,6 +251,9 @@ export function AssetsPage({
                             {item.engineLoadable === false && (
                               <Badge tone="danger">引擎无法加载</Badge>
                             )}
+                            {item.ditLayout === "unpruned" && (
+                              <Badge tone="neutral">未剪枝</Badge>
+                            )}
                           </span>
                           <span className="row gap-1 wrap">
                             {item.precision && <Badge tone="neutral">{item.precision}</Badge>}

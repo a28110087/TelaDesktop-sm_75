@@ -461,6 +461,12 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
   **现在只有 `< 0.5.20` 的引擎才会挂这层兼容层**。
 - **中文镜头提示词的故事板已可直出**：`0.5.18` 的 `--shots` 缺陷（同一段中文放进镜头 JSON 就
   间歇性 1113）在 `0.5.19` 修复，`0.5.22` 上已用 13 字中文用例实测通过。
+- **未剪枝 Comfy-Org 检查点可直接加载（0.5.21+）**：`minimax_h3_{fl2va,ref2va}_{bf16,int8_convrot}.safetensors`
+  不再需要先跑 `tela quantize`；引擎在加载时把 AdaLN 权重投影成 rank-8，不增加运行时显存或步时。
+  应用按文件名里的精度自动对齐 `quant.dit`（bf16 / int8），并把这类文件在工作台和资产页标为
+  「未剪枝」。限制仍在：`--dwd-adapter`、ControlNet、作用于 AdaLN 的 LoRA 依旧要求剪枝检查点，
+  入队前会被校验拦下（`V22_UNPRUNED_DWD` / `V22_UNPRUNED_ADALN_LORA`）；回滚到 0.5.18/0.5.20
+  时会提示升级（`V22_CHECKPOINT_UNPRUNED_UNSUPPORTED`）。
 - **精度选项有变化**：`text=w4a16` 是 `0.5.22` 新增的文本编码器精度，应用按引擎 `--help`
   的能力探测决定是否显示；`text=int4` 在 0.5.22 会被路由到预构建的 W4A8 检查点，界面因此
   不再提供 `int4` 这个容易误解的值（旧草稿里的值仍会显示并标注「当前」，不会被静默清掉）。
@@ -709,14 +715,15 @@ curl.exe -H "X-Tela-Access: <口令>" -H "X-Tela-Token: <会话令牌>" http://1
   `vae\minimax_h3_video_vae_int8_convrot.safetensors`。入队前的校验会拦下这类情况
   （`V22_MODEL_ROOT_SCOPE` / `V22_MODEL_NAME_MISMATCH`），修复方式是把该文件复制或
   硬链接进模型根。
-- **ComfyUI 里的 checkpoint 多数不能直接跑**：tela 对 DiT 有两项硬要求——
-  必须含 `adaln_t_table`，且 `comfy_quant` 描述的量化必须是 int8 convrot
-  （`{"format": "int8_tensorwise", "convrot": true, "convrot_groupsize": 256}`）。
-  ComfyUI 原生导出常缺其一：要么用 `time_embedder`（报
-  `no tensor model.diffusion_model.adaln_t_table`），要么用 per-row 量化（报
-  `qkv_proj.comfy_quant is not {...}`）。资产页与下拉框会把这类文件标为
-  「引擎无法加载」，校验报 `V22_CHECKPOINT_UNLOADABLE`，不用靠跑一次任务去试。
-  实测本机 ComfyUI 的 54 个 checkpoint 里只有 3 个能直接加载。
+- **ComfyUI 里的 checkpoint 只有两种能直接跑**：剪枝格式，或 tela **0.5.21+** 的未剪枝
+  Comfy-Org 检查点。剪枝格式必须含 `adaln_t_table`，且 `comfy_quant` 描述的量化必须是 int8
+  convrot（`{"format": "int8_tensorwise", "convrot": true, "convrot_groupsize": 256}`）。
+  未剪枝格式没有 `adaln_t_table`，但有完整的 `time_embedder` 与 `token_refiner.final_norm` /
+  `condition_proj`（缺后两者仍是半成品导出，引擎会报
+  `no tensor model.diffusion_model.adaln_t_table`）。per-row 量化文件同样不行（报
+  `qkv_proj.comfy_quant is not {...}`）。资产页与下拉框会分别标为「引擎无法加载」和「未剪枝」，
+  校验报 `V22_CHECKPOINT_UNLOADABLE` 或 `V22_CHECKPOINT_UNPRUNED_UNSUPPORTED`，不用靠跑一次
+  任务去试。
 - **扫描是递归的，引擎不是**：资产页会列出角色目录下所有层级的文件，但引擎只打开
   「主根 + 角色目录 + 顶层」这一种形状。资产页会把取不到的文件标为「子目录，引擎取不到」，
   校验里对应 `V22_MODEL_NAME_MISMATCH`。ComfyUI 常见这种布局（例如 `text_encoders\qwen\`），

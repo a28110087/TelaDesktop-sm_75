@@ -8,16 +8,16 @@
 4. `design.md` —— 架构、数据布局、引擎安装算法与 M0–M6 里程碑（约 112 KB，建议用 `grep` + 分段 `read`）。
 5. `features.md` —— 产品功能清单与 MVP 边界。
 
-当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）、素材槽「从作品库选」与提示词助手「素材理解」已交付（`0.10.2`）、受管引擎升级到 **tela 0.5.22** 并完成全部适配（`0.11.0`）、SelfLift 潜空间放大接入（`0.12.0`）、任务详情升级为 TAEH3 实时预览（`0.12.1`，ANSI / Kitty 双通道，含模型下载代理修复重打包）**，版本 **`0.12.1`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）、素材槽「从作品库选」与提示词助手「素材理解」已交付（`0.10.2`）、受管引擎升级到 **tela 0.5.22** 并完成全部适配（`0.11.0`）、SelfLift 潜空间放大接入（`0.12.0`）、任务详情升级为 TAEH3 实时预览（`0.12.1`，ANSI / Kitty 双通道，含模型下载代理修复重打包）、**未剪枝 Comfy-Org 检查点直接加载（`0.12.2`，tela 0.5.21+）**，版本 **`0.12.2`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
 
 ---
 
-## 1. 当前状态（2026-12-16）
+## 1. 当前状态（2026-12-17）
 
 > 逐条交付记录、历史验证日志与每次构建的细节已归档到 `docs/history.md`。
 > 这里只保留「现在是怎样」和必须遵守的约束。
 
-- 应用版本：`0.12.1`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；0.10.2 补素材槽「从作品库选」与提示词助手「素材理解」；0.11.0 把受管/推荐引擎升到 **tela 0.5.22**，并一并交付引擎适配复核修复、故事板串接与 per-shot 参考（Task 0）、`:prompt`、RenderSpec 复现/回放、guidance/slg/dial、extend 续写与 dub 配音（Task 1–5）；0.12.0 接入 tela 0.5.20+ 的 SelfLift 两段式 `--latent-upscaler` 与规则 33（`V33`）；0.12.1 把任务详情采样预览升级为 tela 0.5.22 的 TAEH3 实时预览（4 fps、ANSI / Kitty 双通道、可下载解码器、缺解码器回退 linear），并在同版本重打包中修复代理导致的模型下载失败（无 scheme 代理自动补 `http://`、SOCKS 支持 socksio、未知异常带真实原因）；`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
+- 应用版本：`0.12.2`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；0.10.2 补素材槽「从作品库选」与提示词助手「素材理解」；0.11.0 把受管/推荐引擎升到 **tela 0.5.22**，并一并交付引擎适配复核修复、故事板串接与 per-shot 参考（Task 0）、`:prompt`、RenderSpec 复现/回放、guidance/slg/dial、extend 续写与 dub 配音（Task 1–5）；0.12.0 接入 tela 0.5.20+ 的 SelfLift 两段式 `--latent-upscaler` 与规则 33（`V33`）；0.12.1 把任务详情采样预览升级为 tela 0.5.22 的 TAEH3 实时预览（4 fps、ANSI / Kitty 双通道、可下载解码器、缺解码器回退 linear），并在同版本重打包中修复代理导致的模型下载失败（无 scheme 代理自动补 `http://`、SOCKS 支持 socksio、未知异常带真实原因）；`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
 - 已完成（M0–M4 + M5 故事板 + M5 RefMod + M6 提示词助手 + M6 平台化 · serve + M7 客户端自更新；逐条细节见 `docs/history.md`）：
   - **M0 外壳**：WebView2 桌面壳（失败降级到浏览器）、FastAPI 本地 API（会话 Cookie / Origin 白名单 / CSP / 单实例 / 日志 / SSE）、GPU 与 `tela doctor --json` 检测、设置与诊断包、PyInstaller onedir + NSIS 安装包。
   - **M1 建模与运行**：Spec 归一化与硬约束校验、`#/generate` 工作台（素材槽 / 六段式提示词 / 参数 / 校验 / 命令预览 / 草稿）、串行 JobRunner（子进程 + Job Object + 取消兜底）、`#/queue` 队列与失败诊断、`#/library` 作品库索引与一键复现。
@@ -36,14 +36,15 @@
   - **backlog Task 4–5（`0.11.0`）**：`--extend` 续写（源路径 / 锁定帧数 / `at` / `no-audio` / `soft`，可跟随源尺寸）进入专家模式；新 `dub` 模式与 `#/tools/dub` 配音页（单视频 + 提示词，只重生成音频；mp4 保留画面，wav/flac/mp3 纯音频）；`V32` 校验冲突输入、源类型与扩展名，产物收集支持 `.mp3`。
   - **TAEH3 实时预览（`0.12.1`）**：0.5.22 的 `--preview on` 已经是「HUD + TAE 自动」，应用此前按「每步一帧、≤120px」消费它。现在按能力/资产选值：有 `--preview vae` 且 `find_taeh3()` 找到 `vae_approx/`（或 `vae/`）下的 `taeh3_decoder_int8.safetensors` / `taeh3.safetensors` → `--preview vae:fps=4`；缺文件或预览关闭 → `--preview linear`（绝不让 `vae` 硬失败、也不让 `on` 在渲染中联网下载）；0.5.18/0.5.19 → `on`。`app/preview.py` 新增 Kitty APC 解码（`TELA_PREVIEW_PROTO=kitty`，512/768 px 长边）与 `strip_apc()`；runner 改成 **约 4 帧/秒**（同一采样步可多次）并发布 `source` / `transport` / `fps`；`ui.samplingPreviewTransport=ansi|kitty`、设置页 TAEH3 状态与一键下载（清单条目 `vae-taeh3-preview`，约 9.9 MB）；前端预览卡标注「TAEH3 实时 / 线性估算」并预加载防闪。**Kitty 的前置条件**：引擎 advertises Kitty、设置选 `kitty`，且渲染子进程**不能带 `NO_COLOR`**（`supports_kitty_graphics()` 先判它）——`env_for_engine()` 因此按 transport 决定 `NO_COLOR` / `TELA_PREVIEW_PROTO`。
   - **模型下载代理修复（`0.12.1` 重打包）**：`app/downloader.py` 的 `_normalize_proxy()` 给无 scheme 的代理（用户常填 `127.0.0.1:7890`）补 `http://`，否则 httpx 抛 `ValueError: Unknown scheme`，会绕过 `httpx.HTTPError` 分支落到服务层通用异常，界面只剩「下载过程异常」；SOCKS 代理缺 `socksio` 时改为 `MODEL_PROXY_UNSUPPORTED`（`requirements.txt` 新增 `socksio`、`TelaDesktop.spec` 加 hiddenimports）；`_transfer` 末尾把其他异常统一包成 `MODEL_DOWNLOAD_INTERNAL` 并带类型/文本；前端 toast 优先显示 `error.detail`。版本不另起，仍为 `0.12.1`。
-  - **采样器补全（`0.12.1` 重打包）**：`app/engine.py` 从 `tela render --help` 的 `--sampler <...>` 枚举解析 `capabilities.samplers`（`CAPABILITY_PROBE_VERSION=3`）；前端 `ParamsPanel` 用它渲染，0.5.22 的 10 个值全部可选（lcm / euler / piflow / res_multistep / res_2s / er_sde / euler_ancestral / dpmpp_2m / dpmpp_2m_sde / dpmpp_3m_sde），回滚旧引擎时只显示该引擎支持的值。
+  - **采样器补全（`0.12.1` 重打包）**：`app/engine.py` 从 `tela render --help` 的 `--sampler <...>` 枚举解析 `capabilities.samplers`（`CAPABILITY_PROBE_VERSION=3`，现为 4）；前端 `ParamsPanel` 用它渲染，0.5.22 的 10 个值全部可选（lcm / euler / piflow / res_multistep / res_2s / er_sde / euler_ancestral / dpmpp_2m / dpmpp_2m_sde / dpmpp_3m_sde），回滚旧引擎时只显示该引擎支持的值。
+  - **未剪枝 Comfy-Org 检查点（tela 0.5.21+，本次改动）**：`app/models.py` 的 `read_dit_layout()` 把 DiT 分成 `pruned`（`adaln_t_table`）/ `unpruned`（无 `adaln_t_table`，有 `time_embedder.proj_in.weight` + `token_refiner.final_norm.weight` + `condition_proj.weight`）/ `unsupported`；条目新增 `ditLayout`，`engineLoadable` 只表示「存在能打开它的引擎版本」。`app/validate.py` 用 `ValidationContext.engine_version` 做 0.5.21 版本门（`V22_CHECKPOINT_UNPRUNED_UNSUPPORTED`），并拦 `V22_UNPRUNED_DWD` / `V22_UNPRUNED_ADALN_LORA` / `V22_QUANT_CHECKPOINT_MISMATCH`；`engine.capabilities()` 新增 `unprunedCheckpoints`（`CAPABILITY_PROBE_VERSION=4`）；前端选中 checkpoint 时按精度自动对齐 `quant.dit`，并标注「未剪枝」。`serve_options()` 按引擎版本过滤。限制：`--dwd-adapter`、ControlNet、AdaLN LoRA 仍要求剪枝格式。
   - 仍未做：局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入、`tela quantize` 向导、serve 在线试调（backlog Task 6）、Ideogram 4.6 模型线（backlog Task 7）、独立示例工程。
-- 验证状态（最近一次，`0.12.1` 重打包，2026-12-17）：`pytest` **1083 passed**（TAEH3 / Kitty / 门控 + 代理归一化 / 非法 scheme / SOCKS 缺 socksio / 未知异常包装 / 跨盘转存回退 / 采样器枚举）；`tsc --noEmit` 与 `pnpm build` 通过（`index-COuCjwcI.js` 752.08 kB / `index-ChyrkYro.css` 92.89 kB）；`build.ps1` 完整流水线通过（45.42 MB 应用 + 22,846,098 字节安装包，冒烟健康检查通过，exe 与安装包版本均为 `0.12.1`）。打包后端到端实测：TAEH3 解码器下载 `complete`（9,902,232 字节），跨盘 `D:` → `F:` 转存走复制回退（单测覆盖 EXDEV），`socks5://` 代理缺少服务器时返回「下载中断」而不是 ImportError，「127.0.0.1:7890」自动补 scheme 后可用。真实引擎 TAEH3 观感与 Kitty 端到端仍待在 GUI 里实跑。
-- 产物（2026-12-17 重打包，**`0.12.1`**；未内置引擎；含 TAEH3 实时预览、下载代理 / 跨盘转存修复、默认安装目录 `TelaDesktop`；前端 bundle `index-COuCjwcI.js` 752.08 kB / `index-ChyrkYro.css` 92.89 kB）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 45.42 MB，FileVersion/ProductVersion 均为 `0.12.1`）。
-  - `dist\TelaDesktop-Setup-0.12.1.exe` —— NSIS 安装包（22,846,098 字节，SHA256 `D48DECAFF015F644F9D7D06074AE821E0BD6EF2C3A1F5C3D2E08AB1EC1A77E1C`）。
-  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.12.1.exe` —— 工作区外的发布副本（同一构建）。
-  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` / `0.12.0` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
+- 验证状态（最近一次，`0.12.2`，2026-12-17）：`pytest` **1100 passed**（未剪枝 / 半成品布局判定、0.5.18 阻断 / 0.5.21+ 放行、DWD / AdaLN LoRA、预量化精度冲突、serve 过滤、诊断映射）；`tsc --noEmit` 通过；`build.ps1` 完整流水线通过（45.42 MB 应用 + 22,853,336 字节安装包，冒烟健康检查通过，exe 与安装包 FileVersion/ProductVersion 均为 `0.12.2`）。真实 34 GB `minimax_h3_ref2va_int8_convrot.safetensors` 已验证 `ditLayout=unpruned`、`/api/models` 返回 `engineLoadable=true`、`/api/validate` 在 0.5.22 上无 block、0.5.18 上报 `V22_CHECKPOINT_UNPRUNED_UNSUPPORTED`。**未跑完整渲染**：rank-8 AdaLN 投影、显存与步时增量以引擎为准。
+- 产物（2026-12-17，**`0.12.2`**；未内置引擎；含未剪枝 Comfy-Org 检查点支持、TAEH3 实时预览、下载代理 / 跨盘转存修复；前端 bundle `index-D2lTdrZd.js` 753.51 kB / `index-C0HFkeV7.css` 92.97 kB）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 45.42 MB，FileVersion/ProductVersion 均为 `0.12.2`）。
+  - `dist\TelaDesktop-Setup-0.12.2.exe` —— NSIS 安装包（22,853,336 字节，SHA256 `65A4EA738D0635F688E71F7934CFEC45C93D953867652D4FE02CAC6CE7F53ABC`）。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.12.2.exe` —— 工作区外的发布副本（同一构建）。
+  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` / `0.12.0` / `0.12.1` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 
@@ -502,6 +503,7 @@ pnpm build
   - Kitty APC 是 `ESC_G ... ESC\`，不是 CSI：`_clean_output_line()` 不先 `strip_apc()` 就会把 base64 写进 `run.log`。
   - 4 fps 下 `preview.png` 被反复 `os.replace`，与 `FileResponse` 有 Windows 共享冲突；`JobStore.set_preview()` 已做 3 次 20ms 重试。
   - 未验证：真机 GUI 里的 TAEH3 观感 / Kitty 端到端（构建已通过，尚未实际渲染）、TAEH3 的显存与步时增量、低显存下引擎自行 `disabling TAE preview` 的触发阈值。
+- **未剪枝 Comfy-Org 检查点的验证边界**：应用只读 safetensors 头判定 `pruned` / `unpruned`，并用引擎版本（0.5.21+）门控；真实 34 GB 的 `minimax_h3_ref2va_int8_convrot.safetensors` 已验证 `ditLayout=unpruned`、`/api/models` 与 `/api/validate` 正常（0.5.22 无 block，0.5.18 报 `V22_CHECKPOINT_UNPRUNED_UNSUPPORTED`），但**没有跑完整渲染**。rank-8 AdaLN 投影、显存与步时增量以引擎为准；`--dwd-adapter`、ControlNet、AdaLN LoRA 在未剪枝上被引擎拒绝，应用已在入队前拦。
 - **Task 6/7 仍待办（不在 `0.11.0`）**：serve `/v1/videos` 在线试调（API Key 注入 / 代理 /
   保存成品）与 Ideogram 4.6 模型线（family 分支、专用夹具、三种真机图）都未实现；不要给
   `#/serve` 加试调入口，也不要把 Ideogram 加进模型清单/模式校验，直到按 backlog 计划实现。

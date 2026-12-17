@@ -53,6 +53,19 @@ const QUANT_OPTIONS: Record<(typeof QUANT_PARTS)[number], string[]> = {
 };
 // `text=w4a16` is new in 0.5.22; older engines reject it as an unknown type.
 const W4A16_MIN_ENGINE = "0.5.22";
+// Unpruned Comfy-Org H3 checkpoints need 0.5.21's load-time AdaLN projection.
+const UNPRUNED_MIN_ENGINE = "0.5.21";
+// Checkpoint family -> the `quant.dit` the engine expects. Presets hardcode
+// w4a8 for the INT4 pack, so picking an INT8/BF16 file must realign it.
+const DIT_FOR_PRECISION: Record<string, string> = {
+  int4: "w4a8",
+  w4a8: "w4a8",
+  w4a4: "w4a4",
+  int8: "int8",
+  bf16: "bf16",
+  nvfp4: "nvfp4",
+  nvfp4a8: "nvfp4a8",
+};
 // `--latent-upscaler` is accepted from 0.5.20 but deliberately absent from
 // `tela render --help`, so the flag set cannot be used as the capability gate.
 const LATENT_MIN_ENGINE = "0.5.20";
@@ -134,6 +147,11 @@ export function ParamsPanel({
   const supportsW4a16 = caps?.textQuant
     ? caps.textQuant.includes("w4a16")
     : compareVersion(caps?.version, W4A16_MIN_ENGINE) >= 0;
+  const supportsUnpruned =
+    !caps ||
+    caps.unprunedCheckpoints === true ||
+    (caps.unprunedCheckpoints === undefined &&
+      compareVersion(caps.version, UNPRUNED_MIN_ENGINE) >= 0);
   // Unknown capabilities (still loading) show the controls; once the probe
   // lands, an older engine hides the ones it would reject.
   const supportsGuidance = !caps || (caps.flags ?? []).includes("--guidance");
@@ -258,6 +276,21 @@ export function ParamsPanel({
       (draft.model as unknown as Record<string, unknown>)[key] = value;
     });
 
+  // Selecting a checkpoint also realigns the DiT compute format: mode presets
+  // ship `dit=w4a8` for the INT4 pack, which an INT8/BF16 file (the unpruned
+  // Comfy-Org set) would otherwise inherit. The user can still edit it after;
+  // any remaining mismatch is surfaced by validation.
+  const chooseCheckpoint = (value: string) => {
+    patch((draft) => {
+      draft.model.checkpoint = value;
+      if (!value) return;
+      const entry = diffusion.find((item) => item.name === value || item.path === value);
+      const expected = DIT_FOR_PRECISION[(entry?.precision || "").toLowerCase()];
+      if (!expected) return;
+      draft.quant = { ...(draft.quant ?? {}), dit: expected };
+    });
+  };
+
   const setOutput = (key: keyof Spec["output"], value: unknown) =>
     patch((draft) => {
       (draft.output as unknown as Record<string, unknown>)[key] = value;
@@ -337,11 +370,21 @@ export function ParamsPanel({
       const bareName = sameRoot && inner === entry.name;
       const value = bareName ? entry.name : entry.path;
       const where = sameRoot ? "" : " · 外部目录";
-      // A checkpoint the engine cannot load at all (wrong tensor layout, e.g. a
-      // ComfyUI-native export) still shows up in the scan. Say so in the label
-      // instead of letting the user discover it from a failed job.
+      // A checkpoint no release can load (wrong tensor layout, e.g. a partial
+      // ComfyUI export) still shows up in the scan. Say so in the label instead
+      // of letting the user discover it from a failed job. An unpruned file is
+      // loadable from tela 0.5.21 and says so, including when the active
+      // (rolled-back) engine is too old.
+      const layout = entry.role === "diffusion" ? entry.ditLayout : undefined;
+      const unpruned = layout === "unpruned";
       const broken = entry.role === "diffusion" && entry.engineLoadable === false;
-      const warn = broken ? " · 引擎无法加载" : "";
+      const warn = broken
+        ? " · 引擎无法加载"
+        : unpruned && !supportsUnpruned
+          ? " · 未剪枝（需 tela 0.5.21+）"
+          : unpruned
+            ? " · 未剪枝（加载时投影）"
+            : "";
       const label = bareName
         ? `${entry.name}${where}${warn}`
         : `${inner}${where}${warn}`;
@@ -349,7 +392,14 @@ export function ParamsPanel({
     });
 
   const primaryRoot = modelsQuery.data?.models.root ?? "";
-  const checkpointOptions = useMemo(() => toOptions(diffusion, primaryRoot), [diffusion, primaryRoot]);
+  const selectedDiffusion = diffusion.find(
+    (item) => item.name === spec.model.checkpoint || item.path === spec.model.checkpoint,
+  );
+  const selectedUnpruned = selectedDiffusion?.ditLayout === "unpruned";
+  const checkpointOptions = useMemo(
+    () => toOptions(diffusion, primaryRoot),
+    [diffusion, primaryRoot, supportsUnpruned],
+  );
   const loraOptions = useMemo(() => toOptions(loras, primaryRoot), [loras, primaryRoot]);
   const vaeOptions = useMemo(() => toOptions(vaes, primaryRoot), [vaes, primaryRoot]);
   const latentModels = modelsQuery.data?.models.roles.latent_upscaler ?? [];
@@ -428,7 +478,7 @@ export function ParamsPanel({
               <Select
                 className="mono"
                 value={spec.model.checkpoint}
-                onChange={(event) => setModel("checkpoint", event.target.value)}
+                onChange={(event) => chooseCheckpoint(event.target.value)}
                 aria-label="checkpoint"
               >
                 <option value="">
@@ -448,6 +498,11 @@ export function ParamsPanel({
                     ? `（另含 ${modelsQuery.data.models.roots.length - 1} 个只读目录）`
                     : "")
                 : "扫描中…"}
+              {selectedUnpruned && (
+                <Badge tone={supportsUnpruned ? "neutral" : "warn"}>
+                  {supportsUnpruned ? "未剪枝 · 加载时投影 AdaLN" : "未剪枝需 tela 0.5.21+"}
+                </Badge>
+              )}
             </span>
           </label>
 

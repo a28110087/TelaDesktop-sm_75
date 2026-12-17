@@ -186,7 +186,7 @@ app/
 | B04 | 推荐方案包 | P1 | **已实现**：`minimal` / `standard` / `nvfp4` 三个包，按显存与架构自动推荐（≥46000 MB 且 Blackwell → `nvfp4`，≥16000 → `standard`，否则 `minimal`），显示总量与缺失量，一键补齐。**未实现**：全能包、预计首次出图时间 |
 | B05 | 手动导入 | P1 | **已实现**：资产页「导入模型文件」按角色（DiT / 文本编码器 / VAE / LoRA / RefMod）选择本地文件复制进主模型根的角色目录；`.safetensors` 先校验文件头（8 字节长度 + JSON），HTML 错误页 / 截断下载直接拒绝；同名不覆盖（整批 `MODEL_EXISTS`）；目录选择器一次多选。**未实现**：拖放导入（WebView2 拿不到真实路径）、从 ComfyUI 目录直接复制 |
 | B06 | 完整性校验 | P1 | **已实现**：下载后先比大小，再按清单里的 `sha256` 计算（清单没给时只比大小，结果记 `verified: "size"`，不声称「已校验完整性」）；下载中的 `.part` 不会被当成模型列出。**未实现**：已有模型的抽样/全量 SHA256 复校 |
-| B07 | ComfyUI 目录复用 | P1 | 自动发现 `~/ComfyUI/models`、`%USERPROFILE%\Documents\ComfyUI\models`，也可手动指定；仅在用户显式配置后合并，DiT / LoRA 以绝对路径传给引擎并标记「外部目录」；文本编码器与视频 VAE 例外，引擎按固定文件名只从模型根读取 |
+| B07 | ComfyUI 目录复用 | P1 | 自动发现 `~/ComfyUI/models`、`%USERPROFILE%\Documents\ComfyUI\models`，也可手动指定；仅在用户显式配置后合并，DiT / LoRA 以绝对路径传给引擎并标记「外部目录」；文本编码器与视频 VAE 例外，引擎按固定文件名只从模型根读取。**未剪枝 Comfy-Org 检查点（`minimax_h3_{fl2va,ref2va}_{bf16,int8_convrot}`）在 tela 0.5.21+ 上直接加载**（标记「未剪枝」，按文件名精度自动对齐 `quant.dit`；0.5.21 以下与 DWD / ControlNet / AdaLN LoRA 组合被校验拦下） |
 | B08 | 模型详情卡 | P1 | **部分实现**：下载中心里展开单个模型可以看到目标路径、`revision`、许可与仓库链接、校验方式；资产列表本身没有详情抽屉（无适用 sm、显存参考、推荐 quant、SHA256 校验状态） |
 | B09 | LoRA 管理 | P1 | **未实现**：LoRA 只在参数面板里作为下拉选择（带「外部目录」标记），没有独立管理页（无默认强度/模式推断、无精度兼容性检查、无启用/禁用开关） |
 | B10 | 删除 / 移动模型 | P2 | **已实现**：删除走 **Windows 回收站**（`SHFileOperationW` + `FOF_ALLOWUNDO`，可还原）；同根内移动到其他角色目录（`os.replace`，跨卷退回 `shutil.move`）；只读（ComfyUI 合并根）一律拒绝；文件头校验与同名冲突同上。**未实现**：跨盘移动、作品库删除仍直接 `unlink`（不进回收站） |
@@ -209,7 +209,7 @@ app/
 | C08 | 负面提示词 | P1 | 仅 `cfg > 1.0` 可用；否则灰显并注明原因 |
 | C09 | 基础参数 | P0 | checkpoint / preset；size 预设 + 自定义（强制 32 倍数、宽高比锁定）；**时长**按模式决定控件——多数模式是 1–15 秒下拉预设，**长视频是手动输入（1–300 秒，默认 30 秒）**；帧数由时长推导并吸附到 `1` 或 `17k+5`（@24fps）；seed（0 / -1 / 自定义 / 随机）；输出路径、格式、命名模板、CRF、pix-fmt |
 | C10 | 采样参数 | P0 | sampler（0.5.22 的 10 个：lcm / euler / piflow / res_multistep / res_2s / er_sde / euler_ancestral / dpmpp_2m / dpmpp_2m_sde / dpmpp_3m_sde；下拉按引擎 `--help` 裁剪，旧引擎不显示不支持的值）、steps、cfg、shift（V/A）、knots；按 checkpoint 自动填推荐值；一键"恢复推荐" |
-| C11 | 精度参数 | P0 | 分部件设置 `dit / attn / attn-dense / attn-sparse / vae-video-enc / vae-video-dec / text`；按架构与 checkpoint 过滤非法选项；每项附含义与显存影响 |
+| C11 | 精度参数 | P0 | 分部件设置 `dit / attn / attn-dense / attn-sparse / vae-video-enc / vae-video-dec / text`；按架构与 checkpoint 过滤非法选项（选中 checkpoint 时按精度自动对齐 `dit`，与文件不一致时校验给 `V22_QUANT_CHECKPOINT_MISMATCH`）；每项附含义与显存影响 |
 | C12 | 加速与缓存 | P1 | `spark`（topk / warmup / min-rows / tau）、`step-cache`（reuse / tea / taylor + thresh）、`cuda-graph`、`ref-cache`、`ref-tokens`、`ref-mask`、`ref-vlm-drop`、`qkv-chunk`、`preload-codecs`、`encode-cache` |
 | C13 | LoRA 与适配器 | P1 | 多 LoRA（文件 / 强度 / fold·branch·ref）；INT4/NVFP4 自动加 `:branch`；`none`；`--dwd-adapter`；`--image-vae auto/off/path` |
 | C14 | 音频策略 | P1 | `forced / generate / none / 外部音频文件`；有 guide 视频时默认 `forced` 并展示其音轨；无 guide 默认 `generate` |
@@ -225,7 +225,7 @@ app/
 | C24 | 日志面板 | P0 | stdout+stderr 合并写入 `jobs/<id>/run.log`；分级过滤、搜索、暂停滚动、复制；runner 剥 ANSI/OSC 控制码、把 `\r` 当换行、日志里丢弃 HUD 帧（像素由采样预览单独解码）。**未实现**：日志导出、分级着色 |
 | C25 | 进度显示 | P1 | 解析 HUD/日志中的 step/frame/百分比行 → 阶段 + 进度；解析失败时只显示"已运行 mm:ss + 最近活动时间"，**不伪造百分比**。runner 按引擎能力追加 `--preview vae:fps=4` / `linear` / `on`（真机 0.4.27 在非 TTY 管道下 `auto` 不输出任何进度）。**已实现实时预览**：TAEH3 神经解码（缺解码器回退线性估算），约 4 帧/秒，ANSI 半块 120–160 px 或 Kitty 512–768 px；设置可选传输方式、清晰度、可一键下载 9.9 MB 解码器。速度 / ETA 未解析 |
 | C26 | 资源监控 | P1 | **未实现**：运行中不轮询 nvidia-smi，也没有显存曲线/利用率/温度/功耗面板；`job.json` 不记峰值显存。显存只有开跑前的**预估**（C19） |
-| C27 | 失败诊断 | P0 | 11 类规则映射为中文可行动建议：OOM、磁盘满、权限、缺 VAE、缺文本编码器、缺模型、GPU 不支持、驱动过旧、缺 ffmpeg、权重损坏、参数非法；未命中时回退到通用建议 + 原始错误（可展开） |
+| C27 | 失败诊断 | P0 | 15 类规则映射为中文可行动建议：OOM、磁盘满、权限、缺 VAE、缺文本编码器、缺模型、GPU 不支持、驱动过旧、缺 ffmpeg、权重损坏、参数非法、未剪枝 checkpoint 需要 0.5.21+、DWD/AdaLN LoRA 需要剪枝检查点等；未命中时回退到通用建议 + 原始错误（可展开） |
 | C28 | 结果预览 | P0 | 图片：直接内嵌显示；视频：WebView2 内嵌原生 `<video controls>`（播放/暂停、进度、倍速、全屏都来自浏览器原生控件，应用没写自定义播放器），解码失败时给「用系统播放器打开」；新结果自动聚焦。**未实现**：图片缩放/平移/1:1/像素信息、视频逐帧 |
 | C29 | 一键复现与变体 | P0 | 从结果反填全部参数；改 seed / 提示词 / 尺寸后另存为新任务；参数 diff |
 | C30 | 会话恢复 | P1 | 关闭时保存草稿与队列；重启后未完成任务标记"中断"并可重跑 |

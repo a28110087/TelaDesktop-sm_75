@@ -170,6 +170,8 @@ export interface Capabilities {
   samplers?: string[];
   /** 0.5.20+: `--latent-upscaler` is accepted but omitted from `--help`. */
   latentUpscaler?: boolean;
+  /** 0.5.21+: Comfy-Org unpruned H3 checkpoints load via rank-8 AdaLN projection. */
+  unprunedCheckpoints?: boolean;
   helpChars: number;
   probedAt: string;
 }
@@ -452,6 +454,8 @@ export interface ServeCheckpoint {
   path: string;
   quant: string;
   sizeBytes: number;
+  /** `pruned` | `unpruned`; only checkpoints the active engine can load are listed. */
+  layout?: string;
   loadable: boolean;
 }
 
@@ -915,11 +919,17 @@ export interface ModelEntry {
    */
   engineResolvable: boolean;
   /**
-   * DiT only: whether tela's loader can open it at all (`adaln_t_table`).
-   * `undefined` when the header could not be read; `false` means the engine
-   * will fail with "no tensor ...adaln_t_table".
+   * DiT only: whether the file's layout is one tela can open
+   * (`adaln_t_table` or a complete unpruned checkpoint). `null` when the header
+   * could not be read. Version-specific gating (unpruned needs tela 0.5.21+)
+   * lives in validation, because this scan is shared across engine rollbacks.
    */
   engineLoadable?: boolean | null;
+  /**
+   * DiT only: `pruned` (all tela releases), `unpruned` (Comfy-Org shape,
+   * tela 0.5.21+), or `unsupported`. Absent for other roles.
+   */
+  ditLayout?: "pruned" | "unpruned" | "unsupported" | null;
   role: string;
   sizeBytes: number;
   precision: string;

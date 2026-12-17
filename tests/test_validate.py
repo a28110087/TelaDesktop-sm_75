@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import shutil
+import struct
 from pathlib import Path
 
 import pytest
@@ -1484,3 +1486,164 @@ def test_latent_upscale_capability_falls_back_to_version(tmp_path: Path) -> None
     ctx = _latent_ctx(tmp_path)
     ctx.capabilities = {"version": "0.5.22", "flags": [], "subcommands": ["render"]}
     assert "V33_LATENT_UNSUPPORTED" not in _codes(validate_spec(spec, ctx))
+
+
+# -- unpruned Comfy-Org checkpoints (tela 0.5.21+) -------------------------
+
+
+def _write_safetensors(path: Path, keys: list[str]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    entries = {key: {"dtype": "F16", "shape": [1], "data_offsets": [0, 2]} for key in keys}
+    header = json.dumps(entries).encode()
+    path.write_bytes(struct.pack("<Q", len(header)) + header + b"\0\0")
+    return path
+
+
+def _unpruned_ctx(
+    tmp_path: Path,
+    *,
+    version: str = "0.5.22",
+    partial: bool = False,
+    with_adaln_lora: bool = False,
+) -> tuple[ValidationContext, dict]:
+    root = tmp_path / "models"
+    keys = [
+        "model.diffusion_model.time_embedder.proj_in.weight",
+        "model.diffusion_model.token_refiner.final_norm.weight",
+        "model.diffusion_model.condition_proj.weight",
+    ]
+    if partial:
+        keys = keys[:1]
+    _write_safetensors(root / "diffusion_models" / "unpruned.safetensors", keys)
+    if with_adaln_lora:
+        _write_safetensors(
+            root / "loras" / "adaln.safetensors",
+            ["blocks.0.adaln_proj.linear.lora_A.weight"],
+        )
+    model: dict = {"checkpoint": "unpruned.safetensors"}
+    if with_adaln_lora:
+        model["loras"] = [{"path": "adaln.safetensors"}]
+    spec = _spec({"mode": "ref2va-multi", "model": model})
+    return ValidationContext(models=scan_models(root), engine_version=version), spec
+
+
+def test_unpruned_checkpoint_loads_on_0_5_21(tmp_path: Path) -> None:
+    ctx, spec = _unpruned_ctx(tmp_path, version="0.5.21")
+    codes = _codes(validate_spec(spec, ctx))
+    assert "V22_CHECKPOINT_UNPRUNED_UNSUPPORTED" not in codes
+    assert "V22_CHECKPOINT_UNLOADABLE" not in codes
+
+
+def test_unpruned_checkpoint_blocks_on_old_engine(tmp_path: Path) -> None:
+    ctx, spec = _unpruned_ctx(tmp_path, version="0.5.18")
+    issues = validate_spec(spec, ctx)
+    issue = _issue(issues, "V22_CHECKPOINT_UNPRUNED_UNSUPPORTED")
+    assert issue["level"] == "block"
+    assert issue["field"] == "model.checkpoint"
+    assert "0.5.18" in issue["message"]
+    assert "V22_CHECKPOINT_UNLOADABLE" not in _codes(issues)
+
+
+def test_unpruned_checkpoint_unknown_version_is_not_blocked(tmp_path: Path) -> None:
+    ctx, spec = _unpruned_ctx(tmp_path, version="")
+    assert "V22_CHECKPOINT_UNPRUNED_UNSUPPORTED" not in _codes(validate_spec(spec, ctx))
+
+
+def test_partial_comfy_export_is_still_unloadable(tmp_path: Path) -> None:
+    ctx, spec = _unpruned_ctx(tmp_path, partial=True)
+    issue = _issue(validate_spec(spec, ctx), "V22_CHECKPOINT_UNLOADABLE")
+    assert issue["level"] == "block"
+
+
+def test_unpruned_checkpoint_rejects_dwd_adapter(tmp_path: Path) -> None:
+    ctx, spec = _unpruned_ctx(tmp_path)
+    spec["model"]["dwdAdapter"] = "pi_h3_dwd.safetensors"
+    issue = _issue(validate_spec(spec, ctx), "V22_UNPRUNED_DWD")
+    assert issue["level"] == "block"
+    assert issue["field"] == "model.dwdAdapter"
+
+
+def test_unpruned_checkpoint_rejects_adaln_lora(tmp_path: Path) -> None:
+    ctx, spec = _unpruned_ctx(tmp_path, with_adaln_lora=True)
+    issue = _issue(validate_spec(spec, ctx), "V22_UNPRUNED_ADALN_LORA")
+    assert issue["level"] == "block"
+    assert issue["field"] == "model.loras.0.path"
+
+
+def test_int8_checkpoint_with_bf16_quant_blocks(tmp_path: Path) -> None:
+    root = tmp_path / "models"
+    _write_safetensors(
+        root / "diffusion_models" / "h3_int8.safetensors",
+        ["adaln_t_table", "blocks.0.attn.qkv_proj.weight"],
+    )
+    spec = _spec(
+        {
+            "mode": "ref2va-multi",
+            "model": {"checkpoint": "h3_int8.safetensors"},
+            "quant": {"dit": "bf16"},
+        }
+    )
+    issue = _issue(
+        validate_spec(
+            spec, ValidationContext(models=scan_models(root), engine_version="0.5.22")
+        ),
+        "V22_QUANT_CHECKPOINT_MISMATCH",
+    )
+    assert issue["level"] == "block"
+    assert issue["fix"]["value"] == "int8"
+
+
+def test_quant_family_mismatch_warns(tmp_path: Path) -> None:
+    root = tmp_path / "models"
+    _write_safetensors(
+        root / "diffusion_models" / "h3_int8.safetensors",
+        ["adaln_t_table", "blocks.0.attn.qkv_proj.weight"],
+    )
+    spec = _spec(
+        {
+            "mode": "ref2va-multi",
+            "model": {"checkpoint": "h3_int8.safetensors"},
+            "quant": {"dit": "w4a8"},
+        }
+    )
+    issue = _issue(
+        validate_spec(
+            spec, ValidationContext(models=scan_models(root), engine_version="0.5.22")
+        ),
+        "V22_QUANT_CHECKPOINT_MISMATCH",
+    )
+    assert issue["level"] == "warn"
+    assert issue["fix"]["value"] == "int8"
+
+
+@pytest.mark.parametrize(
+    ("filename", "dit", "expected"),
+    [
+        ("h3_int4.safetensors", "bf16", "w4a8"),
+        ("h3_int4.safetensors", "int8", "w4a8"),
+        ("h3_nvfp4.safetensors", "bf16", "nvfp4"),
+    ],
+)
+def test_prequantized_family_rejects_foreign_compute(
+    tmp_path: Path, filename: str, dit: str, expected: str
+) -> None:
+    root = tmp_path / "models"
+    _write_safetensors(
+        root / "diffusion_models" / filename,
+        ["adaln_t_table", "blocks.0.attn.qkv_proj.weight"],
+    )
+    spec = _spec(
+        {
+            "mode": "ref2va-multi",
+            "model": {"checkpoint": filename},
+            "quant": {"dit": dit},
+        }
+    )
+    issue = _issue(
+        validate_spec(
+            spec, ValidationContext(models=scan_models(root), engine_version="0.5.22")
+        ),
+        "V22_QUANT_CHECKPOINT_MISMATCH",
+    )
+    assert issue["level"] == "block"
+    assert issue["fix"]["value"] == expected

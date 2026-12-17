@@ -266,3 +266,25 @@ def test_fixed_engines_are_not_told_to_reword_their_shots() -> None:
         assert result["code"] == "JOB_PATH_UNENCODABLE", version
         assert "--shots" not in result.get("hint", "")
 
+
+def test_unpruned_checkpoint_failures_get_actionable_codes() -> None:
+    old = diagnose(
+        1, "tela: no tensor model.diffusion_model.adaln_t_table", "0.5.18"
+    )
+    assert old["code"] == "JOB_UNPRUNED_ENGINE"
+    assert "0.5.21" in old["hint"]
+
+    feature = diagnose(
+        1,
+        "x.safetensors: LoRA targets diffusion_model.blocks.0.adaln_proj.linear, "
+        "which requires a pruned H3 checkpoint",
+        "0.5.22",
+    )
+    assert feature["code"] == "JOB_UNPRUNED_FEATURE"
+    assert "tela quantize" in feature["hint"]
+
+
+def test_unpruned_rules_do_not_shadow_corruption_or_missing_models() -> None:
+    assert diagnose(1, "safetensors: invalid header length")["code"] == "JOB_WEIGHTS_CORRUPT"
+    assert diagnose(1, "checkpoint not found: x.safetensors")["code"] == "JOB_MODEL_MISSING"
+

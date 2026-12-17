@@ -11,7 +11,18 @@ from pathlib import Path
 from typing import Any
 
 from .command import base_output_size, build_args, normalize_shots, storyboard_supports_chain
-from .models import ENGINE_FIXED_ASSETS, ROLE_DIRS, find_model, missing_models
+from .models import (
+    DIT_LAYOUT_PRUNED,
+    DIT_LAYOUT_UNPRUNED,
+    DIT_LAYOUT_UNSUPPORTED,
+    ENGINE_FIXED_ASSETS,
+    ROLE_DIRS,
+    find_model,
+    infer_precision,
+    lora_targets_adaln,
+    missing_models,
+    read_dit_layout,
+)
 from .refmods import (
     DTYPES as REFMOD_DTYPES,
     MAX_DESCRIPTION as MAX_REFMOD_DESCRIPTION,
@@ -63,6 +74,22 @@ HIDDEN_FLAGS = {
 SHIFT_RE = re.compile(r"^\d+(?:\.\d+)?/\d+(?:\.\d+)?$")
 PICTURE_RE = re.compile(r"<Picture\s+(\d+)>", re.I)
 DIALOGUE_RE = re.compile(r"(说话|唱歌|开口|台词|says|sings|dialogue)", re.I)
+# tela 0.5.21 added load-time rank-8 AdaLN projection, which is what makes a
+# Comfy-Org *unpruned* H3 checkpoint loadable. Older builds die on the missing
+# ``adaln_t_table`` tensor.
+UNPRUNED_MIN_ENGINE = (0, 5, 21)
+# Checkpoint family -> the compute format the engine's default expects. INT4
+# files are W4A8 compute; the unpruned Comfy-Org set is BF16 or INT8.
+_DIT_QUANT_FOR_PRECISION = {
+    "int4": "w4a8",
+    "w4a8": "w4a8",
+    "w4a4": "w4a4",
+    "int8": "int8",
+    "bf16": "bf16",
+    "nvfp4": "nvfp4",
+    "nvfp4a8": "nvfp4a8",
+}
+_NO_CHECKPOINT_QUANT_MODES = frozenset({"refmod", "quantize"})
 
 
 @dataclass
@@ -70,6 +97,10 @@ class ValidationContext:
     hardware: dict[str, Any] | None = None
     models: dict[str, Any] | None = None
     capabilities: dict[str, Any] | None = None
+    # Active tela version. Kept separate from ``capabilities`` because the
+    # enqueue path must not spawn ``tela --help``; the version alone (state.json)
+    # is enough to gate features such as unpruned checkpoints (0.5.21+).
+    engine_version: str = ""
     serve_running: bool = False
     output_dir: Path | None = None
     extra_allowed_flags: set[str] = field(default_factory=set)
@@ -178,6 +209,7 @@ def validate_spec(
     _rule_lora_precision(spec, ctx, issues)
     _rule_lcm_lora(spec, ctx, issues)
     _rule_quant_arch(spec, ctx, issues)
+    _rule_quant_checkpoint(spec, ctx, issues)
     _rule_vram_budget(spec, ctx, issues)
     _rule_shift(spec, ctx, issues)
     _rule_picture_refs(spec, ctx, issues)
@@ -488,6 +520,77 @@ def _rule_lcm_lora(spec: dict[str, Any], ctx: ValidationContext, issues: list[di
         )
 
 
+def _rule_quant_checkpoint(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
+    """Tie ``quant.dit`` to the checkpoint family.
+
+    Mode presets hardcode ``dit=w4a8`` for the INT4 pack. Once a user picks an
+    INT8/BF16 checkpoint (the unpruned Comfy-Org set is exactly that), the stale
+    ``w4a8`` both mis-describes the run and feeds the wrong weight size into the
+    VRAM estimate. The engine hard-rejects only INT8 + ``bf16``; the rest is a
+    warning with a one-click fix, because a BF16 file can legitimately be
+    quantized on load.
+    """
+    if str(spec.get("mode") or "") in _NO_CHECKPOINT_QUANT_MODES:
+        return
+    model = spec.get("model") or {}
+    checkpoint = str(model.get("checkpoint") or "").strip()
+    if not checkpoint:
+        return
+    item = find_model(ctx.models, checkpoint, "diffusion") if ctx.models else None
+    name = str((item or {}).get("name") or Path(checkpoint).name)
+    precision = infer_precision(name)
+    expected = _DIT_QUANT_FOR_PRECISION.get(precision)
+    if not expected:
+        return
+    dit = str((spec.get("quant") or {}).get("dit") or "").strip().lower()
+    if not dit or dit == expected:
+        return
+    # Within a 4-bit / NVFP4 family either compute format is valid.
+    if expected == "w4a8" and dit == "w4a4":
+        return
+    if expected.startswith("nvfp4") and dit.startswith("nvfp4"):
+        return
+    prequantized = expected in {"w4a8", "w4a4"} or expected.startswith("nvfp4")
+    if prequantized and dit in {"bf16", "int8"}:
+        allowed = "w4a8 / w4a4" if expected in {"w4a8", "w4a4"} else "nvfp4 / nvfp4a8"
+        _add(
+            issues,
+            "V22_QUANT_CHECKPOINT_MISMATCH",
+            22,
+            "block",
+            f"该 checkpoint 是预量化的 {precision} 模型，不能配 dit={dit}：{name}",
+            field="quant.dit",
+            hint=f"引擎要求这类自包含 checkpoint 使用 {allowed}（它没有可重新量化的 FP16/BF16 权重）。",
+            fix={"kind": "set", "label": f"改用 {expected}", "value": expected},
+        )
+        return
+    if expected == "int8" and dit == "bf16":
+        _add(
+            issues,
+            "V22_QUANT_CHECKPOINT_MISMATCH",
+            22,
+            "block",
+            f"INT8 checkpoint 不能用 dit=bf16：{name}",
+            field="quant.dit",
+            hint=(
+                "引擎对已量化的 INT8 checkpoint 明确拒绝 `--quant dit=bf16`"
+                "（需要 FP16/BF16 权重）。改用 dit=int8（或留空使用默认值）。"
+            ),
+            fix={"kind": "set", "label": "改用 int8", "value": "int8"},
+        )
+        return
+    _add(
+        issues,
+        "V22_QUANT_CHECKPOINT_MISMATCH",
+        22,
+        "warn",
+        f"精度档位与 checkpoint 不一致：{name} 是 {precision}，dit={dit}",
+        field="quant.dit",
+        hint=f"建议改用 dit={expected}；留空则由引擎按 checkpoint 自动选择。显存估算也会按这个值计算。",
+        fix={"kind": "set", "label": f"改用 {expected}", "value": expected},
+    )
+
+
 def _rule_quant_arch(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
     if not ctx.hardware:
         return
@@ -714,39 +817,76 @@ def _rule_models(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict
         _rule_checkpoint_loadable(spec, ctx, issues)
 
 
+def _engine_version_text(ctx: ValidationContext) -> str:
+    """Best-known active engine version; empty when it cannot be determined."""
+    version = str(ctx.engine_version or "").strip()
+    if version:
+        return version
+    return str((ctx.capabilities or {}).get("version") or "")
+
+
 def _rule_checkpoint_loadable(
     spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]
 ) -> None:
-    """Block a DiT the engine cannot open at all.
+    """Gate a DiT by the layout version the active engine understands.
 
-    Borrowing checkpoints from a ComfyUI tree is supported only when the file is
-    a tela-format model. ComfyUI-native exports of the same family keep a
-    different tensor layout (``time_embedder`` + ``comfy_quant`` instead of
-    ``adaln_t_table``), and the job dies immediately with
-    "no tensor model.diffusion_model.adaln_t_table". Catch it before queueing
-    instead of after the user waits for weight loading.
+    Two shapes load: the *pruned* tela format (``adaln_t_table``) and, from
+    tela 0.5.21, the *unpruned* Comfy-Org checkpoint whose AdaLN layers are
+    projected to rank-8 at load time. Everything else is a partial ComfyUI
+    export or a quant scheme the loader rejects, and dies immediately with
+    "no tensor ...adaln_t_table" — catch that before queueing instead of after
+    the user waits for weight loading.
+
+    The scan records the layout; this rule owns the version gate because only
+    the validation context knows which engine is active (the catalog is shared
+    across rollbacks).
     """
-    catalog = ctx.models
-    if not catalog:
-        return
     model = spec.get("model") or {}
     checkpoint = str(model.get("checkpoint") or "").strip()
     if not checkpoint:
         return
-    item = find_model(catalog, checkpoint, "diffusion")
-    if not item or item.get("engineLoadable") is not False:
+    item = find_model(ctx.models, checkpoint, "diffusion") if ctx.models else None
+    layout = str((item or {}).get("ditLayout") or "")
+    if not layout and item and item.get("path"):
+        # Absolute path outside the scanned roots: the catalog could not
+        # classify it when scanning, so probe the header once here.
+        layout = str(read_dit_layout(Path(str(item["path"]))) or "")
+    if not layout:
         return
+    if layout == DIT_LAYOUT_PRUNED:
+        return
+    version = _engine_version_text(ctx)
+    if layout == DIT_LAYOUT_UNPRUNED:
+        if version and version_key(version) < UNPRUNED_MIN_ENGINE:
+            _add(
+                issues,
+                "V22_CHECKPOINT_UNPRUNED_UNSUPPORTED",
+                22,
+                "block",
+                f"当前引擎 {version} 不能直接加载未剪枝 checkpoint：{(item or {}).get('name') or checkpoint}",
+                field="model.checkpoint",
+                hint=(
+                    "未剪枝 Comfy-Org 检查点需要 tela 0.5.21+（加载时把 AdaLN 投影为 rank-8）。"
+                    "升级引擎，或先用 `tela quantize` 转成剪枝格式。"
+                ),
+            )
+            return
+        _rule_unpruned_limits(spec, ctx, issues)
+        return
+    if layout != DIT_LAYOUT_UNSUPPORTED:
+        return
+    name = str((item or {}).get("name") or Path(checkpoint).name)
     _add(
         issues,
         "V22_CHECKPOINT_UNLOADABLE",
         22,
         "block",
-        f"该 checkpoint 不是 tela 可加载的格式：{item['name']}",
+        f"该 checkpoint 不是 tela 可加载的格式：{name}",
         field="model.checkpoint",
         hint=(
-            "引擎对 DiT 有硬性格式要求：要有 `adaln_t_table`，量化也得是 tela 的 "
-            "int8 convrot 方案。ComfyUI 原生导出常缺其中一项（例如用 `time_embedder` "
-            "或 per-row 量化），加载权重时就会失败。换用 tela 格式的 checkpoint，"
+            "引擎只认两种 DiT：剪枝格式（含 `adaln_t_table`）和 tela 0.5.21+ 的未剪枝 "
+            "Comfy-Org 检查点（含完整 `time_embedder` 与 `token_refiner` / `condition_proj`）。"
+            "这个文件两种都不是，或量化描述不是 tela 的 int8 convrot 方案；换用完整 checkpoint，"
             "或先用 `tela quantize` 转换。"
         ),
         fix={
@@ -755,6 +895,51 @@ def _rule_checkpoint_loadable(
             "route": "#/settings/paths",
         },
     )
+
+
+def _rule_unpruned_limits(
+    spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]
+) -> None:
+    """Features the engine still refuses on an unpruned H3 checkpoint.
+
+    The rank-8 AdaLN projection is synthesized at load time, so anything that
+    wants to fold into — or overlay — those rows has no target: ``--controlnet``
+    (not exposed by the app yet), ``--dwd-adapter``, and AdaLN-targeting LoRAs.
+    """
+    model = spec.get("model") or {}
+    dwd = str(model.get("dwdAdapter") or "").strip()
+    if dwd:
+        _add(
+            issues,
+            "V22_UNPRUNED_DWD",
+            22,
+            "block",
+            "未剪枝 checkpoint 不能与 --dwd-adapter 同时使用",
+            field="model.dwdAdapter",
+            hint="pi-H3 DWD 需要剪枝 checkpoint；请换回剪枝版本，或先 `tela quantize` 转换。",
+        )
+    for index, lora in enumerate(model.get("loras") or []):
+        path = str((lora or {}).get("path") or "").strip()
+        if not path or path == "none":
+            continue
+        entry = find_model(ctx.models, path, "lora") if ctx.models else None
+        target = Path(str((entry or {}).get("path") or path))
+        if not target.is_file():
+            continue
+        if lora_targets_adaln(target) is not True:
+            continue
+        _add(
+            issues,
+            "V22_UNPRUNED_ADALN_LORA",
+            22,
+            "block",
+            f"该 LoRA 作用于 AdaLN 层，未剪枝 checkpoint 不支持：{target.name}",
+            field=f"model.loras.{index}.path",
+            hint=(
+                "未剪枝 H3 的 AdaLN 权重是加载时合成出来的，LoRA 无处可折叠/挂载。"
+                "换用作用于 attn / mlp / head 的 LoRA，或改用剪枝 checkpoint。"
+            ),
+        )
 
 
 def _same_path(left: str, right: str) -> bool:

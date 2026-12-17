@@ -4,7 +4,13 @@ import json
 import struct
 from pathlib import Path
 
-from app.models import ModelCatalog, find_model, missing_models, scan_models
+from app.models import (
+    ModelCatalog,
+    find_model,
+    lora_targets_adaln,
+    missing_models,
+    scan_models,
+)
 from app.spec import prepare_spec
 
 
@@ -145,6 +151,61 @@ def test_engine_loadable_flags_dit_without_adaln_table(tmp_path: Path) -> None:
     assert flags["sulphur.safetensors"] is False
     assert flags["convrot.safetensors"] is True
     assert flags["junk.safetensors"] is None
+
+
+def test_unpruned_comfy_checkpoint_is_loadable(tmp_path: Path) -> None:
+    """Comfy-Org's unpruned H3 set loads from tela 0.5.21 (rank-8 AdaLN).
+
+    The engine's probe is "no ``adaln_t_table`` + a full ``time_embedder``"
+    plus the non-block tensors a complete checkpoint carries. A partial export
+    with only ``time_embedder`` must stay unsupported.
+    """
+    root = tmp_path / "models"
+
+    def write(path: Path, keys: list[str]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        entries = {k: {"dtype": "F16", "shape": [1], "data_offsets": [0, 2]} for k in keys}
+        header = json.dumps(entries).encode()
+        path.write_bytes(struct.pack("<Q", len(header)) + header + b"\0\0")
+
+    write(
+        root / "diffusion_models" / "unpruned.safetensors",
+        [
+            "model.diffusion_model.time_embedder.proj_in.weight",
+            "model.diffusion_model.token_refiner.final_norm.weight",
+            "model.diffusion_model.condition_proj.weight",
+        ],
+    )
+    write(
+        root / "diffusion_models" / "partial.safetensors",
+        ["model.diffusion_model.time_embedder.proj_in.weight"],
+    )
+
+    catalog = scan_models(root)
+    entries = {item["name"]: item for item in catalog["roles"]["diffusion"]}
+    assert entries["unpruned.safetensors"]["ditLayout"] == "unpruned"
+    assert entries["unpruned.safetensors"]["engineLoadable"] is True
+    assert entries["partial.safetensors"]["ditLayout"] == "unsupported"
+    assert entries["partial.safetensors"]["engineLoadable"] is False
+
+
+def test_lora_targets_adaln_reads_only_the_header(tmp_path: Path) -> None:
+    """AdaLN-targeting LoRAs cannot fold onto an unpruned checkpoint."""
+    root = tmp_path / "loras"
+    root.mkdir()
+
+    def write(name: str, keys: list[str]) -> Path:
+        path = root / name
+        entries = {k: {"dtype": "F16", "shape": [1], "data_offsets": [0, 2]} for k in keys}
+        header = json.dumps(entries).encode()
+        path.write_bytes(struct.pack("<Q", len(header)) + header + b"\0\0")
+        return path
+
+    adaln = write("adaln.safetensors", ["blocks.0.adaln_proj.linear.lora_A.weight"])
+    plain = write("plain.safetensors", ["blocks.0.attn.qkv_proj.lora_A.weight"])
+    assert lora_targets_adaln(adaln) is True
+    assert lora_targets_adaln(plain) is False
+    assert lora_targets_adaln(root / "missing.safetensors") is None
 
 
 def test_absolute_path_still_returns_catalog_metadata(tmp_path: Path) -> None:

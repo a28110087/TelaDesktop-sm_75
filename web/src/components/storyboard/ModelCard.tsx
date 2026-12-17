@@ -50,11 +50,12 @@ export function roleOptions(catalog: ModelCatalog | undefined, role: string): Ch
     const bareName = sameRoot && inner === entry.name;
     const value = bareName ? entry.name : entry.path;
     const where = sameRoot ? "" : " · 外部目录";
-    // A checkpoint the engine cannot load at all (wrong tensor layout, e.g. a
-    // ComfyUI-native export) still shows up in the scan. Say so in the label
-    // instead of letting the user discover it from a failed job.
+    // A checkpoint no tela release can load (partial ComfyUI export) still
+    // shows up in the scan; say so in the label. An *unpruned* Comfy-Org file
+    // is loadable from 0.5.21 and gets its own marker.
+    const unpruned = entry.role === "diffusion" && entry.ditLayout === "unpruned";
     const broken = entry.role === "diffusion" && entry.engineLoadable === false;
-    const warn = broken ? " · 引擎无法加载" : "";
+    const warn = broken ? " · 引擎无法加载" : unpruned ? " · 未剪枝" : "";
     const label = bareName ? `${entry.name}${where}${warn}` : `${inner}${where}${warn}`;
     return { value, label, broken };
   });
@@ -96,10 +97,13 @@ export function ModelCard({
   spec,
   onChange,
   onNavigate,
+  supportsUnpruned = true,
 }: {
   spec: Spec;
   onChange: Dispatch<SetStateAction<Spec>>;
   onNavigate: (hash: string) => void;
+  /** tela 0.5.21+ loads unpruned Comfy-Org checkpoints. */
+  supportsUnpruned?: boolean;
 }) {
   const modelsQuery = useModels();
   const catalog = modelsQuery.data?.models;
@@ -108,6 +112,9 @@ export function ModelCard({
   const diffusion = catalog?.roles.diffusion ?? [];
   const loras = spec.model?.loras ?? [];
   const checkpoint = (spec.model?.checkpoint ?? "").trim();
+  const selectedUnpruned =
+    diffusion.find((item) => item.name === checkpoint || item.path === checkpoint)?.ditLayout ===
+    "unpruned";
   const preset = (spec.model?.preset ?? "").trim();
   // A preset also satisfies the backend requirement (`missing_models` in
   // app/models.py), so the hint must not claim a hard block in that case.
@@ -186,6 +193,11 @@ export function ModelCard({
             : modelsQuery.isError
               ? "模型扫描失败，可到设置里确认模型根。"
               : "扫描中…"}
+          {selectedUnpruned && (
+            <Badge tone={supportsUnpruned ? "neutral" : "warn"}>
+              {supportsUnpruned ? "未剪枝 · 加载时投影 AdaLN" : "未剪枝需 tela 0.5.21+"}
+            </Badge>
+          )}
         </span>
       </div>
 

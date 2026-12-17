@@ -53,7 +53,7 @@ GITHUB_REPO = "sfumato-ai/tela"
 # Bump when ``capabilities()`` learns a new value-level field.  Old cache files
 # were written by an older probe; without the bump an upgraded app keeps
 # serving them and the new fields look "unsupported" until a manual refresh.
-CAPABILITY_PROBE_VERSION = 3
+CAPABILITY_PROBE_VERSION = 4
 
 
 class EngineError(Exception):
@@ -406,9 +406,10 @@ class EngineManager:
         except OSError:
             mtime = 0
         if cached and not refresh and cached.get("exeMtime") == mtime and cached.get("probeVersion") == CAPABILITY_PROBE_VERSION:
-            # Older cache files predate this capability; compute it on read so
-            # an upgrade does not hide the control until the probe is refreshed.
+            # Older cache files predate these capabilities; compute them on read
+            # so an upgrade does not hide the control until the probe is refreshed.
             cached.setdefault("latentUpscaler", version_key(version) >= (0, 5, 20))
+            cached.setdefault("unprunedCheckpoints", version_key(version) >= (0, 5, 21))
             return cached
 
         rc, out = run_capture([str(exe), "--help"], timeout=30, env=self._env_provider())
@@ -445,6 +446,9 @@ class EngineManager:
             # ``tela render --help`` deliberately omits --latent-upscaler even
             # though the engine accepts it. Gate by version, not by help text.
             "latentUpscaler": version_key(version) >= (0, 5, 20),
+            # 0.5.21 added load-time rank-8 AdaLN projection, which is what lets
+            # a Comfy-Org *unpruned* H3 checkpoint load. Invisible in --help.
+            "unprunedCheckpoints": version_key(version) >= (0, 5, 21),
             # ``--preview vae`` hard-fails a render when the TAEH3 file is
             # missing, so only offer it when the help text proves the value is
             # accepted. ``linear`` arrived with the same HUD rewrite.

@@ -16,6 +16,38 @@
 
 ---
 
+## 0.12.2 未剪枝 Comfy-Org 检查点（2026-12-17）
+
+> `0.12.1` → `0.12.2`：tela 0.5.21 起可在加载时把未剪枝 Comfy-Org H3 检查点的 AdaLN
+> 投影为 rank-8，应用此前把所有没有 `adaln_t_table` 的文件判成「引擎无法加载」并在入队前拦掉。
+> 本次只改应用侧：格式判定、引擎版本门、`quant.dit` 对齐、UI 标识与诊断，引擎仍为 `0.5.22`。
+
+### 交付
+
+| 文件 | 改动 |
+| --- | --- |
+| `app/models.py` | `read_dit_layout()` 三态（`pruned` / `unpruned` / `unsupported`），条目新增 `ditLayout`；`engineLoadable` 只表示「存在能打开它的引擎版本」；`lora_targets_adaln()` 只读头判断 AdaLN LoRA |
+| `app/validate.py` | `ValidationContext.engine_version`；未剪枝 + `< 0.5.21` 报 `V22_CHECKPOINT_UNPRUNED_UNSUPPORTED`；新增 `V22_UNPRUNED_DWD` / `V22_UNPRUNED_ADALN_LORA` / `V22_QUANT_CHECKPOINT_MISMATCH`；`V22_CHECKPOINT_UNLOADABLE` 文案改为「两种格式都不是」 |
+| `app/server.py` | 入队上下文带 `active_version()`；`serve_options()` 按引擎版本过滤未剪枝并返回 `layout` |
+| `app/engine.py` | `capabilities.unprunedCheckpoints`（0.5.21+），`CAPABILITY_PROBE_VERSION` 3 → 4 |
+| `app/diagnose.py` | `JOB_UNPRUNED_ENGINE` / `JOB_UNPRUNED_FEATURE` 两条中文诊断 |
+| 前端 | `Capabilities.unprunedCheckpoints`、`ModelEntry.ditLayout`；工作台/故事板标注「未剪枝」并按精度自动对齐 `quant.dit`；资产页与 serve 同步 |
+| `tests/` | 未剪枝/半成品判定、0.5.18 阻断 / 0.5.21+ 放行、DWD / AdaLN LoRA、预量化精度冲突、serve 过滤、诊断映射 |
+
+### 验证
+
+- `pytest` **1100 passed**；`tsc --noEmit` 通过。
+- 真实 `minimax_h3_ref2va_int8_convrot.safetensors`（34 GB）：`read_dit_layout` → `unpruned`；
+  `/api/models` 返回 `unpruned / engineLoadable=true / int8`；`/api/validate` 在 0.5.22 上只剩
+  `V22_QUANT_CHECKPOINT_MISMATCH`（warn，预设 `w4a8` 与 int8 不一致），0.5.18 上正确 block。
+- **未跑完整渲染**：rank-8 AdaLN 投影、显存与步时增量以引擎为准；`--dwd-adapter`、ControlNet、
+  AdaLN LoRA 仍要求剪枝格式。
+- 构建：`build.ps1` 完整流水线通过（45.42 MB 应用 + 22,853,336 字节安装包，
+  SHA256 `65A4EA738D0635F688E71F7934CFEC45C93D953867652D4FE02CAC6CE7F53ABC`，
+  bundle `index-D2lTdrZd.js` 753.51 kB / `index-C0HFkeV7.css` 92.97 kB；冒烟健康检查通过）。
+
+---
+
 ## 0.12.1 补充：模型下载代理修复（2026-12-17）
 
 > 仍发布 **`0.12.1`**（不另起版本）：TAEH3 解码器下载报「模型下载失败 / 下载过程异常」。

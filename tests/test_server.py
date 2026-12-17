@@ -983,6 +983,45 @@ def test_serve_api_reports_stopped_and_options(app_env, tmp_path: Path) -> None:
     assert [item["name"] for item in body["options"]["checkpoints"]] == ["demo.safetensors"]
 
 
+def test_serve_options_hide_unpruned_on_old_engine(app_env, tmp_path: Path) -> None:
+    """serve passes --checkpoint straight through, so the list must obey the
+    same 0.5.21 gate the workbench uses."""
+    import json
+    import struct
+
+    from tests.conftest import make_engine_zip
+
+    client, ctx, _tmp = app_env
+    client.get("/")
+    root = tmp_path / "models"
+    keys = {
+        key: {"dtype": "F16", "shape": [1], "data_offsets": [0, 2]}
+        for key in (
+            "model.diffusion_model.time_embedder.proj_in.weight",
+            "model.diffusion_model.token_refiner.final_norm.weight",
+            "model.diffusion_model.condition_proj.weight",
+        )
+    }
+    header = json.dumps(keys).encode()
+    (root / "diffusion_models").mkdir(parents=True)
+    (root / "diffusion_models" / "unpruned.safetensors").write_bytes(
+        struct.pack("<Q", len(header)) + header + b"\0\0"
+    )
+    ctx.settings.update({"paths": {"models": str(root)}})
+
+    # No engine yet: version unknown, so the item is kept rather than hidden.
+    names = [item["name"] for item in client.get("/api/serve").json()["options"]["checkpoints"]]
+    assert names == ["unpruned.safetensors"]
+
+    ctx.engine.install_zip(make_engine_zip(tmp_path / "0.5.18.zip", "0.5.18"))
+    assert client.get("/api/serve").json()["options"]["checkpoints"] == []
+
+    ctx.engine.install_zip(make_engine_zip(tmp_path / "0.5.22.zip", "0.5.22"))
+    listed = client.get("/api/serve").json()["options"]["checkpoints"]
+    assert [item["name"] for item in listed] == ["unpruned.safetensors"]
+    assert listed[0]["layout"] == "unpruned"
+
+
 def test_serve_start_without_engine_is_rejected(app_env) -> None:
     client, _ctx, _tmp = app_env
     client.get("/")

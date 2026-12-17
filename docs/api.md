@@ -239,7 +239,7 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | POST | `/api/engine/rollback` | 回滚到唯一备份 |
 | POST | `/api/engine/verify` | 校验 `{ version? }`（默认活动版本） |
 | DELETE | `/api/engine/versions/{version}` | 删除非活动版本；active / backup 返回 `ENGINE_IN_USE` |
-| GET | `/api/engine/capabilities?version=&refresh=` | flags、子命令、`textQuant`（`--help` 探测到的 text 精度值）与 `latentUpscaler`（按版本判断，0.5.20+） |
+| GET | `/api/engine/capabilities?version=&refresh=` | flags、子命令、`textQuant`（`--help` 探测到的 text 精度值）、`latentUpscaler`（按版本判断，0.5.20+）与 `unprunedCheckpoints`（按版本判断，0.5.21+） |
 
 约定：
 
@@ -476,7 +476,11 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 | `V22_MODEL_UNRESOLVABLE` | 文件存在，但值的形式引擎取不到：相对路径落在角色目录的子目录里或来自外部根；按提示重选即可换成绝对路径 |
 | `V22_MODEL_ROOT_SCOPE` | 文本编码器 / 视频 VAE 只存在于外部（ComfyUI）目录；引擎按固定文件名只从模型根读取 |
 | `V22_MODEL_NAME_MISMATCH` | 模型根里该角色有文件，但引擎取不到：文件在子目录里，或名字不是引擎要的固定文件名（`tela doctor` 与主根目录一致时才能判定） |
-| `V22_CHECKPOINT_UNLOADABLE` | 选中的 DiT 不是 tela 可加载的格式（缺 `adaln_t_table`，或量化不是 int8 convrot），引擎会在加载权重时直接报错。ComfyUI 目录里这类文件很常见，换用 tela 格式或用 `tela quantize` 转换 |
+| `V22_CHECKPOINT_UNLOADABLE` | 选中的 DiT 两种可加载格式都不是：既没有 `adaln_t_table`（剪枝格式），也不是完整的未剪枝 Comfy-Org 检查点（`time_embedder` + `token_refiner` / `condition_proj`），或量化描述不是 tela 的 int8 convrot。引擎会在加载权重时直接报错 |
+| `V22_CHECKPOINT_UNPRUNED_UNSUPPORTED` | 未剪枝 Comfy-Org 检查点需要 tela **0.5.21+**（加载时把 AdaLN 投影为 rank-8）；当前引擎更旧。升级引擎或用 `tela quantize` 转成剪枝格式 |
+| `V22_UNPRUNED_DWD` | 未剪枝 checkpoint 与 `--dwd-adapter` 互斥：pi-H3 DWD 仍要求剪枝检查点 |
+| `V22_UNPRUNED_ADALN_LORA` | 该 LoRA 命中 `adaln_proj.linear`，未剪枝 checkpoint 没有可折叠/挂载的目标层 |
+| `V22_QUANT_CHECKPOINT_MISMATCH` | `quant.dit` 与 checkpoint 精度不一致：预量化 INT4/NVFP4 只能配 `w4a8`/`w4a4` 或 `nvfp4`/`nvfp4a8`，INT8 不能配 `bf16`（均 block）；其余组合给 warn 与一键修正（例如 INT8 文件仍写着预设的 `w4a8`） |
 
 `/api/command/export` 的行为：
 
@@ -704,7 +708,7 @@ id 前缀 `builtin:`，只读）。记录形状：`{ id, title, tags, text, mode
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/models` | 模型目录扫描（缓存 10 秒），按角色分组；`root` 为主根，`roots` 是全部扫描根（主根 + 显式配置的只读 ComfyUI 目录），每个条目带 `root`、`isPrimary` 与 `engineResolvable`（后者为 `true` 才表示引擎真能打开：只有主根角色目录顶层的文件才算，扫描本身会递归）；DiT 条目另有 `engineLoadable`，`false` 表示不是 tela 可加载的格式（缺 `adaln_t_table` 或量化描述不兼容），`null` 表示头部读不出来 |
+| GET | `/api/models` | 模型目录扫描（缓存 10 秒），按角色分组；`root` 为主根，`roots` 是全部扫描根（主根 + 显式配置的只读 ComfyUI 目录），每个条目带 `root`、`isPrimary` 与 `engineResolvable`（后者为 `true` 才表示引擎真能打开：只有主根角色目录顶层的文件才算，扫描本身会递归）；DiT 条目另有 `engineLoadable`（是否存在能打开它的引擎版本；`null` = 头部读不出来）与 `ditLayout`（`pruned` / `unpruned` / `unsupported`，未剪枝需 tela 0.5.21+，版本门在校验里） |
 | POST | `/api/models/scan` | 强制刷新扫描 |
 | GET | `/api/models/downloads` | 下载中心快照：清单、每个模型的状态、推荐包与当前进行中的 `active` |
 | POST | `/api/models/downloads` | 开始下载 `{ modelIds: string[] }` 或整包 `{ pack: "minimal" \| "standard" \| "nvfp4" }` |

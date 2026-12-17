@@ -143,6 +143,29 @@ RULES: tuple[Rule, ...] = (
         ("ffmpeg not found", "ffprobe not found", "ffmpeg: not found", "找不到 ffmpeg"),
     ),
     _rule(
+        "JOB_UNPRUNED_FEATURE",
+        "这个功能仍然需要剪枝 checkpoint",
+        "ControlNet、DWD adapter 和作用于 AdaLN 的 LoRA 都要求剪枝 H3 检查点"
+        "（未剪枝的 AdaLN 权重是加载时合成的，没有可折叠/覆盖的目标）。"
+        "改用剪枝版本，或先 `tela quantize` 转成剪枝格式。",
+        (
+            "requires a pruned",
+            "adaln_proj.linear",
+            "without providing adaln_t_table",
+        ),
+    ),
+    _rule(
+        "JOB_UNPRUNED_ENGINE",
+        "引擎无法加载这个 checkpoint（缺 adaln_t_table）",
+        "未剪枝 Comfy-Org H3 检查点需要 tela 0.5.21+（加载时把 AdaLN 投影为 rank-8）。"
+        "旧引擎请升级，或先用 `tela quantize` 转成剪枝格式；"
+        "如果已经在 0.5.21+，这个文件可能不是完整 checkpoint。",
+        (
+            "no tensor model.diffusion_model.adaln_t_table",
+            "no tensor adaln_t_table",
+        ),
+    ),
+    _rule(
         "JOB_WEIGHTS_CORRUPT",
         "模型权重损坏或格式不匹配",
         "重新下载该 .safetensors；如果是自己量化的产物，确认量化格式与架构匹配。",

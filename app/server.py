@@ -58,7 +58,7 @@ from .llm_common import LlmError
 from .llm_local import LlamaServer
 from .media import MediaGuard, content_type, probe_asset
 from .modelplan import missing_for_spec
-from .models import ModelCatalog
+from .models import DIT_LAYOUT_UNPRUNED, ModelCatalog
 from .modelfiles import (
     ModelFileError,
     cache_stats,
@@ -117,6 +117,7 @@ from .util import (
     human_bytes,
     now_iso,
     tail_text,
+    version_key,
 )
 from .window_util import focus as focus_window
 
@@ -972,10 +973,15 @@ class AppContext:
         self.prompts.cancel_active("渲染任务开始")
         self.llm.stop_for_render()
 
-    def _job_validation_context(self) -> ValidationContext:        return ValidationContext(
+    def _job_validation_context(self) -> ValidationContext:
+        return ValidationContext(
             hardware=self.hardware.get(),
             models=self.models.scan(),
             capabilities=None,
+            # No subprocess on the enqueue path: the version string is enough to
+            # gate unpruned checkpoints (tela 0.5.21+), and reading it does not
+            # shell out to ``tela --help``.
+            engine_version=str(self.engine.active_version() or ""),
             serve_running=self.serve.is_running(),
             output_dir=self.settings.output_dir(),
             doctor_models=self._doctor_models(refresh=False),
@@ -1003,9 +1009,16 @@ class AppContext:
         loadable" or "where are the engine presets".
         """
         catalog = self.models.scan()
+        version = self.engine.active_version()
+        # Unpruned Comfy-Org checkpoints need 0.5.21's load-time AdaLN
+        # projection; on an older (rolled-back) engine they cannot start serve.
+        engine_supports_unpruned = not version or version_key(version) >= (0, 5, 21)
         checkpoints: list[dict[str, Any]] = []
         for item in (catalog.get("roles") or {}).get("diffusion") or []:
             if item.get("engineLoadable") is False:
+                continue
+            layout = str(item.get("ditLayout") or "")
+            if layout == DIT_LAYOUT_UNPRUNED and not engine_supports_unpruned:
                 continue
             checkpoints.append(
                 {
@@ -1013,7 +1026,8 @@ class AppContext:
                     "path": str(item.get("path") or ""),
                     "quant": str(item.get("quant") or ""),
                     "sizeBytes": int(item.get("sizeBytes") or 0),
-                    "loadable": item.get("engineLoadable") is not False,
+                    "layout": layout,
+                    "loadable": True,
                 }
             )
         checkpoints.sort(key=lambda entry: entry["name"].lower())
@@ -1039,7 +1053,6 @@ class AppContext:
             except OSError:
                 presets = []
 
-        version = self.engine.active_version()
         capabilities = self.engine.cached_capabilities(version) if version else None
         supports_serve: bool | None = None
         if capabilities and capabilities.get("subcommands"):
@@ -2092,6 +2105,7 @@ def create_app(ctx: AppContext) -> FastAPI:
             hardware=hardware,
             models=catalog,
             capabilities=capabilities,
+            engine_version=str(version or ""),
             serve_running=ctx.serve.is_running(),
             output_dir=ctx.settings.output_dir(),
             doctor_models=await run_in_threadpool(ctx._doctor_models),

@@ -509,6 +509,7 @@ function StartPanel({
                 {options.checkpoints.map((item) => (
                   <option key={item.path} value={item.path}>
                     {item.name}
+                    {item.layout === "unpruned" ? " · 未剪枝" : ""}
                     {item.quant ? ` · ${item.quant}` : ""} · {bytes(item.sizeBytes)}
                   </option>
                 ))}

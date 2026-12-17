@@ -567,3 +567,20 @@ def test_capabilities_latent_upscaler_is_version_gated(
 
     manager.install_zip(make_engine_zip(tmp_path / "0.5.22.zip", "0.5.22"))
     assert manager.capabilities(refresh=True)["latentUpscaler"] is True
+
+
+def test_capabilities_unpruned_checkpoints_version_gated(
+    manager: EngineManager, tmp_path: Path, monkeypatch, fake_probe
+) -> None:
+    """Unpruned Comfy-Org checkpoints need 0.5.21 (not visible in ``--help``)."""
+    monkeypatch.setattr(engine_module.paths, "capabilities_dir", lambda: tmp_path / "capabilities")
+    help_text = "Usage: tela render --prompt <text> --steps <n>"
+
+    manager.install_zip(make_engine_zip(tmp_path / "0.5.20.zip", "0.5.20"))
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, help_text))
+    assert manager.capabilities(refresh=True)["unprunedCheckpoints"] is False
+
+    monkeypatch.setattr(engine_module, "run_capture", fake_probe)
+    manager.install_zip(make_engine_zip(tmp_path / "0.5.22.zip", "0.5.22"))
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, help_text))
+    assert manager.capabilities(refresh=True)["unprunedCheckpoints"] is True
