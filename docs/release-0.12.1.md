@@ -119,11 +119,3 @@ build.ps1      完整流水线通过（应用 + 冒烟 health + NSIS）
 - 预览始终是采样中间帧，不是最终画质；任务结束后保留最后一帧并明确标注。
 - 采样器列表来自引擎 `--help`；自定义构建若省略该行，界面回退到 0.5.22 的完整 10 项。
 
-## 构建信息
-
-- 应用版本：`0.12.1`（`app/__init__.py` / `web/package.json` / `build.ps1` /
-  `installer/installer.nsi` 一致）。
-- 安装包：`dist\TelaDesktop-Setup-0.12.1.exe`（22,846,098 B，
-  SHA256 `D48DECAFF015F644F9D7D06074AE821E0BD6EF2C3A1F5C3D2E08AB1EC1A77E1C`）。
-- 发布副本：`F:\TelaStudio-发布\TelaDesktop-Setup-0.12.1.exe`。
-- 构建提交：`9520a71 feat(0.12.1): TAEH3 实时预览、下载链路修复与采样器补全`。
