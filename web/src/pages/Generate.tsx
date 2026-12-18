@@ -14,7 +14,7 @@ import {
   mergeServerFixes,
   specKey,
 } from "../lib/spec";
-import { queueHash } from "../lib/router";
+import { inpaintHash, queueHash } from "../lib/router";
 import { compareVersion } from "../lib/format";
 import { useWorkbench } from "../stores/workbench";
 import { toast } from "../stores/toasts";
@@ -394,6 +394,30 @@ export function GeneratePage({
     return (
       <div className="page workbench-loading">
         <Spinner size={18} /> 正在读取模式与草稿…
+      </div>
+    );
+  }
+
+  // 局部重绘 has a dedicated canvas/mask page; a draft that still carries the
+  // mode must not render the workbench form (which cannot express it).
+  if (spec.mode === "inpaint") {
+    return (
+      <div className="page">
+        <Card>
+          <CardBody>
+            <div className="workbench-head">
+              <div>
+                <h2>局部重绘已迁移到工具页</h2>
+                <p className="muted small">
+                  局部重绘 / FaceFix 现在使用带画布、遮罩预览与结果对比的独立页面。
+                </p>
+              </div>
+              <Button variant="primary" onClick={() => onNavigate(inpaintHash())}>
+                打开局部重绘
+              </Button>
+            </div>
+          </CardBody>
+        </Card>
       </div>
     );
   }

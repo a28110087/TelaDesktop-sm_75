@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import copy
 import hashlib
 import hmac
@@ -51,6 +53,7 @@ from .engine import EngineError, EngineManager
 from .events import EventBus
 from .estimate import estimate_job
 from .hardware import collect as collect_hardware, disk_info
+from .inpaint import MAX_MASK_BYTES, InpaintError, InpaintTooLarge, save_mask_png
 from .jobs import JobError, JobStore
 from .library import LibraryStore
 from .llm_cloud import CloudProvider
@@ -291,6 +294,11 @@ class RefModImportPayload(BaseModel):
 
 class MediaProbePayload(BaseModel):
     paths: list[str] = Field(default_factory=list)
+
+
+class InpaintMaskPayload(BaseModel):
+    session: str = "inpaint"
+    png: str
 
 
 class JobPayload(BaseModel):
@@ -2850,6 +2858,23 @@ def create_app(ctx: AppContext) -> FastAPI:
         wanted = [str(item) for item in payload.paths][:64]
         assets = await run_in_threadpool(lambda: [probe_asset(item) for item in wanted])
         return {"assets": assets}
+
+    @app.post("/api/inpaint/mask")
+    async def inpaint_mask(payload: InpaintMaskPayload) -> dict[str, Any]:
+        if len(payload.png) > MAX_MASK_BYTES * 4 // 3 + 4:
+            raise HTTPException(status_code=413, detail="遮罩 PNG 超过 32 MiB 上限")
+        try:
+            data = base64.b64decode(payload.png, validate=True)
+        except (binascii.Error, ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="遮罩数据不是合法的 base64") from None
+        try:
+            return await run_in_threadpool(
+                lambda: save_mask_png(data, session=payload.session, root=paths.data_root())
+            )
+        except InpaintTooLarge as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from None
+        except InpaintError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
 
     @app.get("/api/media/preview")
     async def media_preview(path: str, request: Request):

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.media import MediaGuard, content_type, media_kind, probe_asset, read_image_size
+from app.media import MediaGuard, content_type, media_kind, probe_asset, probe_video, read_image_size
 
 PNG_1x1 = bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
@@ -144,3 +144,27 @@ def test_guard_is_bounded(tmp_path: Path) -> None:
     guard = MediaGuard(limit=2)
     guard.remember_many(["a.png", "b.png", "c.png"])
     assert guard.remembered_count() == 2
+
+
+def test_probe_video_reports_audio_presence(monkeypatch) -> None:
+    import json
+
+    payload = {
+        "streams": [
+            {"codec_type": "video", "width": 320, "height": 256, "duration": "3.04"},
+            {"codec_type": "audio", "codec_name": "aac"},
+        ],
+        "format": {"duration": "3.04"},
+    }
+
+    def fake_run(argv, timeout=0.0):
+        return 0, json.dumps(payload)
+
+    monkeypatch.setattr("app.media.run_capture", fake_run, raising=False)
+    probe = probe_video(Path("clip.mp4"), ffprobe="ffprobe")
+    assert probe["hasAudio"] is True
+    assert (probe["width"], probe["height"]) == (320, 256)
+
+    payload["streams"] = [payload["streams"][0]]
+    probe = probe_video(Path("silent.mp4"), ffprobe="ffprobe")
+    assert probe["hasAudio"] is False

@@ -8,16 +8,16 @@
 4. `design.md` —— 架构、数据布局、引擎安装算法与 M0–M6 里程碑（约 112 KB，建议用 `grep` + 分段 `read`）。
 5. `features.md` —— 产品功能清单与 MVP 边界。
 
-当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）、素材槽「从作品库选」与提示词助手「素材理解」已交付（`0.10.2`）、受管引擎升级到 **tela 0.5.22** 并完成全部适配（`0.11.0`）、SelfLift 潜空间放大接入（`0.12.0`）、任务详情升级为 TAEH3 实时预览（`0.12.1`，ANSI / Kitty 双通道，含模型下载代理修复重打包）、未剪枝 Comfy-Org 检查点直接加载（`0.12.2`，tela 0.5.21+）、**同版本重打包补配音提示词规范与配音页 AI 优化（`0.12.2`）**，版本 **`0.12.2`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+当前仓库处于 **M0–M4 已交付、M5 故事板与 RefMod 已交付、M6 提示词助手与 `tela serve` 控制台已交付、提示词库 C07 与 RefMod F05 已交付（`0.10.0`）、M7 客户端自更新已交付、任务详情采样预览已交付（`0.10.1`）、素材槽「从作品库选」与提示词助手「素材理解」已交付（`0.10.2`）、受管引擎升级到 **tela 0.5.22** 并完成全部适配（`0.11.0`）、SelfLift 潜空间放大接入（`0.12.0`）、任务详情升级为 TAEH3 实时预览（`0.12.1`，ANSI / Kitty 双通道，含模型下载代理修复重打包）、未剪枝 Comfy-Org 检查点直接加载（`0.12.2`，tela 0.5.21+）、**同版本重打包补配音提示词规范与配音页 AI 优化（`0.12.2`）**、**局部重绘 / FaceFix（0.13.0）**，版本 **`0.13.0`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
 
 ---
 
-## 1. 当前状态（2026-12-17）
+## 1. 当前状态（2026-12-18）
 
 > 逐条交付记录、历史验证日志与每次构建的细节已归档到 `docs/history.md`。
 > 这里只保留「现在是怎样」和必须遵守的约束。
 
-- 应用版本：`0.12.2`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；0.10.2 补素材槽「从作品库选」与提示词助手「素材理解」；0.11.0 把受管/推荐引擎升到 **tela 0.5.22**，并一并交付引擎适配复核修复、故事板串接与 per-shot 参考（Task 0）、`:prompt`、RenderSpec 复现/回放、guidance/slg/dial、extend 续写与 dub 配音（Task 1–5）；0.12.0 接入 tela 0.5.20+ 的 SelfLift 两段式 `--latent-upscaler` 与规则 33（`V33`）；0.12.1 把任务详情采样预览升级为 tela 0.5.22 的 TAEH3 实时预览（4 fps、ANSI / Kitty 双通道、可下载解码器、缺解码器回退 linear），并在同版本重打包中修复代理导致的模型下载失败（无 scheme 代理自动补 `http://`、SOCKS 支持 socksio、未知异常带真实原因）；0.12.2 支持 tela 0.5.21+ 直接加载未剪枝 Comfy-Org H3 检查点（布局探测 / 引擎版本门 / `quant.dit` 对齐 / 入队前拦截），并在同版本重打包中补 `--dub` 配音提示词规范（`docs/usage.md` §配音）、`builtin:dub` 模板与配音页「AI 优化」（`app/prompt_dub.py`）；`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
+- 应用版本：`0.13.0`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。0.10.0 发布提示词库 C07 与 RefMod F05；0.10.1 补任务详情采样预览（低清 PNG）与预览控件居中；0.10.2 补素材槽「从作品库选」与提示词助手「素材理解」；0.11.0 把受管/推荐引擎升到 **tela 0.5.22**，并一并交付引擎适配复核修复、故事板串接与 per-shot 参考（Task 0）、`:prompt`、RenderSpec 复现/回放、guidance/slg/dial、extend 续写与 dub 配音（Task 1–5）；0.12.0 接入 tela 0.5.20+ 的 SelfLift 两段式 `--latent-upscaler` 与规则 33（`V33`）；0.12.1 把任务详情采样预览升级为 tela 0.5.22 的 TAEH3 实时预览（4 fps、ANSI / Kitty 双通道、可下载解码器、缺解码器回退 linear），并在同版本重打包中修复代理导致的模型下载失败（无 scheme 代理自动补 `http://`、SOCKS 支持 socksio、未知异常带真实原因）；0.12.2 支持 tela 0.5.21+ 直接加载未剪枝 Comfy-Org H3 检查点（布局探测 / 引擎版本门 / `quant.dit` 对齐 / 入队前拦截），并在同版本重打包中补 `--dub` 配音提示词规范（`docs/usage.md` §配音）、`builtin:dub` 模板与配音页「AI 优化」（`app/prompt_dub.py`）；0.13.0 交付局部重绘 / FaceFix（`#/tools/inpaint` 入口、`app/inpaint.py`、规则 34（`V34`）、`POST /api/inpaint/mask`、`probe_video` 返回 `hasAudio`、`inpaint` 从工作台模式选择器移除），`build.ps1` 与 `installer.nsi` 的 UTF-8 BOM 已检查恢复。
 - 已完成（M0–M4 + M5 故事板 + M5 RefMod + M6 提示词助手 + M6 平台化 · serve + M7 客户端自更新；逐条细节见 `docs/history.md`）：
   - **M0 外壳**：WebView2 桌面壳（失败降级到浏览器）、FastAPI 本地 API（会话 Cookie / Origin 白名单 / CSP / 单实例 / 日志 / SSE）、GPU 与 `tela doctor --json` 检测、设置与诊断包、PyInstaller onedir + NSIS 安装包。
   - **M1 建模与运行**：Spec 归一化与硬约束校验、`#/generate` 工作台（素材槽 / 六段式提示词 / 参数 / 校验 / 命令预览 / 草稿）、串行 JobRunner（子进程 + Job Object + 取消兜底）、`#/queue` 队列与失败诊断、`#/library` 作品库索引与一键复现。
@@ -39,13 +39,14 @@
   - **采样器补全（`0.12.1` 重打包）**：`app/engine.py` 从 `tela render --help` 的 `--sampler <...>` 枚举解析 `capabilities.samplers`（`CAPABILITY_PROBE_VERSION=3`，现为 4）；前端 `ParamsPanel` 用它渲染，0.5.22 的 10 个值全部可选（lcm / euler / piflow / res_multistep / res_2s / er_sde / euler_ancestral / dpmpp_2m / dpmpp_2m_sde / dpmpp_3m_sde），回滚旧引擎时只显示该引擎支持的值。
   - **未剪枝 Comfy-Org 检查点（tela 0.5.21+，本次改动）**：`app/models.py` 的 `read_dit_layout()` 把 DiT 分成 `pruned`（`adaln_t_table`）/ `unpruned`（无 `adaln_t_table`，有 `time_embedder.proj_in.weight` + `token_refiner.final_norm.weight` + `condition_proj.weight`）/ `unsupported`；条目新增 `ditLayout`，`engineLoadable` 只表示「存在能打开它的引擎版本」。`app/validate.py` 用 `ValidationContext.engine_version` 做 0.5.21 版本门（`V22_CHECKPOINT_UNPRUNED_UNSUPPORTED`），并拦 `V22_UNPRUNED_DWD` / `V22_UNPRUNED_ADALN_LORA` / `V22_QUANT_CHECKPOINT_MISMATCH`；`engine.capabilities()` 新增 `unprunedCheckpoints`（`CAPABILITY_PROBE_VERSION=4`）；前端选中 checkpoint 时按精度自动对齐 `quant.dit`，并标注「未剪枝」。`serve_options()` 按引擎版本过滤。限制：`--dwd-adapter`、ControlNet、AdaLN LoRA 仍要求剪枝格式。
   - **配音提示词规范与 AI 优化（`0.12.2` 重打包）**：`app/prompt_dub.py` 按 tela 文档整理 `--dub` 写法（只写声音层、`<d>[语言] … </d>` 台词、`(S1)`、2–3 词/秒、禁写引用标签 / 几何 / 字段名）并做后处理校验；`PromptService.optimize()` 在 `mode=dub` 时走 `_run_dub()`（时长 `options.durationSeconds` → 源视频 ffprobe → 未知；缺 `<d>` 自动重试一次；`meta.dub`），云端 / 本地通道与提示词助手共用；配音页提示词区新增「AI 优化」弹窗（`DubPromptDialog`），预览后写回输入框；`builtin:dub` 模板；规范写进 `docs/usage.md` §配音。
-  - 仍未做：局部重绘 · FaceFix（工具页置灰）、模型离线 zip 导入、`tela quantize` 向导、serve 在线试调（backlog Task 6）、Ideogram 4.6 模型线（backlog Task 7）、独立示例工程。
-- 验证状态（最近一次，`0.12.2` 重打包，2026-12-17）：`pytest` **1114 passed**（新增配音提示词规范 / 校验 / `_run_dub` 分支 / 内置模板 / API 用例；其余同 0.12.2 的未剪枝 / 版本门 / DWD / AdaLN / 精度冲突 / serve / 诊断）；`tsc --noEmit` 通过；`build.ps1` 完整流水线通过（45.44 MB 应用 + 22,875,170 字节安装包，冒烟健康检查通过，exe 与安装包 FileVersion/ProductVersion 均为 `0.12.2`）。真实 34 GB `minimax_h3_ref2va_int8_convrot.safetensors` 已验证 `ditLayout=unpruned`、`/api/models` 返回 `engineLoadable=true`、`/api/validate` 在 0.5.22 上无 block、0.5.18 上报 `V22_CHECKPOINT_UNPRUNED_UNSUPPORTED`。**未跑完整渲染**：rank-8 AdaLN 投影、显存与步时增量以引擎为准。
-- 产物（2026-12-17，**`0.12.2` 重打包**；未内置引擎；含未剪枝 Comfy-Org 检查点支持、TAEH3 实时预览（4 fps、Kitty/ANSI 不混用）、下载代理 / 跨盘转存修复，配音提示词规范与配音页 AI 优化（含预览防抖），以及采样预览按画面比例自适应；前端 bundle `index-CWKTivl9.js` 758.41 kB / `index-BmxAtKV7.css` 93.12 kB）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 45.44 MB，FileVersion/ProductVersion 均为 `0.12.2`）。
-  - `dist\TelaDesktop-Setup-0.12.2.exe` —— NSIS 安装包（22,875,170 字节，SHA256 `1757A1E965500F5F6DDFDB6BF55AF0F7CF79638F604D809D99A8323807E141BE`）。
-  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.12.2.exe` —— 工作区外的发布副本（同一构建）。
-  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` / `0.12.0` / `0.12.1` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。此前 `0.12.2` 的旧构建已被本次重打包覆盖。
+  - **局部重绘 / FaceFix（`0.13.0`）**：新 `#/tools/inpaint` 全页（画布 / 蒙版 / 前后对比 / 参数），`app/inpaint.py` 负责画布与蒙版探测、蒙版落盘与预检；`app/spec.py` 为 mode `inpaint` 增加 typed 字段与 `followCanvas`，图像画布固定 `frames=1`；`app/command.py` 输出 `--canvas` / `--mask` / `--denoise`（<1）/ `--diff-diffusion`（on|off）/ `--facefix`，跟随画布时省略 `--size` / `--width` / `--height` / `--frames`（图像画布仍发 `--frames 1`），输出后缀按画布类型；`app/validate.py` 规则 **34**（`V34_INPAINT_CANVAS_REQUIRED` / `_CANVAS_MISSING` / `_CANVAS_KIND` / `_MASK_REQUIRED` / `_MASK_MISSING` / `_MASK_KIND` / `_CONFLICT` / `_IMAGE_FRAMES`）；`POST /api/inpaint/mask` 供前端保存蒙版；`app/media.py` 的 `probe_video` 返回 `hasAudio`；前端 `web/src/pages/Inpaint.tsx`、`web/src/components/inpaint/{InpaintCanvas,MaskControls,BeforeAfterCompare}.tsx`、`web/src/lib/mask.ts`；工具页的局部重绘卡已启用，`inpaint` 从工作台模式选择器移除（含 `inpaint` 的旧草稿被过滤，Generate 显示迁移提示）。真机校准见 §9。
+  - 仍未做：模型离线 zip 导入、`tela quantize` 向导、serve 在线试调（backlog Task 6）、Ideogram 4.6 模型线（backlog Task 7）、独立示例工程。
+- 验证状态（最近一次，`0.13.0`，2026-12-18）：`pytest` **1165 passed**（含局部重绘命令构建 / 校验规则 34 各分支 / 蒙版 API / `probe_video.hasAudio` / `inpaint` 草稿迁移用例）；`tsc --noEmit` 通过；**`pnpm build` / `build.ps1` 未运行**（沙箱 spawn 限制），所以 `0.13.0` 产物未构建、未冒烟、未打安装包，`dist\` 仍是 `0.12.2`。局部重绘的真机校准（引擎 0.5.22、RTX 5090、INT4）见 `docs/superpowers/specs/2026-12-18-inpaint-facefix-design.md` 附录 A.1。
+- 产物（2026-12-18，**`0.13.0` 未打包**；`pnpm build` / `build.ps1` 未运行（沙箱 spawn 限制），所以没有 `0.13.0` 应用目录与安装包，`dist\` 仍是以下 `0.12.2` 旧产物，仅作历史对照，发布前必须重新构建并冒烟；未内置引擎；含未剪枝 Comfy-Org 检查点支持、TAEH3 实时预览（4 fps、Kitty/ANSI 不混用）、下载代理 / 跨盘转存修复，配音提示词规范与配音页 AI 优化（含预览防抖），以及采样预览按画面比例自适应；前端 bundle `index-CWKTivl9.js` 758.41 kB / `index-BmxAtKV7.css` 93.12 kB）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 仍是 `0.12.2` 免安装目录版（目录 45.44 MB，FileVersion/ProductVersion 均为 `0.12.2`），不含 0.13.0 代码与前端 bundle。
+  - `dist\TelaDesktop-Setup-0.12.2.exe` —— 仍是 `0.12.2` NSIS 安装包（22,875,170 字节，SHA256 `1757A1E965500F5F6DDFDB6BF55AF0F7CF79638F604D809D99A8323807E141BE`）；`0.13.0` 安装包尚未生成。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.12.2.exe` —— 工作区外的 `0.12.2` 发布副本（同一旧构建）。
+  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` / `0.12.0` / `0.12.1` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。`0.13.0` 尚未重打包，`dist\` 中没有任何 `0.13.0` 产物。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 
@@ -78,13 +79,14 @@ app/                     Python 后端
   downloads.py           下载中心服务：并发 2 的队列、暂停 / 继续 / 取消、model.download.state
   modelplan.py           清单计划：当前 spec 需要哪些模型、哪些还不在磁盘上（/api/validate 的 downloads）
   command.py             Spec → tela argv、命令预览与 .ps1/.bat 格式化
+  inpaint.py             局部重绘 / FaceFix：画布与蒙版探测、蒙版落盘、预检
   pathalias.py           非 ASCII 素材 / 输出路径的 ASCII 别名工作区（ffprobe / ffmpeg 兼容）
   nvsmi.py               引擎 0.5.19 编码缺陷的 nvidia-smi UTF-8 兼容层（见 §9）
   substitute.py          输出文件名占位符替换与文件名安全校验（. / 路径分隔符 / 保留设备名）
   batchplan.py           批量矩阵展开：seed × 步数 × 采样器 × 尺寸 × CFG 笛卡尔积（上限 50）
   queueio.py             队列导出 / 导入（schema 1，只带 title / mode / spec）
   presets.py             配方库：config/presets/<id>.json 用户配方 + 代码内只读内置示例
-  validate.py            33 条硬约束规则（含故事板 V30 / RefMod V31 / 复现与高级控制 V32 / SelfLift V33）、Issue 分级与修复建议
+  validate.py            34 条硬约束规则（含故事板 V30 / RefMod V31 / 复现与高级控制 V32 / SelfLift V33 / 局部重绘 V34）、Issue 分级与修复建议
   tools.py               故事板存储（config/storyboards/<id>.json）：id 校验、原子写、2 MiB 上限、损坏跳过
   refmods.py             RefMod 产物扫描（模型根 refmods/*.safetensors）、头部元数据、命名/目标/重命名/回收站、粗略估算
   drafts.py              草稿存储（config/specs/<id>.json）：id 校验、原子写、列表
@@ -125,14 +127,16 @@ app/                     Python 后端
 tests/                   pytest；假 tela.exe，不依赖 GPU/真实引擎
 web/                     React + TypeScript 前端
   src/App.tsx            QueryClient、首屏 bootstrap、路由分发、Onboarding
-  src/pages/             Overview / Generate（工作台）/ Queue（队列）/ Library（作品库）/ Assets（模型资产）/ Presets（配方库）/ Tools（工具页）/ Storyboard（故事板编辑器）/ RefMod（构建向导）/ Serve（tela serve 控制台）/ Settings
+  src/pages/             Overview / Generate（工作台）/ Queue（队列）/ Library（作品库）/ Assets（模型资产）/ Presets（配方库）/ Tools（工具页）/ Storyboard（故事板编辑器）/ RefMod（构建向导）/ Inpaint（局部重绘）/ Serve（tela serve 控制台）/ Settings
   src/pages/Presets.tsx  配方库页：内置示例 + 用户配方列表，加载 / 删除
-  src/pages/Tools.tsx    工具页：故事板 / 提示词助手 / RefMod 卡片 + 最近故事板列表；局部重绘·FaceFix 禁用占位
+  src/pages/Tools.tsx    工具页：故事板 / 提示词助手 / RefMod / 局部重绘·FaceFix 卡片（均已启用）+ 最近故事板列表
   src/pages/Storyboard.tsx  故事板编辑器：镜头列表 + 时间轴 + 模型卡 + 全局参考，防抖预检与自动保存
   src/pages/RefMod.tsx  RefMod 三步向导 + 已有列表 + 预检/命令预览 + F05 批量创建 / 外部导入弹窗
   src/pages/Dub.tsx   配音页（#/tools/dub）：单视频 + 提示词，只重生成音频；提示词区有「AI 优化」入口
   src/pages/PromptAssistant.tsx  工具中心提示词助手全页（#/tools/prompt）
+  src/pages/Inpaint.tsx  局部重绘页（#/tools/inpaint）：画布 / 蒙版 / FaceFix 参数与前后对比
   src/components/prompt/  PromptAssistantPanel、PromptOptimizeDialog、PromptLibraryDialog（工作台提示词库）、DubPromptDialog（配音 AI 优化）
+  src/components/inpaint/  InpaintCanvas（画布预览与蒙版绘制）、MaskControls（蒙版来源 / 工具）、BeforeAfterCompare（前后对比）
   src/components/refmod/  RefModV05Dialogs（批量创建 / 导入外部 RefMod）
   src/components/storyboard/  ShotCard、ShotList、Timeline、StoryboardBar、ModelCard、AudioCard
   src/components/library/ 作品卡片、媒体预览（图片/视频/回退提示）
@@ -144,6 +148,7 @@ web/                     React + TypeScript 前端
   src/lib/api.ts         fetch 封装与 ApiError
   src/lib/queries.ts     TanStack Query hooks（含 useJobs / useJob / useJobLogs）
   src/lib/spec.ts        Spec 路径读写、六段式解析/序列化、帧数与尺寸吸附镜像
+  src/lib/mask.ts        局部重绘蒙版：画布坐标 ↔ 蒙版像素、蒙版编码与上传、前后对比工具
   src/lib/useEvents.ts   EventSource + SSE 事件到 store/query 的桥接（engine.* 与 job.*）
   src/lib/router.ts      手写 hash 路由（含 #/queue/<jobId>）
   src/stores/            Zustand：ui / live（含 jobEvents）/ toasts / workbench / update（更新弹窗）
@@ -170,7 +175,8 @@ README.md                用户向说明、开发/测试/打包、目录与数�
 - `#/assets` → 模型资产（按角色分组的扫描结果、缺失提示、定位文件）
 - `#/assets/downloads` → 同一个模型资产页，打开时展开下载中心
 - `#/presets` → 配方库（内置示例 + 用户配方）
-- `#/tools` → 工具页：故事板卡片（可进入）+ 最近故事板列表；提示词助手、RefMod 构建器与配音入口；局部重绘·FaceFix（后续）是禁用占位
+- `#/tools` → 工具页：故事板卡片（可进入）+ 最近故事板列表；提示词助手、RefMod 构建器、配音入口与**局部重绘·FaceFix**（真实入口）
+- `#/tools/inpaint` → 局部重绘 / FaceFix（画布 / 蒙版 / FaceFix / 去噪 / 前后对比；未选择画布时显示空态）
 - `#/tools/storyboard` 或 `#/tools/storyboard/<id>` → 故事板编辑器（不带 id 时打开最近编辑的故事板或新建）
 - `#/tools/refmod` → RefMod 构建向导（三步 + 已有列表 + 预检）
 - `#/tools/dub` → 配音页（单视频 + 提示词；只重生成音频，mp4 保留画面）
@@ -512,6 +518,12 @@ pnpm build
   - **预览卡用 `<canvas>` 绘制**（`JobDetail.tsx` 的 `usePreviewCanvas`：fetch → `createImageBitmap` → `drawImage`，旧 WebView2 回退 blob URL）：新帧解码成功后才覆盖画布，慢帧 / 404 / 取消都保留上一帧。**不要改回 `<img src>` 交换**——每帧是约 300 kB 的 `no-store` PNG，换源的那一小段会露出空元素，看起来就是黑屏闪一下。
   - 未验证：真机 GUI 里的 TAEH3 观感 / Kitty 端到端（构建已通过，尚未实际渲染）、TAEH3 的显存与步时增量、低显存下引擎自行 `disabling TAE preview` 的触发阈值。
 - **未剪枝 Comfy-Org 检查点的验证边界**：应用只读 safetensors 头判定 `pruned` / `unpruned`，并用引擎版本（0.5.21+）门控；真实 34 GB 的 `minimax_h3_ref2va_int8_convrot.safetensors` 已验证 `ditLayout=unpruned`、`/api/models` 与 `/api/validate` 正常（0.5.22 无 block，0.5.18 报 `V22_CHECKPOINT_UNPRUNED_UNSUPPORTED`），但**没有跑完整渲染**。rank-8 AdaLN 投影、显存与步时增量以引擎为准；`--dwd-adapter`、ControlNet、AdaLN LoRA 在未剪枝上被引擎拒绝，应用已在入队前拦。
+- **局部重绘 / FaceFix 的边界（`0.13.0`，引擎 `0.5.22`）**：真机校准在本机 RTX 5090 / INT4 完成（引擎 tela 0.5.22）。
+  - 视频画布**不传** `--size` / `--frames` 时会继承源帧数，并把几何按 32 对齐补边；显式 `--size` 必须是 32 的倍数。图像画布必须 `--frames 1`，否则引擎报 `canvas has 1 frames, N needed`。
+  - 静态 PNG 与 MP4 蒙版都已在视频画布上实测可用；FaceFix 按蒙版并集 bbox 裁剪（日志 `crop=256x256 render=512x512`），蒙版不必覆盖全画布，也不会按整幅处理。FaceFix 与去噪 / `--diff-diffusion` 等参数冲突由规则 34（`V34_INPAINT_CONFLICT`）在入队前拦。
+  - 音频：`--audio <canvas>` 能保留画布音轨，但对**静音视频**会报 `has no audio`；**省略 `--audio` 会重新生成音频**，所以「不保留音频」必须显式传 `none`，不能靠省略参数表达。
+  - 中文画布 / 蒙版 / 输出路径在本次校准中可用；`app/pathalias.py` 仍保留为兜底，但导出的 `.ps1` / `.bat` 对中文路径仍未修复（应用外直接跑 tela 仍会失败）。
+  - **未交付**：H04 画笔涂抹、逐帧视频蒙版、latent `.safetensors` 画布 UI。打包（`pnpm build` / `build.ps1`）未运行，`0.13.0` 没有构建产物可验收。
 - **Task 6/7 仍待办（不在 `0.11.0`）**：serve `/v1/videos` 在线试调（API Key 注入 / 代理 /
   保存成品）与 Ideogram 4.6 模型线（family 分支、专用夹具、三种真机图）都未实现；不要给
   `#/serve` 加试调入口，也不要把 Ideogram 加进模型清单/模式校验，直到按 backlog 计划实现。

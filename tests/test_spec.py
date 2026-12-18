@@ -794,3 +794,117 @@ def test_latent_upscale_split_sigma_accepts_in_range_and_survives_huge_int() -> 
 
     spec, _ = prepare_spec({"mode": "t2v", "latentUpscale": {"splitSigma": 10**400}})
     assert spec["latentUpscale"]["splitSigma"] is None
+
+
+def test_inpaint_defaults_are_full_shape() -> None:
+    spec = default_spec("inpaint")
+    assert spec["inpaint"] == {
+        "canvas": "",
+        "mask": "",
+        "invert": False,
+        "grow": 0,
+        "feather": 0,
+        "denoise": 1.0,
+        "diffDiffusion": "auto",
+        "facefix": False,
+        "followCanvas": True,
+    }
+    assert spec["sampling"]["sampler"] == "euler"
+    assert spec["sampling"]["steps"] == 25
+    assert spec["audio"] == {"mode": "none", "path": ""}
+
+
+def test_inpaint_normalizes_types_and_clamps() -> None:
+    spec, _ = prepare_spec(
+        {
+            "mode": "inpaint",
+            "inpaint": {
+                "canvas": " c.mp4 ",
+                "mask": "m.png",
+                "invert": 1,
+                "grow": 10**6,
+                "feather": "bad",
+                "denoise": 5,
+                "diffDiffusion": "weird",
+                "facefix": "yes",
+                "followCanvas": False,
+            },
+        }
+    )
+    assert spec["inpaint"] == {
+        "canvas": "c.mp4",
+        "mask": "m.png",
+        "invert": False,
+        "grow": 4096,
+        "feather": 0,
+        "denoise": 1.0,
+        "diffDiffusion": "auto",
+        "facefix": False,
+        "followCanvas": False,
+    }
+
+
+def test_inpaint_image_canvas_forces_single_frame() -> None:
+    still, _ = prepare_spec(
+        {"mode": "inpaint", "inpaint": {"canvas": "C:/still.png"}, "output": {"frames": 73}}
+    )
+    assert still["inpaint"]["followCanvas"] is True
+    assert still["output"]["frames"] == 1
+
+    clip, _ = prepare_spec({"mode": "inpaint", "inpaint": {"canvas": "C:/clip.mp4"}})
+    assert clip["output"]["frames"] == 73
+
+
+def test_non_inpaint_mode_keeps_inpaint_passthrough() -> None:
+    spec, _ = prepare_spec({"mode": "t2v", "inpaint": {"grow": 10**5000}})
+    assert spec["inpaint"]["grow"] == 2**53 - 1
+
+
+def test_inpaint_image_canvas_drops_duration_and_sets_one_frame() -> None:
+    spec, _ = prepare_spec(
+        {"mode": "inpaint", "inpaint": {"canvas": "a.png"}, "output": {"durationS": 3}}
+    )
+    assert spec["output"]["frames"] == 1
+    assert "durationS" not in spec["output"]
+
+
+def test_inpaint_image_canvas_without_follow_still_forces_single_frame() -> None:
+    # tela 0.5.22: "canvas has 1 frames, 73 needed" — an image canvas is a
+    # single frame whether or not it follows the canvas geometry.
+    spec, issues = prepare_spec(
+        {
+            "mode": "inpaint",
+            "inpaint": {"canvas": "a.png", "followCanvas": False},
+            "output": {"frames": 73, "durationS": 3},
+        }
+    )
+    assert spec["inpaint"]["followCanvas"] is False
+    assert spec["output"]["frames"] == 1
+    assert "durationS" not in spec["output"]
+    assert all(issue["code"] != "V03_FRAMES_GRID" for issue in issues)
+
+
+def test_inpaint_clamp_directions_and_case_insensitive_enum() -> None:
+    spec, _ = prepare_spec(
+        {
+            "mode": "inpaint",
+            "inpaint": {"denoise": -5, "grow": -3, "diffDiffusion": "ON"},
+        }
+    )
+    assert spec["inpaint"]["denoise"] == 0.01
+    assert spec["inpaint"]["grow"] == 0
+    assert spec["inpaint"]["diffDiffusion"] == "on"
+
+
+def test_inpaint_image_canvas_does_not_emit_frames_grid_notice() -> None:
+    spec, issues = prepare_spec(
+        {"mode": "inpaint", "inpaint": {"canvas": "a.png"}, "output": {"frames": 100}}
+    )
+    assert spec["output"]["frames"] == 1
+    assert all(issue["code"] != "V03_FRAMES_GRID" for issue in issues)
+
+
+def test_non_inpaint_mode_tolerates_null_and_list_inpaint() -> None:
+    for raw in (None, []):
+        spec, _ = prepare_spec({"mode": "t2v", "inpaint": raw})
+        assert spec["inpaint"] == {}

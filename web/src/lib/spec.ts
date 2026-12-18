@@ -1,4 +1,4 @@
-import type { Spec, SpecIssue } from "./types";
+import type { InpaintSpec, Spec, SpecIssue } from "./types";
 
 /**
  * Mode a fresh workbench opens on. Must match ``app/spec.py``'s ``DEFAULT_MODE``:
@@ -12,6 +12,24 @@ export const DEFAULT_NAME_TEMPLATE = "{mode}_{seed}";
 
 /** Available <Field> values for the output name template (labels are UI only). */
 export const NAME_TEMPLATE_FIELDS = ["mode", "seed", "steps", "frames", "size", "sampler"] as const;
+
+/** Must match ``INPAINT_DEFAULTS`` in `app/inpaint.py`. */
+export const INPAINT_DEFAULTS: InpaintSpec = {
+  canvas: "",
+  mask: "",
+  invert: false,
+  grow: 0,
+  feather: 0,
+  denoise: 1,
+  diffDiffusion: "auto",
+  facefix: false,
+  followCanvas: true,
+};
+
+/** Fill the section so controls can bind to concrete values. */
+export function inpaintOf(spec: Spec): InpaintSpec {
+  return { ...INPAINT_DEFAULTS, ...(spec.inpaint ?? {}) };
+}
 
 /** mode -> built-in example preset id (ids also defined in app/presets.py). */
 export const MODE_EXAMPLE_ID: Record<string, string> = {

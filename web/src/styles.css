@@ -7134,8 +7134,126 @@ html[data-reduce-motion="true"] *::after {
   max-height: 260px;
 }
 
+/* 局部重绘（#/tools/inpaint）：画布舞台与遮罩叠层。 */
+.inpaint-frame { position: relative; display: inline-block; max-width: 100%; line-height: 0; border-radius: 10px; overflow: hidden; background: #000; }
+.inpaint-frame > img, .inpaint-frame > video, .inpaint-canvas-video { display: block; max-width: 100%; max-height: 58vh; }
+.inpaint-mask-overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0.45; mix-blend-mode: screen; pointer-events: none; }
+
+/* 局部重绘页：左预览 / 右设置；控件与结果对比复用现有令牌。 */
+.inpaint-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.inpaint-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.inpaint-contract {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--border-soft);
+  border-radius: 8px;
+  background: var(--surface-2);
+  line-height: 1.5;
+}
+
+.inpaint-range {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.inpaint-summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.inpaint-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.inpaint-compare-frame {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #000;
+  line-height: 0;
+}
+
+.inpaint-compare-media {
+  display: block;
+  max-width: 100%;
+  max-height: 56vh;
+  margin: 0 auto;
+  background: #000;
+  object-fit: contain;
+}
+
+.inpaint-compare-media.is-top {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.inpaint-compare-tag {
+  position: absolute;
+  top: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.62);
+  color: var(--text-soft);
+  font-size: 11px;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+}
+
+.inpaint-compare-tag.is-left { left: 8px; }
+.inpaint-compare-tag.is-right { right: 8px; }
+
+.inpaint-compare-error {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.72);
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.inpaint-compare-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.inpaint-compare-controls .inpaint-range {
+  flex: 1 1 auto;
+  min-width: 120px;
+}
+
+.inpaint-compare-hint { margin: 0; }
+
 @media (max-width: 980px) {
   .dub-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .inpaint-grid {
     grid-template-columns: 1fr;
   }
 }

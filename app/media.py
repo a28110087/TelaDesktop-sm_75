@@ -134,7 +134,12 @@ def _jpeg_size(fh) -> tuple[int, int] | None:
 
 
 def probe_video(path: Path, *, ffprobe: str | None = None) -> dict[str, Any]:
-    """Best-effort width/height/duration via ffprobe; empty when unavailable."""
+    """Best-effort width/height/duration/audio presence via ffprobe.
+
+    Both video and audio streams are listed so callers can tell whether a canvas
+    carries an audio track. An empty dict means "unknown" (no ffprobe / parse
+    failure); callers should treat a missing ``hasAudio`` conservatively.
+    """
     ffprobe = ffprobe or shutil.which("ffprobe")
     if not ffprobe:
         return {}
@@ -143,10 +148,8 @@ def probe_video(path: Path, *, ffprobe: str | None = None) -> dict[str, Any]:
             ffprobe,
             "-v",
             "error",
-            "-select_streams",
-            "v:0",
             "-show_entries",
-            "stream=width,height,duration:format=duration",
+            "stream=codec_type,width,height,duration:format=duration",
             "-of",
             "json",
             str(path),
@@ -161,19 +164,16 @@ def probe_video(path: Path, *, ffprobe: str | None = None) -> dict[str, Any]:
         return {}
     if not isinstance(data, dict):
         return {}
-    streams = data.get("streams") or [{}]
-    stream = streams[0] if isinstance(streams, list) and streams else {}
+    streams = [s for s in data.get("streams") or [] if isinstance(s, dict)]
+    stream = next((s for s in streams if s.get("codec_type") == "video"), {})
     result: dict[str, Any] = {}
-    if isinstance(stream, dict):
-        try:
-            if stream.get("width") and stream.get("height"):
-                result["width"] = int(stream["width"])
-                result["height"] = int(stream["height"])
-        except (TypeError, ValueError):
-            pass
-    duration = None
-    if isinstance(stream, dict):
-        duration = stream.get("duration")
+    try:
+        if stream.get("width") and stream.get("height"):
+            result["width"] = int(stream["width"])
+            result["height"] = int(stream["height"])
+    except (TypeError, ValueError):
+        pass
+    duration = stream.get("duration")
     if duration is None and isinstance(data.get("format"), dict):
         duration = data["format"].get("duration")
     try:
@@ -181,6 +181,7 @@ def probe_video(path: Path, *, ffprobe: str | None = None) -> dict[str, Any]:
             result["durationS"] = round(float(duration), 3)
     except (TypeError, ValueError):
         pass
+    result["hasAudio"] = any(s.get("codec_type") == "audio" for s in streams)
     return result
 
 

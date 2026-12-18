@@ -337,6 +337,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ paths }),
     }),
+  saveInpaintMask: (png: string, session = "inpaint") =>
+    request<{ path: string; width: number; height: number; bytes: number }>("/api/inpaint/mask", {
+      method: "POST",
+      body: JSON.stringify({ session, png }),
+    }),
   mediaUrl: (path: string) => `/api/media/preview?path=${encodeURIComponent(path)}`,
 
   // -- jobs (M1-C) ------------------------------------------------------

@@ -14,6 +14,7 @@ export type Route =
   | { name: "tools" }
   | { name: "refmod" }
   | { name: "dub" }
+  | { name: "inpaint" }
   | { name: "storyboard"; id: string }
   | { name: "prompt-assistant" }
   /** 本地服务控制台（tela serve）。 */
@@ -34,6 +35,7 @@ export function parseHash(hash: string): Route {
     if (parts[1] === "prompt") return { name: "prompt-assistant" };
     if (parts[1] === "refmod") return { name: "refmod" };
     if (parts[1] === "dub") return { name: "dub" };
+    if (parts[1] === "inpaint") return { name: "inpaint" };
     return { name: "tools" };
   }
   if (parts[0] === "settings") return { name: "settings", tab: parts[1] || "general" };
@@ -52,6 +54,11 @@ export function queueHash(jobId = ""): string {
 /** Storyboard editor hash; `id` empty opens the most recent board. */
 export function storyboardHash(id = ""): string {
   return id ? `#/tools/storyboard/${id}` : "#/tools/storyboard";
+}
+
+/** Localized inpaint / FaceFix tool. */
+export function inpaintHash(): string {
+  return "#/tools/inpaint";
 }
 
 export function useRoute(): { route: Route; navigate: (hash: string) => void } {

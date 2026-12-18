@@ -89,7 +89,9 @@ export function DraftBar({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const drafts = draftsQuery.data?.drafts ?? [];
+  // 局部重绘 is edited on its own tool page, so an `inpaint` draft has no
+  // workbench form that could represent it; keep it out of the switch list.
+  const drafts = (draftsQuery.data?.drafts ?? []).filter((item) => item.mode !== "inpaint");
 
   return (
     <>

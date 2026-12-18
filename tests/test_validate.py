@@ -1647,3 +1647,127 @@ def test_prequantized_family_rejects_foreign_compute(
     )
     assert issue["level"] == "block"
     assert issue["fix"]["value"] == expected
+
+
+def test_inpaint_requires_existing_canvas_and_mask(tmp_path: Path) -> None:
+    canvas = tmp_path / "c.mp4"
+    mask = tmp_path / "m.png"
+    canvas.write_bytes(b"x")
+    mask.write_bytes(b"x")
+    spec = _spec({"mode": "inpaint", "inpaint": {"canvas": str(canvas), "mask": str(mask)}})
+    codes = _codes(validate_spec(spec))
+    assert not any(code.startswith("V34_") for code in codes), codes
+
+
+def test_inpaint_image_frames_blocked_for_unprepared_spec(tmp_path: Path) -> None:
+    canvas = tmp_path / "c.png"
+    mask = tmp_path / "m.png"
+    canvas.write_bytes(b"x")
+    mask.write_bytes(b"x")
+    # prepare_spec already collapses an image canvas to one frame, so the
+    # defensive rule must stay silent for normalized specs.
+    prepared = _spec(
+        {
+            "mode": "inpaint",
+            "inpaint": {"canvas": str(canvas), "mask": str(mask)},
+            "output": {"frames": 73},
+        }
+    )
+    assert prepared["output"]["frames"] == 1
+    assert "V34_INPAINT_IMAGE_FRAMES" not in _codes(validate_spec(prepared))
+
+    # A hand-written / legacy spec can bypass normalization and reach the engine.
+    raw = {
+        "mode": "inpaint",
+        "output": {"frames": 73},
+        "inpaint": {"canvas": str(canvas), "mask": str(mask)},
+    }
+    issue = _issue(validate_spec(raw), "V34_INPAINT_IMAGE_FRAMES")
+    assert issue["level"] == "block"
+    assert issue["field"] == "output.frames"
+    assert issue["message"] == "图片画布只能生成单帧"
+    assert issue["hint"] == "把帧数设为 1，或改用视频画布。"
+
+
+def test_inpaint_leftover_section_ignored_for_modes_without_flags(tmp_path: Path) -> None:
+    """dub / replay / refmod builders never emit --canvas/--mask, so don't block them."""
+    canvas = tmp_path / "c.png"
+    mask = tmp_path / "m.png"
+    canvas.write_bytes(b"x")
+    mask.write_bytes(b"x")
+    spec = {
+        "mode": "dub",
+        "inpaint": {"canvas": str(canvas), "mask": str(mask), "facefix": True},
+    }
+    prepared, _issues = prepare_spec(spec)
+    codes = _codes(validate_spec(prepared))
+    assert not any(code.startswith("V34_") for code in codes), codes
+
+
+def test_inpaint_missing_and_kind_rules(tmp_path: Path) -> None:
+    empty = _spec({"mode": "inpaint"})
+    codes = _codes(validate_spec(empty))
+    assert {"V34_INPAINT_CANVAS_REQUIRED", "V34_INPAINT_MASK_REQUIRED"} <= codes
+
+    missing = _spec(
+        {
+            "mode": "inpaint",
+            "inpaint": {"canvas": str(tmp_path / "missing.mp4"), "mask": str(tmp_path / "missing.png")},
+        }
+    )
+    codes = _codes(validate_spec(missing))
+    assert {"V34_INPAINT_CANVAS_MISSING", "V34_INPAINT_MASK_MISSING"} <= codes
+
+    wrong = _spec(
+        {
+            "mode": "inpaint",
+            "inpaint": {"canvas": str(tmp_path / "a.txt"), "mask": str(tmp_path / "m.jpg")},
+        }
+    )
+    issues = validate_spec(wrong)
+    assert _issue(issues, "V34_INPAINT_CANVAS_KIND")["field"] == "inpaint.canvas"
+    mask_kind = _issue(issues, "V34_INPAINT_MASK_KIND")
+    assert mask_kind["field"] == "inpaint.mask"
+    assert "PNG" in mask_kind["hint"]
+
+
+def test_facefix_conflicts_with_remake_and_keyframes(tmp_path: Path) -> None:
+    canvas = tmp_path / "c.mp4"
+    mask = tmp_path / "m.png"
+    canvas.write_bytes(b"x")
+    mask.write_bytes(b"x")
+    spec = _spec(
+        {
+            "mode": "inpaint",
+            "inpaint": {"canvas": str(canvas), "mask": str(mask), "facefix": True},
+            "viggle": {"remake": True, "pins": "0"},
+            "firstFrame": str(canvas),
+        }
+    )
+    issues = [item for item in validate_spec(spec) if item["code"] == "V34_INPAINT_CONFLICT"]
+    assert len(issues) == 3
+    assert all(item["field"] == "inpaint.facefix" for item in issues)
+    assert all(item["level"] == "block" for item in issues)
+
+
+def test_inpaint_conflicts_with_controlnet_and_spectral(tmp_path: Path) -> None:
+    canvas = tmp_path / "c.mp4"
+    mask = tmp_path / "m.png"
+    canvas.write_bytes(b"x")
+    mask.write_bytes(b"x")
+    spec = _spec(
+        {
+            "mode": "inpaint",
+            "inpaint": {"canvas": str(canvas), "mask": str(mask)},
+            "advanced": {"extraArgs": ["--controlnet", "x.safetensors", "--spectral=on"]},
+        }
+    )
+    issues = [item for item in validate_spec(spec) if item["code"] == "V34_INPAINT_CONFLICT"]
+    assert len(issues) == 2
+    assert all(item["field"] == "advanced.extraArgs" for item in issues)
+
+
+def test_non_inpaint_mode_canvas_kind_still_checked(tmp_path: Path) -> None:
+    """A leftover inpaint.canvas on t2v is still argv-bound, so keep the type check."""
+    spec = _spec({"mode": "t2v", "inpaint": {"canvas": str(tmp_path / "a.txt")}})
+    assert "V34_INPAINT_CANVAS_KIND" in _codes(validate_spec(spec))

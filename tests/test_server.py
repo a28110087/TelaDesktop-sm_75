@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import time
 import zipfile
@@ -12,6 +13,7 @@ from app import server as server_module
 from app.config import SettingsStore
 from app.engine import EngineManager
 from app.events import EventBus
+from app.inpaint import MAX_MASK_BYTES
 from app.server import AppContext, create_app
 from app.services import EngineService
 from tests.conftest import make_engine_zip
@@ -1227,4 +1229,61 @@ def test_refmod_batch_create_and_import(app_env, tmp_path: Path) -> None:
     rejected = client.post("/api/refmods/import", json={"paths": [str(invalid)]})
     assert rejected.status_code == 400
     assert rejected.json()["error"]["code"] == "REFMOD_INVALID"
+
+
+_PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+)
+
+
+def test_inpaint_mask_endpoint_requires_session_and_roundtrips(app_env) -> None:
+    client, _ctx, _tmp = app_env
+    body = {"session": "inpaint", "png": base64.b64encode(_PNG_1X1).decode()}
+    assert client.post("/api/inpaint/mask", json=body).status_code == 403
+
+    client.get("/")
+    response = client.post("/api/inpaint/mask", json=body)
+    assert response.status_code == 200
+    data = response.json()
+    assert Path(data["path"]).is_file()
+    assert (data["width"], data["height"]) == (1, 1)
+    assert client.get("/api/media/preview", params={"path": data["path"]}).status_code == 200
+
+    bad_b64 = client.post("/api/inpaint/mask", json={"session": "inpaint", "png": "not base64!"})
+    assert bad_b64.status_code == 400
+    bad_png = client.post(
+        "/api/inpaint/mask",
+        json={"session": "inpaint", "png": base64.b64encode(b"not a png").decode()},
+    )
+    assert bad_png.status_code == 400
+    bad_session = client.post(
+        "/api/inpaint/mask",
+        json={"session": "../x", "png": base64.b64encode(_PNG_1X1).decode()},
+    )
+    assert bad_session.status_code == 400
+
+
+def test_inpaint_mask_endpoint_rejects_oversized_base64_before_decode(app_env) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    response = client.post(
+        "/api/inpaint/mask",
+        json={
+            "session": "inpaint",
+            "png": "A" * (MAX_MASK_BYTES * 4 // 3 + 8),
+        },
+    )
+    assert response.status_code == 413
+    assert response.json()["error"]["message"] == "遮罩 PNG 超过 32 MiB 上限"
+
+
+def test_inpaint_mask_endpoint_rejects_large_png(app_env, monkeypatch) -> None:
+    client, _ctx, _tmp = app_env
+    client.get("/")
+    monkeypatch.setattr("app.inpaint.MAX_MASK_BYTES", 16)
+    response = client.post(
+        "/api/inpaint/mask",
+        json={"session": "inpaint", "png": base64.b64encode(_PNG_1X1).decode()},
+    )
+    assert response.status_code == 413
 

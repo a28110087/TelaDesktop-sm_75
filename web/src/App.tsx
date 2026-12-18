@@ -24,6 +24,7 @@ import { PresetsPage } from "./pages/Presets";
 import { ToolsPage } from "./pages/Tools";
 import { RefModPage } from "./pages/RefMod";
 import { DubPage } from "./pages/Dub";
+import { InpaintPage } from "./pages/Inpaint";
 import { StoryboardPage } from "./pages/Storyboard";
 import { PromptAssistantPage } from "./pages/PromptAssistant";
 
@@ -218,6 +219,8 @@ export default function App() {
         return <RefModPage onNavigate={navigate} />;
       case "dub":
         return <DubPage onNavigate={navigate} />;
+      case "inpaint":
+        return <InpaintPage onNavigate={navigate} />;
       case "storyboard":
         return <StoryboardPage key={route.id} initialId={route.id} onNavigate={navigate} />;
       case "prompt-assistant":

@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .inpaint import INPAINT_DEFAULTS, canvas_is_image
 from .refmods import DTYPES as REFMOD_DTYPES
 from .refmods import MAX_CONCEPT as MAX_REFMOD_CONCEPT
 from .refmods import MAX_DESCRIPTION as MAX_REFMOD_DESCRIPTION
@@ -356,6 +357,31 @@ def _as_float(value: Any, default: float) -> float:
     return result if math.isfinite(result) else default
 
 
+def _as_bool(value: Any, default: bool) -> bool:
+    return value if isinstance(value, bool) else default
+
+
+def _normalize_inpaint(raw: Any) -> dict[str, Any]:
+    data = _as_dict(raw)
+    denoise = min(1.0, max(0.01, _as_float(data.get("denoise"), 1.0)))
+    diffusion = _as_str(data.get("diffDiffusion"), "auto").strip().lower()
+    if diffusion not in {"auto", "on", "off"}:
+        diffusion = "auto"
+    grow = max(0, min(_as_int(data.get("grow"), 0), 4096))
+    feather = max(0, min(_as_int(data.get("feather"), 0), 4096))
+    return {
+        "canvas": _as_str(data.get("canvas"), "").strip(),
+        "mask": _as_str(data.get("mask"), "").strip(),
+        "invert": _as_bool(data.get("invert"), False),
+        "grow": grow,
+        "feather": feather,
+        "denoise": denoise,
+        "diffDiffusion": diffusion,
+        "facefix": _as_bool(data.get("facefix"), False),
+        "followCanvas": _as_bool(data.get("followCanvas"), True),
+    }
+
+
 def snap_frames(value: Any) -> int:
     frames = _as_int(value, FRAME_BASE)
     if frames <= 1:
@@ -643,6 +669,12 @@ def default_spec(mode: str = DEFAULT_MODE) -> dict[str, Any]:
         # useful default, matching the other video modes. Existing boards keep
         # their saved ``audio.mode`` (``none`` / ``forced`` included).
         spec["audio"] = {"mode": "generate", "path": ""}
+    elif mode == "inpaint":
+        spec["output"].update({"frames": 73, "durationS": 3})
+        spec["sampling"].update({"sampler": "euler", "steps": 25, "cfg": 1.0, "shift": "6/3"})
+        spec["audio"] = {"mode": "none", "path": ""}
+        spec["quant"] = {"dit": "w4a8"}
+        spec["inpaint"] = dict(INPAINT_DEFAULTS)
     elif mode == "refmod":
         # A RefMod is a single encoded artefact, not a clip: frames/duration on
         # ``output`` are irrelevant. ``refmod.frames`` is the number of frames
@@ -876,6 +908,14 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     # What the caller actually sent decides which representation wins; the mode
     # defaults must never override an explicit size/frames from an old draft.
     raw_out = _as_dict(raw.get("output"))
+    # Normalize the typed inpaint section before the output block: an image canvas
+    # always renders a single frame, whether or not it follows the canvas
+    # geometry. The real engine rejects anything else ("canvas has 1 frames, 73
+    # needed"), so ``followCanvas: false`` must not smuggle a video frame count
+    # through. Doing this before frame snapping also avoids a misleading
+    # "100 → 107" grid notice for a value that is immediately replaced by 1.
+    input_inpaint = _normalize_inpaint(spec.get("inpaint")) if mode == "inpaint" else None
+    inpaint_single_frame = bool(input_inpaint and canvas_is_image(input_inpaint["canvas"]))
     geometry = ("aspect" in raw_out) or ("megapixels" in raw_out)
     # A *complete* legacy size (explicit WxH, or a size expression) wins over the
     # mode defaults; a lone width or height is ignored instead of producing a
@@ -903,8 +943,8 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     default_frames = _as_int(default_out.get("frames"), 73)
     frames = _as_int(out.get("frames"), default_frames)
     frames = min(max(frames, 0), MAX_FRAMES)
-    fixed_frames = 1 if mode in IMAGE_MODES else snap_frames(frames)
-    if fixed_frames != frames:
+    fixed_frames = 1 if (mode in IMAGE_MODES or inpaint_single_frame) else snap_frames(frames)
+    if fixed_frames != frames and not inpaint_single_frame:
         issues.append(
             make_issue(
                 "V03_FRAMES_GRID",
@@ -1093,7 +1133,16 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         "path": _as_str(audio.get("path"), _as_str(defaults["audio"].get("path"), "")),
     }
 
-    spec["inpaint"] = _as_dict(spec.get("inpaint"))
+    if mode == "inpaint":
+        assert input_inpaint is not None
+        spec["inpaint"] = input_inpaint
+        if inpaint_single_frame:
+            spec["output"]["frames"] = 1
+            spec["output"].pop("durationS", None)
+    else:
+        # Other modes keep the old passthrough (the workbench has no editor for
+        # it, and the adversarial-input regression asserts values stay JSON-safe).
+        spec["inpaint"] = _as_dict(spec.get("inpaint"))
     default_storyboard = defaults["storyboard"]
     storyboard = _as_dict(spec.get("storyboard"))
     shots, shot_issues = _normalize_storyboard_shots(storyboard.get("shots"))

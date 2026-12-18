@@ -709,6 +709,18 @@ export interface PromptLibraryEnvelope {
 }
 
 
+export interface InpaintSpec {
+  canvas: string;
+  mask: string;
+  invert: boolean;
+  grow: number;
+  feather: number;
+  denoise: number;
+  diffDiffusion: "auto" | "on" | "off";
+  facefix: boolean;
+  followCanvas: boolean;
+}
+
 export interface Spec {
   specVersion: number;
   mode: string;
@@ -782,7 +794,8 @@ export interface Spec {
   accel: Record<string, unknown>;
   memory: Record<string, unknown>;
   audio: { mode: AudioMode; path: string };
-  inpaint: Record<string, unknown>;
+  /** Other modes still return `{}`, so every field is optional here. */
+  inpaint: Partial<InpaintSpec>;
   refmod: RefModBuild;
   storyboard: { source: string; filePath: string; shots: StoryboardShot[] };
   /** Hidden replay mode: the source file whose embedded RenderSpec is loaded. */
@@ -1102,6 +1115,8 @@ export interface AssetProbe {
   width: number | null;
   height: number | null;
   durationS: number | null;
+  /** 视频是否有音轨；缺省表示未知（ffprobe 不可用），调用方应按无音轨保守处理。 */
+  hasAudio?: boolean;
   error: string;
 }
 

@@ -16,10 +16,14 @@ import { Spinner } from "../ui";
 // other build fields, and the workbench has no editor for them. The dedicated
 // wizard lives at `#/tools/refmod`; adding the card back would only produce a
 // blocked submit.
+//
+// `inpaint` is absent for the same reason: it needs a canvas/mask editor (large
+// preview, frame grabbing, mask overlay, before/after compare) that the
+// two-column workbench cannot host. It lives at `#/tools/inpaint`.
 const GROUPS: { title: string; ids: string[] }[] = [
   { title: "核心模式", ids: ["t2v", "i2v", "fl2va-keyframes", "ref2va-multi", "image-16mp", "image-4-8mp"] },
   { title: "扩展视频", ids: ["ref2va-swap", "long-video", "pih3-fast"] },
-  { title: "专业工具", ids: ["inpaint", "viggle-remake", "quantize"] },
+  { title: "专业工具", ids: ["viggle-remake", "quantize"] },
 ];
 
 export function ModePicker({

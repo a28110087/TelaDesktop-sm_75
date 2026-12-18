@@ -31,6 +31,8 @@ export function PromptEditor({
   onChange,
   notice = null,
   windowPlan = null,
+  getLatestSpec,
+  showOptimize = true,
 }: {
   spec: Spec;
   onChange: (spec: Spec) => void;
@@ -38,6 +40,17 @@ export function PromptEditor({
   notice?: SpecIssue | null;
   /** 后端算好的窗口规划；没有开窗时为 null。 */
   windowPlan?: WindowPlan | null;
+  /**
+   * Fresh read of the live spec while an edit is being emitted. The workbench
+   * leaves this unset (it owns the global store); standalone pages pass their
+   * own ref so typing here cannot resurrect another page's spec.
+   */
+  getLatestSpec?: () => Spec | undefined;
+  /**
+   * Hide the 「AI 优化」 entry for modes the prompt assistant does not accept
+   * (currently `inpaint`). The library / skeleton / text editing stay available.
+   */
+  showOptimize?: boolean;
 }) {
   const [mode, setMode] = useState<Mode>("text");
   const [showNegative, setShowNegative] = useState(false);
@@ -70,7 +83,8 @@ export function PromptEditor({
 
   // Edit against the live spec, not this render's snapshot: a section edit while
   // a validation response is being adopted would otherwise resurrect old text.
-  const latestSpec = () => useWorkbench.getState().spec ?? spec;
+  // Standalone pages pass their own reader; the workbench keeps the store.
+  const latestSpec = () => getLatestSpec?.() ?? useWorkbench.getState().spec ?? spec;
 
   const setText = (value: string) => {
     const base = latestSpec();
@@ -159,9 +173,11 @@ export function PromptEditor({
           )}
         </div>
         <span className="spacer" />
-        <Button variant="secondary" size="sm" icon={<Sparkles size={13} />} onClick={() => setOptimizeOpen(true)}>
-          AI 优化
-        </Button>
+        {showOptimize && (
+          <Button variant="secondary" size="sm" icon={<Sparkles size={13} />} onClick={() => setOptimizeOpen(true)}>
+            AI 优化
+          </Button>
+        )}
         <Button variant="ghost" size="sm" icon={<BookMarked size={13} />} onClick={() => setLibraryOpen(true)}>
           提示词库
         </Button>
@@ -355,19 +371,21 @@ export function PromptEditor({
         currentText={text}
         onInsert={insertSnippet}
       />
-      <PromptOptimizeDialog
-        open={optimizeOpen}
-        spec={spec}
-        onClose={() => setOptimizeOpen(false)}
-        onApply={(text) => {
-          setText(text);
-          setOptimizeOpen(false);
-        }}
-        onOpenTool={() => {
-          setOptimizeOpen(false);
-          window.location.hash = "#/tools/prompt";
-        }}
-      />
+      {showOptimize && (
+        <PromptOptimizeDialog
+          open={optimizeOpen}
+          spec={spec}
+          onClose={() => setOptimizeOpen(false)}
+          onApply={(text) => {
+            setText(text);
+            setOptimizeOpen(false);
+          }}
+          onOpenTool={() => {
+            setOptimizeOpen(false);
+            window.location.hash = "#/tools/prompt";
+          }}
+        />
+      )}
     </>
   );
 }

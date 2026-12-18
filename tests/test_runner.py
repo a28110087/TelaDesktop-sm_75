@@ -503,7 +503,8 @@ def test_rejects_blocking_spec(tmp_path: Path, fake_engine: Path) -> None:
     # spec alone (no hardware / model context needed).
     context = ValidationContext()
     prepared, _ = prepare_spec(_spec(tmp_path, mode="inpaint", inpaint={"mask": "mask.png"}))
-    assert prepared["inpaint"] == {"mask": "mask.png"}, prepared["inpaint"]
+    assert prepared["inpaint"]["mask"] == "mask.png", prepared["inpaint"]
+    assert prepared["inpaint"]["canvas"] == ""
 
     runner, _store, events, _out = _runner(tmp_path, fake_engine, validation_context=context)
     # Guard the premise: the validator itself must block this spec.

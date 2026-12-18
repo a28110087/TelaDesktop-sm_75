@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .spec import MAX_SEED, infer_kind, is_valid_frames, make_issue
+from .inpaint import canvas_is_image, canvas_is_video, follows_canvas
 from .refmods import clean_name as refmod_name
 from .refmods import target_path as refmod_target_path
 from .substitute import DEFAULT_NAME_TEMPLATE, safe_output_name, substitute
@@ -189,14 +190,12 @@ def format_mask(inpaint: dict[str, Any]) -> str:
     modifiers: list[str] = []
     if inpaint.get("invert"):
         modifiers.append("invert")
-    if inpaint.get("grow") is not None:
-        grow = _safe_int(inpaint.get("grow"))
-        if grow is not None:
-            modifiers.append(f"grow={grow}")
-    if inpaint.get("feather") is not None:
-        feather = _safe_int(inpaint.get("feather"))
-        if feather is not None:
-            modifiers.append(f"feather={feather}")
+    grow = _safe_int(inpaint.get("grow"))
+    if grow is not None and grow > 0:
+        modifiers.append(f"grow={grow}")
+    feather = _safe_int(inpaint.get("feather"))
+    if feather is not None and feather > 0:
+        modifiers.append(f"feather={feather}")
     return mask + "".join(f":{modifier}" for modifier in modifiers)
 
 
@@ -260,6 +259,12 @@ def default_output_path(spec: dict[str, Any], *, fallback_dir: str | Path | None
         fmt = str(out.get("format") or "mp4").lower()
         if fmt in {"mp4", "wav", "flac", "mp3"}:
             suffix = f".{fmt}"
+    if str(spec.get("mode") or "") == "inpaint" and follows_canvas(spec):
+        canvas = str((spec.get("inpaint") or {}).get("canvas") or "")
+        if canvas_is_image(canvas):
+            suffix = ".png"
+        elif canvas_is_video(canvas):
+            suffix = ".mp4"
     explicit = str(out.get("name") or "").strip()
     if explicit:
         try:
@@ -360,8 +365,12 @@ def _render_argv(
         inpaint = spec.get("inpaint") or {}
         _add(argv, "--canvas", inpaint.get("canvas"))
         _add(argv, "--mask", format_mask(inpaint))
-        _add(argv, "--denoise", inpaint.get("denoise"))
-        _add(argv, "--diff-diffusion", inpaint.get("diffDiffusion"))
+        denoise = _safe_float(inpaint.get("denoise"))
+        if denoise is not None and 0 < denoise < 1.0:
+            _add(argv, "--denoise", denoise)
+        diffusion = str(inpaint.get("diffDiffusion") or "auto").strip().lower()
+        if diffusion in {"on", "off"}:
+            _add(argv, "--diff-diffusion", diffusion)
         if inpaint.get("facefix"):
             argv.append("--facefix")
 
@@ -452,14 +461,20 @@ def _render_argv(
             argv.extend(["-o", output_path])
         return argv
     follow_source = spec.get("extendFollowSource") is True and bool(spec.get("extend"))
-    if not follow_source:
+    follow_canvas = follows_canvas(spec)
+    if not follow_source and not follow_canvas:
         width = int(out.get("width") or 0)
         height = int(out.get("height") or 0)
         if width > 0 and height > 0:
             argv.extend(["--width", str(width), "--height", str(height)])
         else:
             _add(argv, "--size", out.get("size"))
-    _add(argv, "--frames", out.get("frames"))
+    if follow_canvas:
+        canvas = str((spec.get("inpaint") or {}).get("canvas") or "")
+        if canvas_is_image(canvas):
+            _add(argv, "--frames", 1)
+    else:
+        _add(argv, "--frames", out.get("frames"))
     _add(argv, "--seed", out.get("seed"))
     _add(argv, "--crf", out.get("crf"))
     _add(argv, "--pix-fmt", out.get("pixFmt"))

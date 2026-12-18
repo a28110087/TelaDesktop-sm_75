@@ -9,11 +9,11 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解
 
 目前已接通的 CLI 能力是 `render`（含 `render --shots` 的故事板整板渲染）、`refmod`、`doctor`
 与 `serve`（本地服务控制台）。`quantize` 还没有 GUI（Spec 层能生成合法 argv）。工具页
-`#/tools` 有故事板编辑器、提示词助手与 RefMod 构建器（含批量创建 / 外部导入），工作台提示词卡片
-有可搜索的片段库，配音页有按 `--dub` 规范改写现有描述的 AI 优化；服务页 `#/serve` 可启动 / 停止
-`tela serve`、查看 `/health`、释放显存并浏览端点。
+`#/tools` 有故事板编辑器、提示词助手、RefMod 构建器（含批量创建 / 外部导入）与局部重绘 / FaceFix，
+工作台提示词卡片有可搜索的片段库，配音页有按 `--dub` 规范改写现有描述的 AI 优化；服务页 `#/serve`
+可启动 / 停止 `tela serve`、查看 `/health`、释放显存并浏览端点。
 
-- 当前版本：`0.12.2`（0.10.0 交付提示词库 C07 / RefMod F05；0.10.1 补任务详情采样预览并居中；0.10.2 新增素材槽「从作品库选」与提示词助手「素材理解」；0.11.0 把受管引擎升级到 tela 0.5.22，并一并交付引擎适配复核修复、故事板串接、`:prompt`、RenderSpec 复现/回放、guidance/slg/dial、`--extend` 续写与 `--dub` 配音；0.12.0 接入 tela 0.5.20+ 的 SelfLift 两段式 `--latent-upscaler`，新增规则 33 `V33`；0.12.1 把任务详情采样预览升级为 tela 0.5.22 的 TAEH3 实时预览，支持 ANSI / Kitty 双通道与可下载解码器，同版本重打包修复 SOCKS / 无 scheme 代理导致的下载失败；0.12.2 支持 tela 0.5.21+ 直接加载未剪枝 Comfy-Org H3 检查点，含布局探测、引擎版本门、`quant.dit` 自动对齐与入队前拦截，并在同版本重打包中补 `--dub` 配音提示词规范与配音页 AI 优化）
+- 当前版本：`0.13.0`（0.10.0 交付提示词库 C07 / RefMod F05；0.10.1 补任务详情采样预览并居中；0.10.2 新增素材槽「从作品库选」与提示词助手「素材理解」；0.11.0 把受管引擎升级到 tela 0.5.22，并一并交付引擎适配复核修复、故事板串接、`:prompt`、RenderSpec 复现/回放、guidance/slg/dial、`--extend` 续写与 `--dub` 配音；0.12.0 接入 tela 0.5.20+ 的 SelfLift 两段式 `--latent-upscaler`，新增规则 33 `V33`；0.12.1 把任务详情采样预览升级为 tela 0.5.22 的 TAEH3 实时预览，支持 ANSI / Kitty 双通道与可下载解码器，同版本重打包修复 SOCKS / 无 scheme 代理导致的下载失败；0.12.2 支持 tela 0.5.21+ 直接加载未剪枝 Comfy-Org H3 检查点，含布局探测、引擎版本门、`quant.dit` 自动对齐与入队前拦截，并在同版本重打包中补 `--dub` 配音提示词规范与配音页 AI 优化；0.13.0 交付局部重绘 / FaceFix：`#/tools/inpaint` 独立工具页、`app/inpaint.py`、规则 34 `V34` 与 `POST /api/inpaint/mask`，`inpaint` 退出工作台模式选择器）
 - 平台：Windows 10/11 x64（仅 NVIDIA RTX 30/40/50 系，`sm_86` / `sm_89` / `sm_120` / `sm_121`）
 - 形态：单实例桌面进程，WebView2 窗口 + 本地 FastAPI，SPA 与 API 同源
 
@@ -100,7 +100,7 @@ python -m pytest -q
 - **引擎**：安装 / 升级 / 单备份回滚 / 删除保护 / 外部只读；zip 路径穿越、绝对路径、
   符号链接拒绝；缓存复用、失败保留缓存、移动锁重试。
 - **基础设施**：设置深合并、API 鉴权、bootstrap 形状、诊断 zip、SPA 托管、SSE 重放。
-- **Spec 与校验**：归一化与恶意输入防护、模型扫描、命令构建与预览、33 条校验规则。
+- **Spec 与校验**：归一化与恶意输入防护、模型扫描、命令构建与预览、34 条校验规则。
 - **工作台**：草稿存储（id 校验、体积上限、损坏容忍、往返）、媒体探测（PNG/JPEG/GIF/BMP
   头解析）、预览白名单（允许根、原生选择记忆、跨根拒绝、草稿引用回灌）。
 - **任务**：进度解析（不伪造、不越界）、失败诊断（15 类映射 + 未知回退 + 取消退出码）、
@@ -177,7 +177,7 @@ app/                 FastAPI 后端、引擎管理、任务运行器、窗口/�
   main.py            入口：参数、单实例、启动 uvicorn、WebView2 窗口
   server.py          FastAPI 工厂、鉴权中间件、REST、SSE、SPA、诊断 zip
   spec.py            模式元数据、默认值、归一化与自动吸附
-  validate.py        33 条硬约束规则（含 SelfLift V33）、Issue 分级与修复建议
+  validate.py        34 条硬约束规则（含故事板 V30 / RefMod V31 / V32 / SelfLift V33 / 局部重绘 V34）、Issue 分级与修复建议
   command.py         Spec → tela argv、命令预览与 .ps1/.bat 格式化
   models.py          模型根扫描、角色分组、精度推断、缺失检测
   manifest.py        模型下载清单（resources/models/manifest.json）解析、URL 与推荐包
@@ -216,9 +216,10 @@ main.py              PyInstaller 入口（窗口版异常落盘）
 | `#/library`、`#/library/<itemId>` | 作品库 |
 | `#/assets`、`#/assets/downloads` | 模型资产（后者展开下载中心） |
 | `#/presets` | 配方库 |
-| `#/tools` | 工具页（故事板、提示词助手、RefMod 可用；局部重绘是禁用占位） |
+| `#/tools` | 工具页（故事板、提示词助手、RefMod、局部重绘均可用） |
 | `#/tools/storyboard`、`#/tools/storyboard/<id>` | 故事板编辑器（新建 / 打开指定故事板） |
 | `#/tools/refmod` | RefMod 构建向导（三步 + 已有列表 + 预检） |
+| `#/tools/inpaint` | 局部重绘 / FaceFix（画布 / 遮罩 / 参数 / 结果对比） |
 | `#/tools/prompt` | 提示词助手全页 |
 | `#/settings`、`#/settings/<tab>` | 设置（`general` / `paths` / `engine` / `appearance` / `diagnostics` / `about`） |
 | `#/serve` | `tela serve` 控制台：启停 / `/health` 状态 / 释放显存 / 端点表 / 局域网开关 |
@@ -322,12 +323,12 @@ DiT 支持两种格式：剪枝检查点（含 `adaln_t_table`），以及 tela 
 
 | 状态 | 功能 |
 | --- | --- |
-| ✅ | 14 种模式分「核心模式 / 扩展视频 / 专业工具」三组，新建时默认选中**多参考生视频**，切换套用推荐默认值（故事板与 RefMod 有各自的整页编辑器，不在工作台卡片里） |
+| ✅ | Spec 共 14 种模式；工作台 11 张卡片分「核心模式 / 扩展视频 / 专业工具」三组，新建时默认选中**多参考生视频**，切换套用推荐默认值（故事板、RefMod 与局部重绘有各自的整页编辑器，不在工作台卡片里） |
 | ✅ | 素材槽：图片 / 视频 / 音频（原生选择对话框，或「从作品库选」已有作品），顺序即 `<Picture N>`，尺寸修饰，上下排序 |
 | ✅ | 六段式提示词分区编辑与纯文本双向同步、台词标签计数、引用一致性检查 |
 | ✅ | 参数面板：checkpoint / LoRA / 采样 / 输出 / 分部件精度 / 加速与显存 / 专家模式 |
 | ✅ | 帧数网格吸附、尺寸 32 倍数强制，输入时给预览提示，权威值来自后端 |
-| ✅ | 33 条硬约束分级校验、定位到控件、一键修复 |
+| ✅ | 34 条硬约束分级校验、定位到控件、一键修复 |
 | ✅ | 命令预览（argv / 展示串 / PowerShell / 批处理）与 `.ps1` / `.bat` 导出 |
 | ✅ | 草稿自动保存（1.2 秒防抖）、另存为、删除 |
 | ✅ | 显存与耗时预估，随帧数 / 步数 / 分辨率 / 精度单调变化并分级 |
@@ -344,7 +345,7 @@ DiT 支持两种格式：剪枝检查点（含 `adaln_t_table`），以及 tela 
 | ✅ | 运行时依赖：首次向导与设置页检测 llama.cpp / FFmpeg，全局已装直接复用，未装可一键安装到应用目录 |
 | ✅ | RefMod：`#/tools/refmod` 三步构建向导（参考 → 概念/保留度 → 预检），已有列表支持重命名 / 回收站 / 定位；生成页可挂载多个 RefMod（strength / copies） |
 | ✅ | RefMod 批量创建（一图一任务，最多 50）与外部 `.safetensors` 导入（校验 `refmod_meta`，同名可覆盖） |
-| 🚧 | 局部重绘 / FaceFix 的遮罩可视化（Spec 与 argv 已支持） |
+| ✅ | 局部重绘 / FaceFix（`#/tools/inpaint`）：图片 / 视频画布（跟随画布几何）、遮罩导入与 `invert/grow/feather`、`denoise` / `diff-diffusion`、FaceFix、原音轨保留、结果对比；规则 `V34`。**未做**：H04 画刷、逐帧视频遮罩、latent 画布 UI |
 | 🚧 | 独立示例工程、跨盘 RefMod 移动 / 批量删除 |
 | 🚧 | 长视频分窗与故事板逐镜的批量提示词生成（后置） |
 
@@ -458,8 +459,8 @@ Tela Desktop 是一个仍在快速成型的个人项目，欢迎任何人参与�
   欢迎用真实的大文件验证极端网络下的续传。
 - **本地 LLM 提示词助手**（已交付 `0.7.0`）：集成 llama.cpp，做提示词优化 / 扩写；
   与渲染任务互斥（渲染前卸载本地模型，`LLM_RENDER_BUSY`）。
-- **专业工具页**：故事板编辑器、提示词助手与 RefMod 构建器都已交付（`#/tools`）；
-  局部重绘 / FaceFix 遮罩还没做，工具页里是标着「后续」的灰色卡片。
+- **专业工具页**：故事板编辑器、提示词助手、RefMod 构建器与局部重绘 / FaceFix 都已交付（`#/tools`）；
+  H04 画刷绘制（在画布上直接涂遮罩）与逐帧视频遮罩仍未做。
   量化向导最终也落在工具页，但按平台化（`design.md` M6）排期，不随创作增强一起做。
 - **真实引擎下的边界情况**：不同驱动版本、长视频、超大分辨率、显存不足的失败路径。
 

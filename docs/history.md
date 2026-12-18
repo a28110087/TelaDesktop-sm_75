@@ -16,6 +16,59 @@
 
 ---
 
+## 0.13.0 局部重绘 / FaceFix（2026-12-18）
+
+> `0.12.2` → `0.13.0`：把此前只有 Spec / argv 的局部重绘做成可用工具。新增独立页
+> `#/tools/inpaint`，`inpaint` 退出工作台模式选择器；后端新增规则 34 与遮罩上传端点。
+> 真机校准使用 tela 0.5.22 + RTX 5090 + INT4 checkpoint，结论见
+> [`docs/superpowers/specs/2026-12-18-inpaint-facefix-design.md`](superpowers/specs/2026-12-18-inpaint-facefix-design.md)
+> 附录 A.1。版本号在 `app/__init__.py` / `web/package.json` / `build.ps1` 默认值 /
+> `installer/installer.nsi` 四处均为 `0.13.0`。
+
+### 交付
+
+| 文件 | 改动 |
+| --- | --- |
+| `app/inpaint.py` | **新增**：`INPAINT_DEFAULTS`、画布 / 遮罩后缀集合、`follows_canvas()`、`png_dimensions()` / `png_size()`、`save_mask_png()`（唯一文件名、`O_CREAT\|O_EXCL`、不覆盖、`InpaintError` / `InpaintTooLarge`） |
+| `app/spec.py` | 为 `mode="inpaint"` 归一化 `inpaint`（`followCanvas` 默认 `true`，图片画布强制 `frames=1`）；其它模式透传 |
+| `app/command.py` | 输出 `--canvas` / `--mask[:invert][:grow=N][:feather=N]` / `--denoise`（仅 `<1`）/ `--diff-diffusion`（仅 `on` / `off`）/ `--facefix`；`followCanvas` 时省略 `--size` / `--width` / `--height` / `--frames`（图片画布发 `--frames 1`）；输出后缀按画布类型 |
+| `app/validate.py` | 规则 34：`V34_INPAINT_CANVAS_REQUIRED` / `V34_INPAINT_CANVAS_MISSING` / `V34_INPAINT_CANVAS_KIND` / `V34_INPAINT_MASK_REQUIRED` / `V34_INPAINT_MASK_MISSING` / `V34_INPAINT_MASK_KIND` / `V34_INPAINT_CONFLICT` / `V34_INPAINT_IMAGE_FRAMES`（图片画布只能单帧） |
+| `app/server.py` | **新增** `POST /api/inpaint/mask`：base64 PNG → `{path,width,height,bytes}`；非法 base64 / PNG / session 400，>32 MiB 413 |
+| `app/media.py` | `probe_video` 返回 `hasAudio`（静音画布不能 `--audio <canvas>`） |
+| 前端 | `web/src/pages/Inpaint.tsx`（`#/tools/inpaint`）+ `web/src/components/inpaint/`（`InpaintCanvas` / `MaskControls` / `BeforeAfterCompare`）+ `web/src/lib/mask.ts`（灰度 PNG 归一化、`grow` / `feather` 预览）；Tools 卡片启用；`inpaint` 从模式选择器移除，草稿条过滤、Generate 显示迁移提示；`AssetProbe.hasAudio` |
+| 文档 | `docs/usage.md` 新增「局部重绘 / FaceFix」；`docs/api.md` 端点表与 §5.2；`features.md` H 节、C01、规则 34；`design.md` §6.6.1 `followCanvas` 与工具页 / 里程碑现状；`README.md` 路由 / 功能 / 已知限制；`AGENTS.md` §1 / §3 / §9 |
+| `tests/` | 局部重绘遮罩保存、规则 34 各分支、命令构建与 `/api/inpaint/mask`（全量 **1165 passed**） |
+
+### 校准摘要（附录 A.1）
+
+- `--canvas` + `--mask` 对图片与视频都可出片；白 = 编辑、黑 = 保留、灰 = 羽化；
+  **alpha 被忽略，按 RGB 亮度**取值。
+- 视频省略 `--size` / `--frames` 继承画布帧数，几何按 32 对齐（320×240 → 320×256）；
+  显式 `--size` 必须是 32 的倍数。图片画布需要 `--frames 1`（应用自动补）。
+- `--facefix` 取所有帧遮罩并集 bbox，裁剪放大后贴回（实测 `crop=256x256 render=512x512`），
+  需 `--size` 或至少 0.26 MP。
+- 保留原音轨 = `--audio <canvas>`；无音轨画布会报 `has no audio`，应用默认 `none`。
+  省略 `--audio` 会生成新音轨，「不保留」必须显式 `none`。
+- FaceFix 与 `--remake` / 首帧 / 尾帧 / `--pins` 冲突；`--canvas` / `--mask` / `--facefix`
+  与 `--controlnet` / `--spectral` 冲突。
+- 中文 canvas / mask / 输出目录在 0.5.22 上实测可用；`pathalias` 仍保留兜底。
+
+### 验证
+
+- `pytest` **1165 passed**；`tsc --noEmit` 通过。
+- **未运行 `pnpm build` / `build.ps1`**（本环境沙箱限制子进程 spawn），因此
+  **应用目录与安装包未构建、打包未验证**，不要引用 `0.13.0` 的产物路径或校验和。
+- 未做真实 GUI 的完整点击走查：校准通过 CLI 直接调用引擎完成，页面交互只有类型检查与后端用例覆盖。
+- `build.ps1` 与 `installer/installer.nsi` 的 UTF-8 BOM 已按字节检查（`EF BB BF`）。
+
+### 已知限制
+
+- H04 画刷绘制未做，只能导入现成遮罩；逐帧视频遮罩绘制、latent `.safetensors` 画布 UI 也没有。
+- 中文路径的导出脚本（`.ps1` / `.bat`）仍不带别名层，应用外直接跑 tela 可能失败。
+- 未在真实 GUI 中做完整点击流程与结果对比观感验证。
+
+---
+
 ## 0.12.2 补充：配音提示词规范与 AI 优化（2026-12-17，重打包）
 
 > 仍发布 **`0.12.2`**（不另起版本，与 `0.12.1 重打包` 同例）：`#/tools/dub` 此前只有一句

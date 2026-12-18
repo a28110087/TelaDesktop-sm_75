@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .command import base_output_size, build_args, normalize_shots, storyboard_supports_chain
+from .inpaint import CANVAS_SUFFIXES, MASK_SUFFIXES, canvas_is_image
 from .models import (
     DIT_LAYOUT_PRUNED,
     DIT_LAYOUT_UNPRUNED,
@@ -204,6 +205,7 @@ def validate_spec(
     _rule_output_kind(spec, ctx, issues)
     _rule_firstlast_refs(spec, ctx, issues)
     _rule_mask_canvas(spec, ctx, issues)
+    _rule_inpaint(spec, ctx, issues)
     _rule_pins(spec, ctx, issues)
     _rule_negative_cfg(spec, ctx, issues)
     _rule_lora_precision(spec, ctx, issues)
@@ -434,6 +436,133 @@ def _rule_mask_canvas(spec: dict[str, Any], ctx: ValidationContext, issues: list
                 hint="没有 canvas 时请把 denoise 设为 1.0 或移除。",
                 fix={"kind": "set", "label": "恢复 1.0", "value": 1.0},
             )
+
+
+def _rule_inpaint(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
+    """Rule 34: the inpaint tool needs a real canvas + mask and no cropped-mode conflicts."""
+    mode = str(spec.get("mode") or "")
+    if mode in {"dub", "replay", "refmod"}:
+        # These builders never emit --canvas/--mask/--facefix; a leftover section
+        # must not block a render that ignores it.
+        return
+    inpaint = spec.get("inpaint") or {}
+    canvas = str(inpaint.get("canvas") or "").strip()
+    mask = str(inpaint.get("mask") or "").strip()
+
+    if mode == "inpaint" and not canvas:
+        _add(
+            issues,
+            "V34_INPAINT_CANVAS_REQUIRED",
+            34,
+            "block",
+            "局部重绘需要画布",
+            field="inpaint.canvas",
+            hint="请选择图片或视频画布；白色遮罩区域会被重绘。",
+        )
+    if canvas:
+        if Path(canvas).suffix.lower() not in CANVAS_SUFFIXES:
+            _add(
+                issues,
+                "V34_INPAINT_CANVAS_KIND",
+                34,
+                "block",
+                "画布仅支持图片、视频或 latent 文件",
+                field="inpaint.canvas",
+                hint="支持 png / jpg / webp / mp4 / mov / mkv / webm / safetensors。",
+            )
+        elif not Path(canvas).is_file():
+            _add(
+                issues,
+                "V34_INPAINT_CANVAS_MISSING",
+                34,
+                "block",
+                f"画布不存在：{canvas}",
+                field="inpaint.canvas",
+            )
+
+    if canvas and canvas_is_image(canvas):
+        # ``prepare_spec`` already forces ``frames = 1`` for an image canvas
+        # (tela: "canvas has 1 frames, 73 needed"), but a hand-written or legacy
+        # spec can reach the engine without normalization; block it here.
+        try:
+            frames = int((spec.get("output") or {}).get("frames") or 1)
+        except (TypeError, ValueError, OverflowError):
+            frames = 1
+        if frames != 1:
+            _add(
+                issues,
+                "V34_INPAINT_IMAGE_FRAMES",
+                34,
+                "block",
+                "图片画布只能生成单帧",
+                field="output.frames",
+                hint="把帧数设为 1，或改用视频画布。",
+            )
+
+    if mode == "inpaint" and not mask:
+        _add(
+            issues,
+            "V34_INPAINT_MASK_REQUIRED",
+            34,
+            "block",
+            "局部重绘需要遮罩",
+            field="inpaint.mask",
+            hint="白色编辑、黑色保留、灰色羽化。",
+        )
+    if mask:
+        if Path(mask).suffix.lower() not in MASK_SUFFIXES:
+            _add(
+                issues,
+                "V34_INPAINT_MASK_KIND",
+                34,
+                "block",
+                "遮罩仅支持 PNG 或 MP4",
+                field="inpaint.mask",
+                hint="JPG / WebP 请在工具页导入，会自动转成灰度 PNG。",
+            )
+        elif not Path(mask).is_file():
+            _add(
+                issues,
+                "V34_INPAINT_MASK_MISSING",
+                34,
+                "block",
+                f"遮罩不存在：{mask}",
+                field="inpaint.mask",
+            )
+
+    if inpaint.get("facefix") and (canvas or mask):
+        viggle = spec.get("viggle") or {}
+        for label, present in (
+            ("--remake", bool(viggle.get("remake"))),
+            ("--pins", bool(str(viggle.get("pins") or "").strip())),
+            ("--first-frame", bool(spec.get("firstFrame"))),
+            ("--last-frame", bool(spec.get("lastFrame"))),
+        ):
+            if present:
+                _add(
+                    issues,
+                    "V34_INPAINT_CONFLICT",
+                    34,
+                    "block",
+                    f"FaceFix 不能与 {label} 同时使用",
+                    field="inpaint.facefix",
+                    hint="移除 FaceFix，或去掉关键帧 / Remake / pins 设置。",
+                )
+
+    if canvas or mask or inpaint.get("facefix"):
+        for token in (spec.get("advanced") or {}).get("extraArgs") or []:
+            text = str(token)
+            for flag in ("--controlnet", "--spectral"):
+                if text == flag or text.startswith(flag + "="):
+                    _add(
+                        issues,
+                        "V34_INPAINT_CONFLICT",
+                        34,
+                        "block",
+                        f"局部重绘不能与 {flag} 同时使用",
+                        field="advanced.extraArgs",
+                        hint="移除专家模式里的该参数，或关闭局部重绘。",
+                    )
 
 
 def _rule_pins(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:

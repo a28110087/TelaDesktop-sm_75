@@ -442,7 +442,7 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 | GET | `/api/spec/modes` | 生成模式元数据（`id` / `label` / `output` / `p0` / `requires`）与 `SPEC_VERSION` |
 | GET | `/api/spec/defaults?mode=` | 指定模式的默认 Spec（省略 `mode` 时用 `ref2va-multi`，即工作台的默认模式） |
 | POST | `/api/spec/normalize` | 归一化 Spec，返回自动吸附产生的 `issues` 与 `summary` |
-| POST | `/api/validate` | 33 条硬约束校验（后端权威，含 SelfLift V33），额外返回显存 / 耗时 `estimate` |
+| POST | `/api/validate` | 34 条硬约束校验（后端权威，含 SelfLift V33 / 局部重绘 V34），额外返回显存 / 耗时 `estimate` |
 | POST | `/api/command/preview` | 生成 argv、展示串、`.ps1` / `.bat` 片段；`{ engineExe }` 可覆盖可执行文件 |
 | POST | `/api/command/export` | 导出脚本：`{ spec \| jobId, format: "ps1" \| "bat", path }` |
 
@@ -511,7 +511,7 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 | `viggle-remake` | Viggle Remake | mp4 | | `refs` |
 | `long-video` | 长视频 | mp4 | | `refs` |
 | `storyboard` | 故事板 | mp4 | | — |
-| `inpaint` | 局部重绘 / FaceFix | mp4 | | `refs` |
+| `inpaint` | 局部重绘 / FaceFix | mp4（图片画布 → png） | | `refs` |
 | `refmod` | RefMod 构建 | safetensors | | `refs` |
 | `quantize` | 量化 | safetensors | | — |
 
@@ -734,9 +734,10 @@ id 前缀 `builtin:`，只读）。记录形状：`{ id, title, tags, text, mode
 | GET | `/api/presets/{id}` | 读取单个配方 `{ preset }`；不存在 → `404 PRESET_NOT_FOUND` |
 | POST | `/api/presets` | 保存配方 `{ id, title, spec }`：先跑 `prepare_spec` 归一化（与草稿一致），再写 `config/presets/<id>.json`，返回 `{ preset }`；`example:` 开头 → `409 PRESET_BUILTIN_READONLY` |
 | DELETE | `/api/presets/{id}` | 删除用户配方，返回 `{ ok, id }`；内置示例 → `409 PRESET_BUILTIN_READONLY`；不存在 → `404 PRESET_NOT_FOUND` |
-| POST | `/api/media/probe` | 素材探测 `{ paths }`（最多 64 个）：类型、尺寸、时长、大小 |
+| POST | `/api/media/probe` | 素材探测 `{ paths }`（最多 64 个）：类型、尺寸、时长、大小；视频另带 `hasAudio`（ffprobe 不可用时缺省，按“未知/静音”处理） |
 | GET | `/api/media/preview?path=` | 白名单内的媒体流（图片 / 视频 / 音频） |
 | GET | `/api/media/thumb?path=&size=` | 队列页用的缩略图；图片走 GDI+，视频在检测到 ffmpeg 时抽帧；都无法解码时回退原文件 |
+| POST | `/api/inpaint/mask` | 保存局部重绘遮罩：`{ session?, png }`（base64），返回 `{ path, width, height, bytes }`；见 §5.2 |
 
 素材预览的白名单只放行三类路径：设置里的输出根 / 模型根 / 数据根、用户刚通过原生选择框
 选过的路径、已保存草稿引用的路径。其余返回 `403`。
@@ -779,6 +780,21 @@ id 前缀 `builtin:`，只读）。记录形状：`{ id, title, tags, text, mode
 - 网络中断 / 5xx 指数退避重试 3 次（2 s、4 s）；403 提示许可或令牌，404 提示镜像 / revision。
 - 并发 2 个文件；暂停保留已下载字节，恢复就是把同一个 `modelIds` 再 `POST` 一次。
 - 进度通过 SSE `model.download.state` 推送（同一模型 250 ms 节流）。
+
+### 5.2 局部重绘遮罩（`inpaint`）
+
+`POST /api/inpaint/mask` 保存一张遮罩 PNG，请求体 `{ "session": "inpaint", "png": "<base64>" }`；
+`session` 可省略（默认 `inpaint`），只接受小写字母、数字、`.` `_` `-`（≤32 字符），不能是
+Windows 设备名或以点结尾。
+
+- 成功返回 `200 { "path": "...", "width": 320, "height": 240, "bytes": 4096 }`。
+- 遮罩必须是有效 PNG（只读 IHDR 宽高，宽高上限 16384）；base64 非法、PNG 非法或
+  `session` 不合法返回 `400`。`png` 字段长度超过 `32 MiB × 4/3 + 4`（base64 预检）或解码后的
+  PNG 超过 32 MiB 都返回 `413`。
+- 落盘路径是 `data_root()/inpaint/<session>/mask-<UTC 时间戳>-<随机>.png`。文件名唯一，
+  已写入的文件不会被覆盖；换遮罩就是换一个新文件（工具页依赖这一点保持历史遮罩可追溯）。
+- 该目录在数据根内，因此可以直接用 `GET /api/media/preview?path=<path>` 预览。
+  JPG / WebP 遮罩由工具页在浏览器里先转成灰度 PNG 再调用本端点；MP4 遮罩不经过这里。
 
 ---
 

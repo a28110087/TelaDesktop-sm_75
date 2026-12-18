@@ -842,3 +842,86 @@ def test_latent_upscaler_drops_an_out_of_range_split_sigma() -> None:
         },
     }
     assert format_latent_upscaler(spec) == "up.safetensors:6+2:x2"
+
+
+def _inpaint(**inpaint):
+    raw = {
+        "mode": "inpaint",
+        "model": {"checkpoint": "dit.safetensors"},
+        "prompt": {"text": "fix the face"},
+        "inpaint": {"canvas": "C:/clip.mp4", "mask": "C:/mask.png", **inpaint},
+    }
+    spec, _ = prepare_spec(raw)
+    return spec
+
+
+def test_inpaint_video_canvas_follows_source() -> None:
+    spec = _inpaint(
+        invert=True, grow=8, feather=12, denoise=0.65,
+        diffDiffusion="on", facefix=True, followCanvas=True,
+    )
+    spec["audio"] = {"mode": "file", "path": "C:/clip.mp4"}
+    args = build_args(spec, prompt_path="p.txt")
+    for flag in ("--size", "--width", "--height", "--frames"):
+        assert flag not in args, (flag, args)
+    assert args[args.index("--canvas") + 1] == "C:/clip.mp4"
+    assert args[args.index("--mask") + 1] == "C:/mask.png:invert:grow=8:feather=12"
+    assert args[args.index("--denoise") + 1] == "0.65"
+    assert args[args.index("--diff-diffusion") + 1] == "on"
+    assert "--facefix" in args
+    assert args[args.index("--audio") + 1] == "C:/clip.mp4"
+
+
+def test_inpaint_image_canvas_emits_single_frame() -> None:
+    spec, _ = prepare_spec(
+        {"mode": "inpaint", "inpaint": {"canvas": "C:/still.png"}, "output": {"frames": 73}}
+    )
+    args = build_args(spec, prompt_path="p.txt")
+    assert args[args.index("--frames") + 1] == "1"
+    for flag in ("--size", "--width", "--height"):
+        assert flag not in args
+
+
+def test_inpaint_without_follow_canvas_keeps_explicit_geometry() -> None:
+    spec, _ = prepare_spec(
+        {
+            "mode": "inpaint",
+            "inpaint": {"canvas": "C:/clip.mp4", "followCanvas": False},
+            "output": {"width": 320, "height": 256, "frames": 73},
+        }
+    )
+    args = build_args(spec, prompt_path="p.txt")
+    assert args[args.index("--width") + 1] == "320"
+    assert args[args.index("--height") + 1] == "256"
+    assert args[args.index("--frames") + 1] == "73"
+
+
+def test_inpaint_default_flags_are_omitted() -> None:
+    spec = _inpaint()
+    args = build_args(spec, prompt_path="p.txt")
+    for flag in ("--denoise", "--diff-diffusion", "--facefix"):
+        assert flag not in args
+
+
+def test_inpaint_follow_canvas_needs_canvas_and_mode() -> None:
+    t2v, _ = prepare_spec(
+        {
+            "mode": "t2v",
+            "inpaint": {"canvas": "C:/clip.mp4", "followCanvas": True},
+            "output": {"width": 320, "height": 256, "frames": 73},
+        }
+    )
+    args = build_args(t2v, prompt_path="p.txt")
+    assert args[args.index("--frames") + 1] == "73"
+    assert args[args.index("--width") + 1] == "320"
+
+
+def test_default_output_path_uses_canvas_kind() -> None:
+    still, _ = prepare_spec(
+        {"mode": "inpaint", "inpaint": {"canvas": "C:/still.png"}, "output": {"dir": "D:/out"}}
+    )
+    clip, _ = prepare_spec(
+        {"mode": "inpaint", "inpaint": {"canvas": "C:/clip.mp4"}, "output": {"dir": "D:/out"}}
+    )
+    assert default_output_path(still).lower().endswith(".png")
+    assert default_output_path(clip).lower().endswith(".mp4")

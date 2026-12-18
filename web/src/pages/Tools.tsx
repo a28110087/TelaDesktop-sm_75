@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Clapperboard, Layers, Lock, Mic, Paintbrush, Trash2, Wand2, Wrench } from "lucide-react";
+import { Clapperboard, Layers, Mic, Paintbrush, Trash2, Wand2, Wrench } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { storyboardHash } from "../lib/router";
@@ -15,17 +15,15 @@ import {
   EmptyState,
   IconButton,
   Spinner,
-  Tooltip,
   usePageMeta,
 } from "../components/ui";
 
 /**
- * `#/tools` — the creative toolbox. Storyboards, the prompt assistant and the
- * RefMod builder are live; 局部重绘 is listed but disabled, so the page does not
- * pretend a planned tool is available.
+ * `#/tools` — the creative toolbox. Storyboards, the prompt assistant, the
+ * RefMod builder, 配音 and 局部重绘 each have their own dedicated page.
  */
 export function ToolsPage({ onNavigate }: { onNavigate: (hash: string) => void }) {
-  usePageMeta("创作工具", "故事板、提示词助手、RefMod 与配音");
+  usePageMeta("创作工具", "故事板、提示词助手、RefMod、配音与局部重绘");
   const queryClient = useQueryClient();
   const boardsQuery = useStoryboards();
   const [pendingDelete, setPendingDelete] = useState<StoryboardSummary | null>(null);
@@ -127,21 +125,19 @@ export function ToolsPage({ onNavigate }: { onNavigate: (hash: string) => void }
           </CardBody>
         </Card>
 
-        <Card className="tool-card is-disabled">
+        <Card className="tool-card">
           <CardBody>
             <div className="row gap-2">
               <Paintbrush size={18} />
               <h3>局部重绘 · FaceFix</h3>
-              <Badge tone="neutral">后续</Badge>
+              <Badge tone="success">可用</Badge>
             </div>
-            <p className="muted small">遮罩画布与面部修复；当前只有参数，没有画布。</p>
-            <Tooltip content="M5 后续交付">
-              <span>
-                <Button variant="ghost" size="sm" disabled icon={<Lock size={13} />}>
-                  尚未开放
-                </Button>
-              </span>
-            </Tooltip>
+            <p className="muted small">
+              用遮罩指定重绘区域；可配合 FaceFix 裁剪放大、保留原音轨，并在完成后对比原画与结果。
+            </p>
+            <Button variant="secondary" size="sm" onClick={() => onNavigate("#/tools/inpaint")}>
+              打开工具
+            </Button>
           </CardBody>
         </Card>
       </div>

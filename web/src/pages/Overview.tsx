@@ -460,8 +460,7 @@ export function OverviewPage({
         WebView2 桌面外壳、本地 API/SSE、硬件与 doctor 检测、引擎管理与客户端自更新、生成工作台
         （含「从作品库选」素材）、任务队列、作品库、模型下载中心、故事板、提示词助手与提示词库、
         RefMod 构建器、tela serve 控制台均已可用；任务详情支持运行中采样预览。
-        仍在后续里程碑：局部重绘 · FaceFix、模型离线 zip 导入、tela quantize 向导、
-        serve 在线试调、独立示例工程与安装包代码签名。
+        仍在后续里程碑：模型离线 zip 导入、tela quantize 向导、serve 在线试调、独立示例工程与安装包代码签名。
       </InlineAlert>
     </div>
   );
