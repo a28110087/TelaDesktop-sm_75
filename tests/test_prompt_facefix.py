@@ -70,6 +70,34 @@ def test_system_prompt_forbids_the_wrong_thing() -> None:
     assert "before" in system and "after" in system
 
 
+def test_system_prompt_carries_official_tela_shape() -> None:
+    system = prompt_facefix.SYSTEM.lower()
+    # Official examples / wording from tela's docs and task playbooks.
+    assert "matching her exact likeness" in system
+    assert "matching <picture 1>" in system
+    assert "--denoise 0.65" in system
+    assert "8-40 words" in system
+    assert "a photo of" in system  # explicitly forbidden as an opener
+
+
+def test_build_messages_lists_reference_labels() -> None:
+    user = prompt_facefix.build_messages(
+        existing="sharpen",
+        canvas_kind="image",
+        facefix=True,
+        denoise=0.65,
+        image_refs=2,
+        refmods=1,
+    )[1]["content"]
+    assert "<Picture 1>, <Picture 2>" in user
+    assert "refmod latents: 1" in user
+
+    plain = prompt_facefix.build_messages(
+        existing="sharpen", canvas_kind="image", facefix=True, denoise=0.65
+    )[1]["content"]
+    assert "REFERENCES AVAILABLE" not in plain
+
+
 def test_build_messages_carries_draft_and_canvas_kind() -> None:
     messages = prompt_facefix.build_messages(
         existing="make her eyes and skin sharper",
@@ -126,6 +154,15 @@ def test_finalize_warns_on_banned_content() -> None:
     overlay = prompt_facefix.finalize("A before and after split of her face.")
     assert "overlay" in overlay["warnings"]
 
+    framing = prompt_facefix.finalize("A photo of a woman with sharper eyes.")
+    assert "framing" in framing["warnings"]
+
+
+def test_finalize_warns_when_the_prompt_is_too_verbose() -> None:
+    long = " ".join(["word"] * (prompt_facefix.MAX_WORDS_WARN + 1))
+    assert "verbose" in prompt_facefix.finalize(long)["warnings"]
+    assert prompt_facefix.finalize(GOOD_TEXT)["warnings"] == []
+
 
 def test_optimize_inpaint_routes_to_facefix(tmp_path: Path) -> None:
     cloud = FakeCloud([GOOD_TEXT])
@@ -161,6 +198,25 @@ def test_optimize_inpaint_uses_brief_when_no_existing(tmp_path: Path) -> None:
     )
     assert result["prompt"]["text"] == GOOD_TEXT
     assert "sharpen the lips" in cloud.calls[0][1]["content"]
+
+
+def test_optimize_inpaint_passes_reference_labels(tmp_path: Path) -> None:
+    cloud = FakeCloud([GOOD_TEXT])
+    spec = {
+        **INPAINT_SPEC,
+        "refs": [
+            {"kind": "image", "path": "D:/faces/face.png"},
+            {"kind": "audio", "path": "D:/audio/voice.wav"},
+        ],
+        "refmods": [{"ref": "dama_1mp"}],
+    }
+    _service(tmp_path, cloud).optimize(
+        spec, "sharpen", "polish", {"existingPrompt": "sharpen"}
+    )
+    user = cloud.calls[0][1]["content"]
+    assert "<Picture 1>" in user
+    assert "<Picture 2>" not in user  # audio refs do not get picture labels
+    assert "refmod latents: 1" in user
 
 
 def test_optimize_inpaint_rejects_empty_input(tmp_path: Path) -> None:

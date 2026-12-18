@@ -55,7 +55,7 @@
 
 ### 验证
 
-- `pytest` **1199 passed**；`tsc --noEmit` 通过。本轮重打包新增规则 35（空提示词阻断）、`JOB_PROMPT_MISSING` 诊断，以及 FaceFix 提示词 AI 优化（`app/prompt_facefix.py` + `mode=inpaint` 分支，12 条用例）。
+- `pytest` **1203 passed**；`tsc --noEmit` 通过。本轮重打包新增规则 35（空提示词阻断）、`JOB_PROMPT_MISSING` 诊断，以及按 tela 官方示例（`docs/cli.md` + `skills/tela/tasks/minimax-h3/i2i.md`）重写的 FaceFix 提示词 AI 优化（`app/prompt_facefix.py` + `mode=inpaint` 分支，16 条用例）。
 - `build.ps1` 完整流水线通过（0.13.0 重打包）：前端 bundle `index-RpUfYX62.js` 793,317 字节 / `index-CWwG78X7.css` 95,042 字节；
   `dist\TelaDesktop` 47,694,840 字节；`dist\TelaDesktop-Setup-0.13.0.exe` 22,898,446 字节
   （SHA256 `C18A71F186AF0891A0899861432988FCD5EEE202DB87FB56B6109B49751EB116`）；

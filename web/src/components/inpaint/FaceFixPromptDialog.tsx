@@ -81,7 +81,7 @@ export function FaceFixPromptDialog({
           <Wand2 size={18} /> AI 优化人脸修复提示词
         </span>
       }
-      description="按 tela 局部重绘 / FaceFix 规范改写：只描述遮罩区域内要出现的内容；保持人物身份、五官结构与自然皮肤纹理；匹配画布光照与色温；不要写运镜、背景或遮罩本身。"
+      description="按 tela 官方示例的写法改写：一句「细节 + matching …」的英文短语，只描述遮罩区域内要出现的内容（身份、五官、自然皮肤纹理），匹配画布光照 / 色温 / 颗粒；不要写运镜、背景、遮罩或 before/after。FaceFix 官方配方用 --denoise 0.65。"
       size="lg"
       preventClose={pending}
       footer={
@@ -130,6 +130,10 @@ export function FaceFixPromptDialog({
           />
           <span className="field-hint">
             取自提示词输入框，可先改后生成；结果不会自动覆盖，确认后再应用。
+          </span>
+          <span className="field-hint">
+            官方示例：<code className="mono">Sharp natural eyes, lips, and skin texture matching her exact likeness.</code>{" "}
+            / <code className="mono">Sharp natural skin texture and eyes matching &lt;Picture 1&gt;.</code>
           </span>
         </label>
 

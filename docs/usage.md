@@ -260,7 +260,8 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
 - **遮罩微调**：`invert` 反向；`grow=N` 向外扩 N 像素；`feather=N` 羽化 N 像素。页面里的
   预览是浏览器近似（缩小后做最大值 / 盒式模糊），真正参与渲染的只有引擎参数。
 - **denoise**：默认 1.0（不降噪）；只有 `< 1` 才会发 `--denoise`，且只在有画布时有效。
-  FaceFix 建议 **0.55–0.75**；越接近 1，脸部细节变化越不明显。
+  FaceFix 建议 **0.55–0.75**（官方配方与 `skills/tela/tasks/minimax-h3/i2i.md` 都用 **0.65**）；
+  越接近 1，脸部细节变化越不明显。
 - **diff-diffusion**：`auto` / `on` / `off`；只有 `on` / `off` 会写 `--diff-diffusion`，
   `auto` 表示不传。
 - **FaceFix**：要求画布 + 遮罩。引擎取遮罩在**所有帧上的并集包围盒**，裁剪后放大重绘再
@@ -268,12 +269,26 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
   它仍需要 `--size` 或至少 0.26 MP 的渲染预算。FaceFix 不能与 `--remake`、首帧 / 尾帧、
   `--pins` 同时使用；`--canvas` / `--mask` / `--facefix` 也不能与 `--controlnet` /
   `--spectral` 同用——规则 34 会在入队前阻断并定位到具体控件。
+- **提示词写法（按 tela 官方示例）**：FaceFix 提示词只描述**遮罩内**要出现的内容，官方写法是
+  一句「细节 + matching …」的英文短语：
+  - 视频：`Sharp natural eyes, lips, and skin texture matching her exact likeness.`
+  - 静图（带参考图）：`Sharp natural skin texture and eyes matching <Picture 1>.`
+    （`<Picture N>` 按 `--ref` 图片顺序编号；本项目里就是素材槽的图片顺序）
+  - 非人脸区域（遮罩换装等）：`Tailored dark crimson wool coat matching the cool overcast window light.`
+  - 全图轻度细化（无遮罩）：`Crisp 35mm candid photograph, fine fabric weave and natural skin texture.`
+
+  建议 **8–40 词、1 句**（至多两句）；先写要修的细节（五官 / 皮肤纹理 / 材质颜色），再写
+  `matching` 光照、色温、颗粒或参考图。不要写运镜 / 变焦、背景与场景变化、遮罩 / 引导线、
+  before-after，也不要写「A photo of …」这类开场。页面提示词卡的 **「AI 优化」** 按这套规范
+  调用提示词助手（云端或本地），弹窗里可预览、复制或一键应用；需先在
+  「设置 → 提示词助手」配置模型。
 - **原音轨**：视频画布检测到音轨时默认「保留原音轨」，写 `--audio <画布>`；关掉则发
   `--audio none`，输出是无声的。**没有音轨的视频不能用「保留原音轨」**（引擎报
   `has no audio`），页面会自动改成 `none` 并提示。注意：省略 `--audio` 不是「无声」，
   而是让引擎重新生成一条音轨，所以「不保留」必须是显式的 `none`。
-- **结果对比**：提交后留在本页，任务完成即可在右侧把原画与结果并排 / 滑动对比；视频对比
-  复用同一套播放控制。
+- **结果对比**：提交后留在本页，按钮保持「生成中…」，进度（排队 / `step X/Y` 或百分比 + 已用时长）
+  显示在按钮左侧；不再出现独立的结果区块。任务完成后底栏出现 **「结果对比」**，点开弹窗做
+  原画 / 结果的滑动对比（视频复用同一套播放控制）；失败则「查看日志」跳到队列。
 - **H04 画刷尚未提供**：不能直接在画布上涂遮罩，只能导入现成遮罩；逐帧视频遮罩绘制与
   latent `.safetensors` 画布也还没有 UI（Spec 与 argv 已留好）。
 - **中文路径**：0.5.22 真机校准中，中文画布 / 遮罩 / 输出目录均可用；应用仍会为含非 ASCII

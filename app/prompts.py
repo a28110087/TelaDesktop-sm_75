@@ -451,6 +451,12 @@ class PromptService:
             canvas_kind=canvas_kind,
             facefix=facefix,
             denoise=denoise,
+            image_refs=sum(
+                1
+                for item in prepared.get("refs") or []
+                if isinstance(item, dict) and str(item.get("kind") or "image") == "image"
+            ),
+            refmods=len(prepared.get("refmods") or []),
         )
         self._phase(request_id, "generating", "生成人脸修复提示词…", started)
         result = self._chat(provider, messages, config, started)
