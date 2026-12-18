@@ -56,8 +56,11 @@
 ### 验证
 
 - `pytest` **1165 passed**；`tsc --noEmit` 通过。
-- **未运行 `pnpm build` / `build.ps1`**（本环境沙箱限制子进程 spawn），因此
-  **应用目录与安装包未构建、打包未验证**，不要引用 `0.13.0` 的产物路径或校验和。
+- `build.ps1` 完整流水线通过：前端 bundle `index-Bd-ZqJAe.js` 791,032 字节 / `index-CWwG78X7.css` 95,042 字节；
+  `dist\TelaDesktop` 47,691,927 字节；`dist\TelaDesktop-Setup-0.13.0.exe` 22,886,672 字节
+  （SHA256 `45DB12600D96B190378EA8C3A4F5785747EC87B914FF76850E6B18D1C9A77EE8`）；
+  冒烟健康检查通过（临时端口 6866）；exe 与安装包 FileVersion/ProductVersion 均为 `0.13.0`；
+  安装包已同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.13.0.exe`。未内置引擎。
 - 未做真实 GUI 的完整点击走查：校准通过 CLI 直接调用引擎完成，页面交互只有类型检查与后端用例覆盖。
 - `build.ps1` 与 `installer/installer.nsi` 的 UTF-8 BOM 已按字节检查（`EF BB BF`）。
 

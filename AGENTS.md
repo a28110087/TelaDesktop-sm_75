@@ -41,12 +41,12 @@
   - **配音提示词规范与 AI 优化（`0.12.2` 重打包）**：`app/prompt_dub.py` 按 tela 文档整理 `--dub` 写法（只写声音层、`<d>[语言] … </d>` 台词、`(S1)`、2–3 词/秒、禁写引用标签 / 几何 / 字段名）并做后处理校验；`PromptService.optimize()` 在 `mode=dub` 时走 `_run_dub()`（时长 `options.durationSeconds` → 源视频 ffprobe → 未知；缺 `<d>` 自动重试一次；`meta.dub`），云端 / 本地通道与提示词助手共用；配音页提示词区新增「AI 优化」弹窗（`DubPromptDialog`），预览后写回输入框；`builtin:dub` 模板；规范写进 `docs/usage.md` §配音。
   - **局部重绘 / FaceFix（`0.13.0`）**：新 `#/tools/inpaint` 全页（画布 / 蒙版 / 前后对比 / 参数），`app/inpaint.py` 负责画布与蒙版探测、蒙版落盘与预检；`app/spec.py` 为 mode `inpaint` 增加 typed 字段与 `followCanvas`，图像画布固定 `frames=1`；`app/command.py` 输出 `--canvas` / `--mask` / `--denoise`（<1）/ `--diff-diffusion`（on|off）/ `--facefix`，跟随画布时省略 `--size` / `--width` / `--height` / `--frames`（图像画布仍发 `--frames 1`），输出后缀按画布类型；`app/validate.py` 规则 **34**（`V34_INPAINT_CANVAS_REQUIRED` / `_CANVAS_MISSING` / `_CANVAS_KIND` / `_MASK_REQUIRED` / `_MASK_MISSING` / `_MASK_KIND` / `_CONFLICT` / `_IMAGE_FRAMES`）；`POST /api/inpaint/mask` 供前端保存蒙版；`app/media.py` 的 `probe_video` 返回 `hasAudio`；前端 `web/src/pages/Inpaint.tsx`、`web/src/components/inpaint/{InpaintCanvas,MaskControls,BeforeAfterCompare}.tsx`、`web/src/lib/mask.ts`；工具页的局部重绘卡已启用，`inpaint` 从工作台模式选择器移除（含 `inpaint` 的旧草稿被过滤，Generate 显示迁移提示）。真机校准见 §9。
   - 仍未做：模型离线 zip 导入、`tela quantize` 向导、serve 在线试调（backlog Task 6）、Ideogram 4.6 模型线（backlog Task 7）、独立示例工程。
-- 验证状态（最近一次，`0.13.0`，2026-12-18）：`pytest` **1165 passed**（含局部重绘命令构建 / 校验规则 34 各分支 / 蒙版 API / `probe_video.hasAudio` / `inpaint` 草稿迁移用例）；`tsc --noEmit` 通过；**`pnpm build` / `build.ps1` 未运行**（沙箱 spawn 限制），所以 `0.13.0` 产物未构建、未冒烟、未打安装包，`dist\` 仍是 `0.12.2`。局部重绘的真机校准（引擎 0.5.22、RTX 5090、INT4）见 `docs/superpowers/specs/2026-12-18-inpaint-facefix-design.md` 附录 A.1。
-- 产物（2026-12-18，**`0.13.0` 未打包**；`pnpm build` / `build.ps1` 未运行（沙箱 spawn 限制），所以没有 `0.13.0` 应用目录与安装包，`dist\` 仍是以下 `0.12.2` 旧产物，仅作历史对照，发布前必须重新构建并冒烟；未内置引擎；含未剪枝 Comfy-Org 检查点支持、TAEH3 实时预览（4 fps、Kitty/ANSI 不混用）、下载代理 / 跨盘转存修复，配音提示词规范与配音页 AI 优化（含预览防抖），以及采样预览按画面比例自适应；前端 bundle `index-CWKTivl9.js` 758.41 kB / `index-BmxAtKV7.css` 93.12 kB）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 仍是 `0.12.2` 免安装目录版（目录 45.44 MB，FileVersion/ProductVersion 均为 `0.12.2`），不含 0.13.0 代码与前端 bundle。
-  - `dist\TelaDesktop-Setup-0.12.2.exe` —— 仍是 `0.12.2` NSIS 安装包（22,875,170 字节，SHA256 `1757A1E965500F5F6DDFDB6BF55AF0F7CF79638F604D809D99A8323807E141BE`）；`0.13.0` 安装包尚未生成。
-  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.12.2.exe` —— 工作区外的 `0.12.2` 发布副本（同一旧构建）。
-  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` / `0.12.0` / `0.12.1` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。`0.13.0` 尚未重打包，`dist\` 中没有任何 `0.13.0` 产物。
+- 验证状态（最近一次，`0.13.0`，2026-12-18）：`pytest` **1165 passed**（含局部重绘命令构建 / 校验规则 34 各分支 / 蒙版 API / `probe_video.hasAudio` / `inpaint` 草稿迁移用例）；`tsc --noEmit` 通过；`build.ps1` 完整流水线通过（45.48 MB 应用 + 22,886,672 字节安装包，冒烟健康检查通过，exe 与安装包 FileVersion/ProductVersion 均为 `0.13.0`）。局部重绘的真机校准（引擎 0.5.22、RTX 5090、INT4）见 `docs/superpowers/specs/2026-12-18-inpaint-facefix-design.md` 附录 A.1。
+- 产物（2026-12-18，**`0.13.0` 已打包**；`build.ps1` 完整流水线通过、冒烟健康检查通过；未内置引擎；含局部重绘 / FaceFix、未剪枝 Comfy-Org 检查点支持、TAEH3 实时预览（4 fps、Kitty/ANSI 不混用）、下载代理 / 跨盘转存修复、配音提示词规范与配音页 AI 优化、采样预览按画面比例自适应；前端 bundle `index-Bd-ZqJAe.js` 791,032 字节 / `index-CWwG78X7.css` 95,042 字节）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 47,691,927 字节，FileVersion/ProductVersion 均为 `0.13.0`）。
+  - `dist\TelaDesktop-Setup-0.13.0.exe` —— NSIS 安装包（22,886,672 字节，SHA256 `45DB12600D96B190378EA8C3A4F5785747EC87B914FF76850E6B18D1C9A77EE8`）。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.13.0.exe` —— 工作区外的发布副本（同一构建）。
+  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` / `0.12.0` / `0.12.1` / `0.12.2` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 
@@ -523,7 +523,7 @@ pnpm build
   - 静态 PNG 与 MP4 蒙版都已在视频画布上实测可用；FaceFix 按蒙版并集 bbox 裁剪（日志 `crop=256x256 render=512x512`），蒙版不必覆盖全画布，也不会按整幅处理。FaceFix 与去噪 / `--diff-diffusion` 等参数冲突由规则 34（`V34_INPAINT_CONFLICT`）在入队前拦。
   - 音频：`--audio <canvas>` 能保留画布音轨，但对**静音视频**会报 `has no audio`；**省略 `--audio` 会重新生成音频**，所以「不保留音频」必须显式传 `none`，不能靠省略参数表达。
   - 中文画布 / 蒙版 / 输出路径在本次校准中可用；`app/pathalias.py` 仍保留为兜底，但导出的 `.ps1` / `.bat` 对中文路径仍未修复（应用外直接跑 tela 仍会失败）。
-  - **未交付**：H04 画笔涂抹、逐帧视频蒙版、latent `.safetensors` 画布 UI。打包（`pnpm build` / `build.ps1`）未运行，`0.13.0` 没有构建产物可验收。
+  - **未交付**：H04 画笔涂抹、逐帧视频蒙版、latent `.safetensors` 画布 UI。打包已通过（`build.ps1` 完整流水线 + 冒烟），但**未做真实 GUI 的完整点击走查**。
 - **Task 6/7 仍待办（不在 `0.11.0`）**：serve `/v1/videos` 在线试调（API Key 注入 / 代理 /
   保存成品）与 Ideogram 4.6 模型线（family 分支、专用夹具、三种真机图）都未实现；不要给
   `#/serve` 加试调入口，也不要把 Ideogram 加进模型清单/模式校验，直到按 backlog 计划实现。
