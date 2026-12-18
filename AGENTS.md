@@ -45,6 +45,7 @@
 - 产物（2026-12-18，**`0.13.0` 重打包**；`build.ps1` 完整流水线通过、冒烟健康检查通过；未内置引擎；含局部重绘 / FaceFix（图片画布绘制遮罩、LoRA 挂载、内联生成进度、按 tela 官方示例的 FaceFix 提示词 AI 优化、对比弹窗不换行）、规则 35 空提示词拦截、未剪枝 Comfy-Org 检查点支持、TAEH3 实时预览（4 fps、Kitty/ANSI 不混用）、下载代理 / 跨盘转存修复、配音提示词规范与配音页 AI 优化、采样预览按画面比例自适应；前端 bundle `index-Dpft4gTI.js` 816,341 字节 / `index-dSU8DQai.css` 96,534 字节）：
   - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 47,726,497 字节，FileVersion/ProductVersion 均为 `0.13.0`）。
   - `dist\TelaDesktop-Setup-0.13.0.exe` —— NSIS 安装包（22,904,042 字节，SHA256 `4AA933D580861AE5CC0AEFB61542D1A655704579E80AA580BFF978FBE435BFDB`）。
+  - GitHub Release：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.13.0>（tag `v0.13.0`；安装包已作为 asset 上传，asset digest 与本地 SHA256 一致，客户端自更新可直接识别）。
   - `F:\TelaStudio-发布\TelaDesktop-Setup-0.13.0.exe` —— 工作区外的发布副本（同一构建）。
   - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` / `0.12.0` / `0.12.1` / `0.12.2` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。

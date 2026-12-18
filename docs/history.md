@@ -69,6 +69,11 @@
   新的不可变 PNG（编辑现有遮罩不覆盖旧文件）。方案 B 的约定：视频画布、逐帧 / 关键帧遮罩与
   MP4 遮罩导出不做（Phase 2）。
 - 未做真实 GUI 的完整点击走查：绘制遮罩的指针手感 / 缩放 / 保存往返只有类型检查与前端逻辑自测覆盖。
+- **已发布 GitHub Release `v0.13.0`**：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.13.0>，
+  上传 `TelaDesktop-Setup-0.13.0.exe`（22,904,042 字节，asset digest
+  `sha256:4aa933d580861ae5cc0aefb61542d1a655704579e80aa580bff978fbe435bfdb`，与本地 SHA256 一致）；
+  release 非 draft / 非 prerelease，`/releases/latest` 已指向它，tag 前缀 `v` 由 `updater._version()`
+  去掉后匹配 `TelaDesktop-Setup-<ver>.exe`。
 - `build.ps1` 与 `installer/installer.nsi` 的 UTF-8 BOM 已按字节检查（`EF BB BF`）。
 - 空提示词缺陷（实测 `tela: --prompt is missing`）修复，新增规则 35（`V35_PROMPT_REQUIRED`）与诊断码
   `JOB_PROMPT_MISSING`；本项属于 **0.13.0 重打包**的一部分（不另起版本）。
