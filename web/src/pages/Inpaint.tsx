@@ -6,6 +6,7 @@ import {
   ListVideo,
   Paintbrush,
   Play,
+  Plus,
   Trash2,
   TriangleAlert,
 } from "lucide-react";
@@ -13,7 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { LibraryPickerDialog } from "../components/library/LibraryPickerDialog";
 import { PathPicker } from "../components/PathPicker";
-import { diffusionOptions } from "../components/storyboard/ModelCard";
+import { diffusionOptions, roleOptions } from "../components/storyboard/ModelCard";
 import { AssetSlots } from "../components/workbench/AssetSlots";
 import { CommandPreviewPanel } from "../components/workbench/CommandPreview";
 import {
@@ -32,6 +33,7 @@ import {
   CardBody,
   InlineAlert,
   Input,
+  IconButton,
   Progress,
   Select,
   Spinner,
@@ -434,6 +436,7 @@ export function InpaintPage({ onNavigate }: { onNavigate: (hash: string) => void
   const canvas = np.canvas;
   const mask = np.mask;
   const options = diffusionOptions(modelsQuery.data?.models);
+  const loraOptions = roleOptions(modelsQuery.data?.models, "lora");
   const summary = validation.data?.summary;
   const blocks = summary?.block ?? 0;
   const issues = validation.data?.issues ?? [];
@@ -754,6 +757,109 @@ export function InpaintPage({ onNavigate }: { onNavigate: (hash: string) => void
                     )}
                 </Select>
               </label>
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardBody>
+              <div className="field" data-field="model.loras">
+                <div className="field-head">
+                  <span className="field-label">LoRA 与加速适配器</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<Plus size={12} />}
+                    disabled={loraOptions.length === 0}
+                    onClick={() =>
+                      patch((draft) => {
+                        draft.model.loras.push({
+                          path: loraOptions[0]?.value ?? "",
+                          strength: 1,
+                        });
+                      })
+                    }
+                  >
+                    添加 LoRA
+                  </Button>
+                </div>
+                {spec.model.loras.length === 0 ? (
+                  <p className="muted small">
+                    {loraOptions.length === 0
+                      ? "loras 目录里没有可用模型，先在设置里确认模型根。"
+                      : "未挂载 LoRA。加速 LoRA（如 4-step AnyFlow2、8-step LightX2V）可明显缩短重绘耗时，挂载后记得把采样步数一起调低。"}
+                  </p>
+                ) : (
+                  <div className="lora-list">
+                    {spec.model.loras.map((lora, index) => (
+                      <div key={index} className="lora-row">
+                        <Select
+                          className="mono"
+                          value={lora.path}
+                          onChange={(event) =>
+                            patch((draft) => {
+                              draft.model.loras[index].path = event.target.value;
+                            })
+                          }
+                          aria-label={`LoRA ${index + 1} 路径`}
+                        >
+                          <option value="">（未选择）</option>
+                          {loraOptions.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                          {lora.path && !loraOptions.some((option) => option.value === lora.path) && (
+                            <option value={lora.path}>{lora.path}（未在模型目录中）</option>
+                          )}
+                        </Select>
+                        <Input
+                          className="input-sm"
+                          type="number"
+                          step="0.05"
+                          value={lora.strength ?? 1}
+                          onChange={(event) =>
+                            patch((draft) => {
+                              draft.model.loras[index].strength = Number(event.target.value);
+                            })
+                          }
+                          aria-label={`LoRA ${index + 1} 强度`}
+                        />
+                        <Select
+                          value={lora.mode ?? ""}
+                          onChange={(event) =>
+                            patch((draft) => {
+                              const mode = event.target.value;
+                              if (mode) draft.model.loras[index].mode = mode as NonNullable<typeof lora.mode>;
+                              else delete draft.model.loras[index].mode;
+                            })
+                          }
+                          aria-label={`LoRA ${index + 1} 模式`}
+                        >
+                          <option value="">默认</option>
+                          <option value="fold">fold</option>
+                          <option value="branch">branch</option>
+                          <option value="ref">ref</option>
+                          <option value="none">none</option>
+                        </Select>
+                        <IconButton
+                          label="移除 LoRA"
+                          tone="danger"
+                          onClick={() =>
+                            patch((draft) => {
+                              draft.model.loras.splice(index, 1);
+                            })
+                          }
+                        >
+                          <Trash2 size={13} />
+                        </IconButton>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <span className="field-hint">
+                  INT8 / BF16 基底用 fold；INT4 / NVFP4 基底用 branch。组合不匹配会被校验规则 13 拦下。
+                </span>
+              </div>
             </CardBody>
           </Card>
 
