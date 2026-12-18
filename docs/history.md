@@ -56,12 +56,12 @@
 ### 验证
 
 - `pytest` **1203 passed**；`tsc --noEmit` 通过。本轮重打包新增规则 35（空提示词阻断）、`JOB_PROMPT_MISSING` 诊断，以及按 tela 官方示例（`docs/cli.md` + `skills/tela/tasks/minimax-h3/i2i.md`）重写的 FaceFix 提示词 AI 优化（`app/prompt_facefix.py` + `mode=inpaint` 分支，16 条用例）。
-- `build.ps1` 完整流水线通过（0.13.0 重打包）：前端 bundle `index-RpUfYX62.js` 793,317 字节 / `index-CWwG78X7.css` 95,042 字节；
-  `dist\TelaDesktop` 47,694,840 字节；`dist\TelaDesktop-Setup-0.13.0.exe` 22,898,446 字节
-  （SHA256 `C18A71F186AF0891A0899861432988FCD5EEE202DB87FB56B6109B49751EB116`）；
-  冒烟健康检查通过（临时端口 7191）；exe 与安装包 FileVersion/ProductVersion 均为 `0.13.0`；
+- `build.ps1` 完整流水线通过（0.13.0 重打包）：前端 bundle `index-D2MhG73X.js` 797,878 字节 / `index-4oH6gZVA.css` 95,140 字节；
+  `dist\TelaDesktop` 47,706,640 字节；`dist\TelaDesktop-Setup-0.13.0.exe` 22,895,138 字节
+  （SHA256 `E2B9118187D0A13B5F3888177B602DB2A9FA76931C79BB86E429D47C3C4A1A24`）；
+  冒烟健康检查通过（临时端口 4590）；exe 与安装包 FileVersion/ProductVersion 均为 `0.13.0`；
   安装包已同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.13.0.exe`。未内置引擎。
-  本次重打包还补了局部重绘页的 **LoRA / 加速适配器挂载**（此前只有 checkpoint，无法挂 4-step 加速 LoRA）。
+  本次重打包还修了对比弹窗的「对比位置」与时间读出不换行。
 - 未做真实 GUI 的完整点击走查：校准通过 CLI 直接调用引擎完成，页面交互只有类型检查与后端用例覆盖。
 - `build.ps1` 与 `installer/installer.nsi` 的 UTF-8 BOM 已按字节检查（`EF BB BF`）。
 - 空提示词缺陷（实测 `tela: --prompt is missing`）修复，新增规则 35（`V35_PROMPT_REQUIRED`）与诊断码

@@ -7246,6 +7246,13 @@ html[data-reduce-motion="true"] *::after {
   min-width: 120px;
 }
 
+/* The labels and the time readout must never wrap; the slider gives way. */
+.inpaint-compare-controls > span {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .inpaint-compare-hint { margin: 0; }
 
 @media (max-width: 980px) {
