@@ -65,7 +65,7 @@ function createCanvas(width: number, height: number): {
 }
 
 /** Encode a canvas as raw base64 PNG (no `data:` prefix). */
-function canvasToPngBase64(canvas: HTMLCanvasElement): Promise<string> {
+export function canvasToPngBase64(canvas: HTMLCanvasElement): Promise<string> {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (!blob) {

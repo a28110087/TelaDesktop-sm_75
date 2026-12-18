@@ -56,20 +56,26 @@
 ### 验证
 
 - `pytest` **1203 passed**；`tsc --noEmit` 通过。本轮重打包新增规则 35（空提示词阻断）、`JOB_PROMPT_MISSING` 诊断，以及按 tela 官方示例（`docs/cli.md` + `skills/tela/tasks/minimax-h3/i2i.md`）重写的 FaceFix 提示词 AI 优化（`app/prompt_facefix.py` + `mode=inpaint` 分支，16 条用例）。
-- `build.ps1` 完整流水线通过（0.13.0 重打包）：前端 bundle `index-D2MhG73X.js` 797,878 字节 / `index-4oH6gZVA.css` 95,140 字节；
-  `dist\TelaDesktop` 47,706,640 字节；`dist\TelaDesktop-Setup-0.13.0.exe` 22,895,138 字节
-  （SHA256 `E2B9118187D0A13B5F3888177B602DB2A9FA76931C79BB86E429D47C3C4A1A24`）；
-  冒烟健康检查通过（临时端口 4590）；exe 与安装包 FileVersion/ProductVersion 均为 `0.13.0`；
+- `build.ps1` 完整流水线通过（0.13.0 重打包）：前端 bundle `index-Dpft4gTI.js` 816,341 字节 / `index-dSU8DQai.css` 96,534 字节；
+  `dist\TelaDesktop` 47,726,497 字节；`dist\TelaDesktop-Setup-0.13.0.exe` 22,904,042 字节
+  （SHA256 `4AA933D580861AE5CC0AEFB61542D1A655704579E80AA580BFF978FBE435BFDB`）；
+  冒烟健康检查通过（临时端口 3780）；exe 与安装包 FileVersion/ProductVersion 均为 `0.13.0`；
   安装包已同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.13.0.exe`。未内置引擎。
-  本次重打包还修了对比弹窗的「对比位置」与时间读出不换行。
-- 未做真实 GUI 的完整点击走查：校准通过 CLI 直接调用引擎完成，页面交互只有类型检查与后端用例覆盖。
+- **绘制遮罩（H04 第一阶段，本次重打包）**：新增 `web/src/lib/maskPaint.ts` 与
+  `web/src/components/inpaint/MaskPaintDialog.tsx`；遮罩卡在「选择遮罩」「从作品库选」之后新增
+  「绘制遮罩 / 编辑遮罩」（仅图片画布，视频与 MP4 遮罩禁用）。编辑器以画布原图为底衬，
+  提供画笔 / 橡皮 / 矩形 / 平移、4–200px 笔刷、填充全部、清空、60 步撤销重做、100–400% 缩放与
+  1px 网格；保存时按画布自然分辨率重放操作，全黑二次确认后经 `POST /api/inpaint/mask` 存为
+  新的不可变 PNG（编辑现有遮罩不覆盖旧文件）。方案 B 的约定：视频画布、逐帧 / 关键帧遮罩与
+  MP4 遮罩导出不做（Phase 2）。
+- 未做真实 GUI 的完整点击走查：绘制遮罩的指针手感 / 缩放 / 保存往返只有类型检查与前端逻辑自测覆盖。
 - `build.ps1` 与 `installer/installer.nsi` 的 UTF-8 BOM 已按字节检查（`EF BB BF`）。
 - 空提示词缺陷（实测 `tela: --prompt is missing`）修复，新增规则 35（`V35_PROMPT_REQUIRED`）与诊断码
   `JOB_PROMPT_MISSING`；本项属于 **0.13.0 重打包**的一部分（不另起版本）。
 
 ### 已知限制
 
-- H04 画刷绘制未做，只能导入现成遮罩；逐帧视频遮罩绘制、latent `.safetensors` 画布 UI 也没有。
+- H04 图片画布画刷已交付；逐帧视频遮罩绘制、关键帧遮罩与 latent `.safetensors` 画布 UI 未做。
 - 中文路径的导出脚本（`.ps1` / `.bat`）仍不带别名层，应用外直接跑 tela 可能失败。
 - 未在真实 GUI 中做完整点击流程与结果对比观感验证。
 

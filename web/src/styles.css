@@ -7264,3 +7264,111 @@ html[data-reduce-motion="true"] *::after {
     grid-template-columns: 1fr;
   }
 }
+
+/* 绘制遮罩弹窗（图片画布）：工具栏 / 可滚动舞台 / 网格与笔刷光标。 */
+.mask-paint-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 13px;
+  flex: none;
+}
+
+.mask-paint-toolbar .btn {
+  flex: none;
+}
+
+.mask-paint-divider {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  background: var(--border-soft);
+}
+
+.mask-paint-size {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.mask-paint-size .inpaint-range {
+  width: 140px;
+}
+
+.mask-paint-size-input {
+  width: 62px;
+  flex: none;
+  text-align: center;
+}
+
+/* Fixed-height viewport with its own scroll: drawing never grows the page. */
+.mask-paint-stage {
+  height: 62vh;
+  max-height: 62vh;
+  flex: none;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: var(--bg-deep);
+  overscroll-behavior: contain;
+}
+
+.mask-paint-canvas-wrap {
+  position: relative;
+  margin: 0 auto;
+  line-height: 0;
+}
+
+.mask-paint-canvas-wrap > canvas {
+  display: block;
+  touch-action: none;
+}
+
+.mask-paint-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.75),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.4);
+  background: rgba(255, 255, 255, 0.06);
+  pointer-events: none;
+}
+
+/* 1px lines spaced one natural pixel apart; the gradient period is inline. */
+.mask-paint-grid {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.mask-paint-thumb {
+  display: block;
+  flex: none;
+  width: 120px;
+  height: auto;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: #000;
+}
+
+.mask-paint-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 100%;
+  color: var(--text-faint);
+  font-size: 12px;
+}

@@ -5,6 +5,7 @@ import {
   LibraryBig,
   ListVideo,
   Paintbrush,
+  PenLine,
   Play,
   Plus,
   Trash2,
@@ -27,6 +28,7 @@ import { BeforeAfterCompare } from "../components/inpaint/BeforeAfterCompare";
 import { FaceFixPromptDialog } from "../components/inpaint/FaceFixPromptDialog";
 import { InpaintCanvas } from "../components/inpaint/InpaintCanvas";
 import { MaskControls } from "../components/inpaint/MaskControls";
+import { MaskPaintDialog } from "../components/inpaint/MaskPaintDialog";
 import {
   Badge,
   Button,
@@ -103,6 +105,7 @@ export function InpaintPage({ onNavigate }: { onNavigate: (hash: string) => void
   const [libraryMaskOpen, setLibraryMaskOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [facefixAiOpen, setFacefixAiOpen] = useState(false);
+  const [paintOpen, setPaintOpen] = useState(false);
   const [debounced, setDebounced] = useState<Spec | null>(null);
   /** Ticks the footer elapsed clock while a job is queued / running. */
   const [clock, setClock] = useState(() => Date.now());
@@ -513,6 +516,21 @@ export function InpaintPage({ onNavigate }: { onNavigate: (hash: string) => void
       ? canvasProbe.kind
       : kindFromPath(canvas);
   const maskKind = kindFromPath(mask);
+  // Paint-mask v1 is image-canvas only: video canvases must import an MP4 mask
+  // (rule 34 pairs video canvases with MP4 masks), and an MP4 mask itself is not
+  // editable in the browser. Explain the exact block instead of only disabling.
+  const paintBlockReason = !canvas
+    ? "先选择图片画布"
+    : !canCanvas
+      ? "当前引擎不支持 --canvas，请先更新引擎"
+      : canvasProbe?.kind === "video"
+        ? "视频画布请导入 MP4 遮罩；绘制遮罩目前只支持图片画布"
+        : maskKind === "video"
+          ? "MP4 遮罩无法编辑，请先清除或换一个图片遮罩"
+          : canvasProbe?.kind !== "image"
+            ? "画布信息不可用，暂时无法绘制遮罩"
+            : undefined;
+  const paintDisabled = Boolean(paintBlockReason);
   const sizeMismatch = Boolean(
     canvasProbe?.width &&
       canvasProbe.height &&
@@ -700,6 +718,16 @@ export function InpaintPage({ onNavigate }: { onNavigate: (hash: string) => void
                     onClick={() => setLibraryMaskOpen(true)}
                   >
                     从作品库选
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<PenLine size={13} />}
+                    disabled={paintDisabled}
+                    title={paintBlockReason}
+                    onClick={() => setPaintOpen(true)}
+                  >
+                    {mask && maskKind === "image" ? "编辑遮罩" : "绘制遮罩"}
                   </Button>
                   {mask && (
                     <Button
@@ -1261,6 +1289,32 @@ export function InpaintPage({ onNavigate }: { onNavigate: (hash: string) => void
           if (item) void applyMask(item.path);
         }}
       />
+
+      {/* Mount only for a probed image canvas with real dimensions: the editor
+          allocates two natural-resolution canvases, so never open it at 0×0. */}
+      {paintOpen &&
+        canvasProbe?.kind === "image" &&
+        canvasProbe.width != null &&
+        canvasProbe.height != null &&
+        canvasProbe.width > 0 &&
+        canvasProbe.height > 0 && (
+          <MaskPaintDialog
+            open={paintOpen}
+            canvasPath={np.canvas}
+            canvasWidth={canvasProbe?.width ?? 0}
+            canvasHeight={canvasProbe?.height ?? 0}
+            initialMaskPath={maskKind === "image" ? mask : ""}
+            onClose={() => setPaintOpen(false)}
+            onSaved={(saved) => {
+              patch((draft) => {
+                draft.inpaint = { ...inpaintOf(draft), mask: saved.path };
+              });
+              setMaskProbe({ width: saved.width, height: saved.height });
+              toast.success("遮罩已保存", `${saved.width}×${saved.height}`);
+              setPaintOpen(false);
+            }}
+          />
+        )}
     </div>
   );
 }

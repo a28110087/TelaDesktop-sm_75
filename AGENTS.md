@@ -41,10 +41,10 @@
   - **配音提示词规范与 AI 优化（`0.12.2` 重打包）**：`app/prompt_dub.py` 按 tela 文档整理 `--dub` 写法（只写声音层、`<d>[语言] … </d>` 台词、`(S1)`、2–3 词/秒、禁写引用标签 / 几何 / 字段名）并做后处理校验；`PromptService.optimize()` 在 `mode=dub` 时走 `_run_dub()`（时长 `options.durationSeconds` → 源视频 ffprobe → 未知；缺 `<d>` 自动重试一次；`meta.dub`），云端 / 本地通道与提示词助手共用；配音页提示词区新增「AI 优化」弹窗（`DubPromptDialog`），预览后写回输入框；`builtin:dub` 模板；规范写进 `docs/usage.md` §配音。
   - **局部重绘 / FaceFix（`0.13.0`）**：新 `#/tools/inpaint` 全页（画布 / 蒙版 / 前后对比 / 参数），`app/inpaint.py` 负责画布与蒙版探测、蒙版落盘与预检；`app/spec.py` 为 mode `inpaint` 增加 typed 字段与 `followCanvas`，图像画布固定 `frames=1`；`app/command.py` 输出 `--canvas` / `--mask` / `--denoise`（<1）/ `--diff-diffusion`（on|off）/ `--facefix`，跟随画布时省略 `--size` / `--width` / `--height` / `--frames`（图像画布仍发 `--frames 1`），输出后缀按画布类型；`app/validate.py` 规则 **34**（`V34_INPAINT_CANVAS_REQUIRED` / `_CANVAS_MISSING` / `_CANVAS_KIND` / `_MASK_REQUIRED` / `_MASK_MISSING` / `_MASK_KIND` / `_CONFLICT` / `_IMAGE_FRAMES`）；`POST /api/inpaint/mask` 供前端保存蒙版；`app/media.py` 的 `probe_video` 返回 `hasAudio`；前端 `web/src/pages/Inpaint.tsx`、`web/src/components/inpaint/{InpaintCanvas,MaskControls,BeforeAfterCompare}.tsx`、`web/src/lib/mask.ts`；工具页的局部重绘卡已启用，`inpaint` 从工作台模式选择器移除（含 `inpaint` 的旧草稿被过滤，Generate 显示迁移提示）。真机校准见 §9。
   - 仍未做：模型离线 zip 导入、`tela quantize` 向导、serve 在线试调（backlog Task 6）、Ideogram 4.6 模型线（backlog Task 7）、独立示例工程。
-- 验证状态（最近一次，`0.13.0` 重打包，2026-12-18）：`pytest` **1203 passed**（新增规则 35 空提示词 / `JOB_PROMPT_MISSING` 诊断 / FaceFix 提示词 AI 优化 16 条；其余同 0.13.0 的局部重绘 / 规则 34 / 蒙版 API / `hasAudio` 用例）；`tsc --noEmit` 通过；`build.ps1` 完整流水线通过（冒烟健康检查通过，exe 与安装包 FileVersion/ProductVersion 均为 `0.13.0`）。局部重绘的真机校准（引擎 0.5.22、RTX 5090、INT4）见 `docs/superpowers/specs/2026-12-18-inpaint-facefix-design.md` 附录 A.1。
-- 产物（2026-12-18，**`0.13.0` 重打包**；`build.ps1` 完整流水线通过、冒烟健康检查通过；未内置引擎；含局部重绘 / FaceFix（LoRA 挂载、内联生成进度、按 tela 官方示例的 FaceFix 提示词 AI 优化、对比弹窗不换行）、规则 35 空提示词拦截、未剪枝 Comfy-Org 检查点支持、TAEH3 实时预览（4 fps、Kitty/ANSI 不混用）、下载代理 / 跨盘转存修复、配音提示词规范与配音页 AI 优化、采样预览按画面比例自适应；前端 bundle `index-D2MhG73X.js` 797,878 字节 / `index-4oH6gZVA.css` 95,140 字节）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 47,706,640 字节，FileVersion/ProductVersion 均为 `0.13.0`）。
-  - `dist\TelaDesktop-Setup-0.13.0.exe` —— NSIS 安装包（22,895,138 字节，SHA256 `E2B9118187D0A13B5F3888177B602DB2A9FA76931C79BB86E429D47C3C4A1A24`）。
+- 验证状态（最近一次，`0.13.0` 重打包，2026-12-18）：`pytest` **1203 passed**（新增规则 35 空提示词 / `JOB_PROMPT_MISSING` 诊断 / FaceFix 提示词 AI 优化 16 条；其余同 0.13.0 的局部重绘 / 规则 34 / 蒙版 API / `hasAudio` 用例）；`tsc --noEmit` 通过；`build.ps1` 完整流水线通过（冒烟健康检查通过，exe 与安装包 FileVersion/ProductVersion 均为 `0.13.0`）。本轮重打包新增**绘制遮罩**（图片画布，`MaskPaintDialog` + `lib/maskPaint.ts`）；无后端改动。局部重绘的真机校准（引擎 0.5.22、RTX 5090、INT4）见 `docs/superpowers/specs/2026-12-18-inpaint-facefix-design.md` 附录 A.1。
+- 产物（2026-12-18，**`0.13.0` 重打包**；`build.ps1` 完整流水线通过、冒烟健康检查通过；未内置引擎；含局部重绘 / FaceFix（图片画布绘制遮罩、LoRA 挂载、内联生成进度、按 tela 官方示例的 FaceFix 提示词 AI 优化、对比弹窗不换行）、规则 35 空提示词拦截、未剪枝 Comfy-Org 检查点支持、TAEH3 实时预览（4 fps、Kitty/ANSI 不混用）、下载代理 / 跨盘转存修复、配音提示词规范与配音页 AI 优化、采样预览按画面比例自适应；前端 bundle `index-Dpft4gTI.js` 816,341 字节 / `index-dSU8DQai.css` 96,534 字节）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 47,726,497 字节，FileVersion/ProductVersion 均为 `0.13.0`）。
+  - `dist\TelaDesktop-Setup-0.13.0.exe` —— NSIS 安装包（22,904,042 字节，SHA256 `4AA933D580861AE5CC0AEFB61542D1A655704579E80AA580BFF978FBE435BFDB`）。
   - `F:\TelaStudio-发布\TelaDesktop-Setup-0.13.0.exe` —— 工作区外的发布副本（同一构建）。
   - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` / `0.12.0` / `0.12.1` / `0.12.2` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
@@ -136,7 +136,7 @@ web/                     React + TypeScript 前端
   src/pages/PromptAssistant.tsx  工具中心提示词助手全页（#/tools/prompt）
   src/pages/Inpaint.tsx  局部重绘页（#/tools/inpaint）：画布 / 蒙版 / FaceFix 参数与前后对比
   src/components/prompt/  PromptAssistantPanel、PromptOptimizeDialog、PromptLibraryDialog（工作台提示词库）、DubPromptDialog（配音 AI 优化）
-  src/components/inpaint/  InpaintCanvas（画布预览与蒙版绘制）、MaskControls（蒙版来源 / 工具）、BeforeAfterCompare（前后对比）
+  src/components/inpaint/  InpaintCanvas（画布预览与蒙版叠加）、MaskControls（蒙版来源 / 工具）、MaskPaintDialog（绘制遮罩编辑器）、BeforeAfterCompare（前后对比）
   src/components/refmod/  RefModV05Dialogs（批量创建 / 导入外部 RefMod）
   src/components/storyboard/  ShotCard、ShotList、Timeline、StoryboardBar、ModelCard、AudioCard
   src/components/library/ 作品卡片、媒体预览（图片/视频/回退提示）
@@ -149,6 +149,7 @@ web/                     React + TypeScript 前端
   src/lib/queries.ts     TanStack Query hooks（含 useJobs / useJob / useJobLogs）
   src/lib/spec.ts        Spec 路径读写、六段式解析/序列化、帧数与尺寸吸附镜像
   src/lib/mask.ts        局部重绘蒙版：画布坐标 ↔ 蒙版像素、蒙版编码与上传、前后对比工具
+  src/lib/maskPaint.ts   遮罩绘制：笔刷/矩形/填充操作模型、坐标映射、重放、全黑检测
   src/lib/useEvents.ts   EventSource + SSE 事件到 store/query 的桥接（engine.* 与 job.*）
   src/lib/router.ts      手写 hash 路由（含 #/queue/<jobId>）
   src/stores/            Zustand：ui / live（含 jobEvents）/ toasts / workbench / update（更新弹窗）
@@ -524,7 +525,7 @@ pnpm build
   - 音频：`--audio <canvas>` 能保留画布音轨，但对**静音视频**会报 `has no audio`；**省略 `--audio` 会重新生成音频**，所以「不保留音频」必须显式传 `none`，不能靠省略参数表达。
   - 中文画布 / 蒙版 / 输出路径在本次校准中可用；`app/pathalias.py` 仍保留为兜底，但导出的 `.ps1` / `.bat` 对中文路径仍未修复（应用外直接跑 tela 仍会失败）。
   - **空提示词会被引擎拒绝**：`jobs.py` 总会写 `assets/prompt.txt`，`command.py` 发 `--prompt @<file>`；文件为空或只含空格 / 换行时 tela 0.5.22 实测报 `tela: --prompt is missing` + usage（缺文件则是另一条 `prompt: cannot read … (not a regular file)`）。现在由规则 35（`V35_PROMPT_REQUIRED`）在入队前阻断，覆盖除 storyboard / refmod / replay / dub 之外的所有渲染模式；诊断侧对应 `JOB_PROMPT_MISSING`。
-  - **未交付**：H04 画笔涂抹、逐帧视频蒙版、latent `.safetensors` 画布 UI。打包已通过（`build.ps1` 完整流水线 + 冒烟），但**未做真实 GUI 的完整点击走查**。
+  - **未交付**：视频画布的遮罩绘制（逐帧 / 关键帧与 MP4 遮罩导出，Phase 2）、latent `.safetensors` 画布 UI。图片画布的绘制遮罩（H04 第一阶段）已交付：`MaskPaintDialog` + `lib/maskPaint.ts`，画笔 / 橡皮 / 矩形 / 填充 / 撤销重做 / 100–400% 缩放平移，导出与画布同尺寸的静态 PNG 并走 `POST /api/inpaint/mask`；编辑现有 PNG 遮罩会生成新文件，不覆盖旧文件。打包已通过（`build.ps1` 完整流水线 + 冒烟），但**未做真实 GUI 的完整点击走查**。
 - **Task 6/7 仍待办（不在 `0.11.0`）**：serve `/v1/videos` 在线试调（API Key 注入 / 代理 /
   保存成品）与 Ideogram 4.6 模型线（family 分支、专用夹具、三种真机图）都未实现；不要给
   `#/serve` 加试调入口，也不要把 Ideogram 加进模型清单/模式校验，直到按 backlog 计划实现。
