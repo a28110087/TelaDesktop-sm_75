@@ -55,14 +55,16 @@
 
 ### 验证
 
-- `pytest` **1165 passed**；`tsc --noEmit` 通过。
-- `build.ps1` 完整流水线通过：前端 bundle `index-Bd-ZqJAe.js` 791,032 字节 / `index-CWwG78X7.css` 95,042 字节；
-  `dist\TelaDesktop` 47,691,927 字节；`dist\TelaDesktop-Setup-0.13.0.exe` 22,886,672 字节
-  （SHA256 `45DB12600D96B190378EA8C3A4F5785747EC87B914FF76850E6B18D1C9A77EE8`）；
-  冒烟健康检查通过（临时端口 6866）；exe 与安装包 FileVersion/ProductVersion 均为 `0.13.0`；
+- `pytest` **1187 passed**；`tsc --noEmit` 通过。本轮重打包新增规则 35（空提示词阻断）与 `JOB_PROMPT_MISSING` 诊断：实测空 / 纯空白提示词会让 tela 报 `--prompt is missing`，此前未拦。
+- `build.ps1` 完整流水线通过（0.13.0 重打包）：前端 bundle `index-Dv7cZDCH.js` 791,090 字节 / `index-CWwG78X7.css` 95,042 字节；
+  `dist\TelaDesktop` 47,692,613 字节；`dist\TelaDesktop-Setup-0.13.0.exe` 22,891,594 字节
+  （SHA256 `11667A4BED8B7AA4CE81306BB44E7A1B5A0B8ED3E35B90C68CC8B57919A3F88F`）；
+  冒烟健康检查通过（临时端口 8414）；exe 与安装包 FileVersion/ProductVersion 均为 `0.13.0`；
   安装包已同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.13.0.exe`。未内置引擎。
 - 未做真实 GUI 的完整点击走查：校准通过 CLI 直接调用引擎完成，页面交互只有类型检查与后端用例覆盖。
 - `build.ps1` 与 `installer/installer.nsi` 的 UTF-8 BOM 已按字节检查（`EF BB BF`）。
+- 空提示词缺陷（实测 `tela: --prompt is missing`）修复，新增规则 35（`V35_PROMPT_REQUIRED`）与诊断码
+  `JOB_PROMPT_MISSING`；本项属于 **0.13.0 重打包**的一部分（不另起版本）。
 
 ### 已知限制
 

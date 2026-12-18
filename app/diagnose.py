@@ -181,6 +181,18 @@ RULES: tuple[Rule, ...] = (
             "权重损坏",
         ),
     ),
+    # Empty or whitespace-only ``--prompt @file``: tela 0.5.22 reports
+    # "tela: --prompt is missing" followed by the usage block. A genuinely
+    # missing file says "cannot read … (not a regular file)" instead, so this
+    # literal is unambiguous. It has to stay ahead of JOB_BAD_ARGUMENT (usage
+    # noise) and of any generic argument fallback; the ``--shots`` prompt
+    # mappings live in ``diagnose()`` itself and never contain this literal.
+    _rule(
+        "JOB_PROMPT_MISSING",
+        "提示词为空，引擎拒绝渲染",
+        "在提示词卡里填写内容后重试；只含空格/换行的提示词同样算空。",
+        ("--prompt is missing",),
+    ),
     _rule(
         "JOB_BAD_ARGUMENT",
         "命令行参数被引擎拒绝",

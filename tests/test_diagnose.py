@@ -288,3 +288,30 @@ def test_unpruned_rules_do_not_shadow_corruption_or_missing_models() -> None:
     assert diagnose(1, "safetensors: invalid header length")["code"] == "JOB_WEIGHTS_CORRUPT"
     assert diagnose(1, "checkpoint not found: x.safetensors")["code"] == "JOB_MODEL_MISSING"
 
+
+PROMPT_MISSING_LOG = """\
+tela: --prompt is missing
+usage: tela render [options]
+  --prompt <file>       prompt text file
+  --shots <file>        storyboard shots
+"""
+
+
+def test_blank_prompt_file_is_diagnosed_as_prompt_missing() -> None:
+    result = diagnose(2, PROMPT_MISSING_LOG, "0.5.22")
+    assert result["code"] == "JOB_PROMPT_MISSING"
+    assert result["message"] == "提示词为空，引擎拒绝渲染"
+    assert result["hint"] == "在提示词卡里填写内容后重试；只含空格/换行的提示词同样算空。"
+    assert "--prompt is missing" in result["detail"]
+
+
+def test_prompt_missing_rule_does_not_collide_with_shots_mappings() -> None:
+    # A real unreadable prompt file is a different error and must not be
+    # relabelled as a blank prompt.
+    unreadable = diagnose(
+        1, "tela: prompt: cannot read C:\\tmp\\prompt.txt (not a regular file)", "0.5.22"
+    )
+    assert unreadable["code"] != "JOB_PROMPT_MISSING"
+    shots = diagnose(1, "tela: --shots: shot 3 is missing a string 'prompt'", "0.5.22")
+    assert shots["code"] == "JOB_STORYBOARD_SHOT_INVALID"
+

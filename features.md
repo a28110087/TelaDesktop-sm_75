@@ -420,6 +420,7 @@ app/
 | 29 | 输出文件名（`output.name` / `output.nameTemplate`）渲染结果不可用：为空、含 `..` / 路径分隔符 / 控制字符，或撞上 Windows 保留设备名（`con`、`nul` 等） | 阻断 | 定位到 `output.nameTemplate`；可用占位符 `{mode}` `{seed}` `{steps}` `{frames}` `{size}` `{sampler}` |
 | 30 | 故事板：没有镜头（`V30_STORYBOARD_SHOTS`）、当前引擎不支持 `--shots`（`V30_STORYBOARD_UNSUPPORTED`）、某镜 `<Picture N>` 超出全局图片参考数（`V30_STORYBOARD_PICTURE_RANGE`），以及逐镜检查——某镜提示词为空、`frames` 不在 `17k+5` 网格、同时给了 `frames` 与 `seconds`、字段不被引擎支持（`prev` 等被丢弃） | 阻断 / 警告 / 提示 | 定位到 `storyboard` 或 `storyboard.shots.<i>.*`；帧数一键吸附到 `1 + 17k`；镜头只接受 `prompt` / `frames` / `seconds` / `seed` / `prompt_neg` |
 | 34 | 局部重绘：`inpaint` 模式缺画布 / 遮罩，画布或遮罩文件不存在 / 类型不支持；图片画布帧数不为 1；FaceFix 与 `--remake` / 首帧 / 尾帧 / `--pins` 冲突；`--canvas` / `--mask` / `--facefix` 与 `--controlnet` / `--spectral` 冲突 | 阻断 | 定位到 `inpaint.canvas` / `inpaint.mask` / `inpaint.facefix` / `advanced.extraArgs`；code 为 `V34_*` |
+| 35 | 空提示词（所有渲染模式，storyboard / refmod / replay / dub 除外）：空串或只含空格 / 换行 | 阻断 | 定位到 `prompt.text`；空提示词会被引擎拒绝（`tela: --prompt is missing`），code 为 `V35_PROMPT_REQUIRED` |
 
 ---
 

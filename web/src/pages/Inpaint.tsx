@@ -762,6 +762,7 @@ export function InpaintPage({ onNavigate }: { onNavigate: (hash: string) => void
             onChange={onPromptChange}
             getLatestSpec={() => specRef.current ?? undefined}
             showOptimize={false}
+            notice={issues.find((issue) => issue.code === "V35_PROMPT_REQUIRED") ?? null}
           />
 
           <AssetSlots

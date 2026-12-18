@@ -216,6 +216,7 @@ def validate_spec(
     _rule_shift(spec, ctx, issues)
     _rule_picture_refs(spec, ctx, issues)
     _rule_prompt_sections(spec, ctx, issues)
+    _rule_prompt_required(spec, ctx, issues)
     _rule_dialogue(spec, ctx, issues)
     _rule_models(spec, ctx, issues)
     _rule_output_dir(spec, ctx, issues)
@@ -862,6 +863,38 @@ def _rule_prompt_sections(spec: dict[str, Any], ctx: ValidationContext, issues: 
             field="prompt.text",
             hint="补齐后引擎更容易识别镜头与声音结构。",
         )
+
+
+# Modes that never read ``assets/prompt.txt``: storyboard renders per-shot
+# prompts (``--shots``), refmod writes a safetensors tensor, replay reuses the
+# embedded RenderSpec (``--from``), and dub has its own V32_DUB_PROMPT rule.
+PROMPTLESS_MODES = frozenset({"storyboard", "refmod", "replay", "dub"})
+
+
+def _rule_prompt_required(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
+    """Rule 35: every mode that emits ``--prompt`` needs a non-blank prompt.
+
+    ``jobs.py`` always writes ``assets/prompt.txt`` and ``command.py`` passes it
+    as ``--prompt @<file>``; with empty (or whitespace-only) text tela 0.5.22
+    fails with ``tela: --prompt is missing``. A missing file has a different
+    error (``prompt: cannot read … (not a regular file)``), so only the blank
+    text case is blocked here.
+    """
+    mode = str(spec.get("mode") or "")
+    if mode in PROMPTLESS_MODES:
+        return
+    text = str((spec.get("prompt") or {}).get("text") or "")
+    if text.strip():
+        return
+    _add(
+        issues,
+        "V35_PROMPT_REQUIRED",
+        35,
+        "block",
+        "提示词不能为空",
+        field="prompt.text",
+        hint="在提示词卡里写清楚要生成/修改的内容；空提示词会被引擎拒绝（tela: --prompt is missing）。",
+    )
 
 
 def _rule_dialogue(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:

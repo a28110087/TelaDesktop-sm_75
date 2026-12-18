@@ -1771,3 +1771,46 @@ def test_non_inpaint_mode_canvas_kind_still_checked(tmp_path: Path) -> None:
     """A leftover inpaint.canvas on t2v is still argv-bound, so keep the type check."""
     spec = _spec({"mode": "t2v", "inpaint": {"canvas": str(tmp_path / "a.txt")}})
     assert "V34_INPAINT_CANVAS_KIND" in _codes(validate_spec(spec))
+
+
+# ---------------------------------------------------------------------------
+# Rule 35: blank prompt (tela: --prompt is missing)
+#
+# ``jobs.py`` writes ``assets/prompt.txt`` for every render and ``command.py``
+# passes it as ``--prompt @<file>``. An empty or whitespace-only file makes tela
+# 0.5.22 fail with "tela: --prompt is missing" (a *missing* file reports
+# "cannot read … (not a regular file)" instead), so rule 35 blocks it before
+# enqueue for every mode that emits --prompt.
+# ---------------------------------------------------------------------------
+
+BLANK_PROMPT = ["", "   ", " \n\t \r\n "]
+
+
+@pytest.mark.parametrize("text", BLANK_PROMPT)
+@pytest.mark.parametrize("mode", ["t2v", "i2v", "inpaint", "ref2va-multi", "long-video"])
+def test_blank_prompt_blocks_every_render_mode(mode: str, text: str) -> None:
+    spec = _spec({"mode": mode, "prompt": {"text": text}})
+    issue = _issue(validate_spec(spec), "V35_PROMPT_REQUIRED")
+    assert issue["level"] == "block"
+    assert issue["field"] == "prompt.text"
+    assert issue["ruleId"] == 35
+
+
+@pytest.mark.parametrize("mode", ["storyboard", "refmod", "replay", "dub"])
+def test_blank_prompt_is_ignored_by_promptless_modes(mode: str) -> None:
+    spec = _spec(
+        {
+            "mode": mode,
+            "prompt": {"text": ""},
+            "storyboard": {"shots": [{"prompt": "a"}]},
+            "refmod": {"outName": "hero"},
+            "replay": {"from": "a.mp4"},
+            "dub": {"source": "a.mp4"},
+        }
+    )
+    assert "V35_PROMPT_REQUIRED" not in _codes(validate_spec(spec))
+
+
+def test_filled_prompt_never_trips_rule_35() -> None:
+    spec = _spec({"mode": "t2v", "prompt": {"text": "a cat"}})
+    assert "V35_PROMPT_REQUIRED" not in _codes(validate_spec(spec))
