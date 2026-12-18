@@ -135,6 +135,38 @@ def test_optimize_dub_returns_sound_prompt(api) -> None:
     assert body["meta"]["dub"] == {"durationSeconds": 3.0, "source": ""}
 
 
+def test_optimize_inpaint_returns_facefix_prompt(api) -> None:
+    client, ctx, _tmp = api
+    ctx.prompts.cloud = FakeCloud(
+        "Sharp natural eyes, lips and skin texture matching her exact likeness."
+    )
+    response = client.post(
+        "/api/prompt/optimize",
+        json={
+            "spec": {
+                "mode": "inpaint",
+                "inpaint": {
+                    "canvas": "D:/clips/canvas.png",
+                    "mask": "D:/clips/mask.png",
+                    "facefix": True,
+                    "denoise": 0.4,
+                },
+                "prompt": {"text": "sharper eyes and skin"},
+            },
+            "brief": "sharper eyes and skin",
+            "action": "polish",
+            "options": {"existingPrompt": "sharper eyes and skin"},
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["prompt"]["text"].startswith("Sharp natural eyes")
+    assert body["prompt"]["warnings"] == []
+    assert body["meta"]["provider"] == "cloud"
+    assert body["meta"]["mode"] == "inpaint"
+    assert body["meta"]["inpaint"]["canvasKind"] == "image"
+
+
 def test_optimize_rejects_unsupported_mode(api) -> None:
     client, _ctx, _tmp = api
     response = client.post(

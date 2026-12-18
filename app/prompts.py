@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import assetvision, media, paths, prompt_dub
+from . import assetvision, inpaint, media, paths, prompt_dub, prompt_facefix
 from .config import SettingsStore
 from .events import EventBus
 from .llm_cloud import CloudProvider
@@ -216,6 +216,15 @@ class PromptService:
                 render_busy=render_busy,
                 ffmpeg=ffmpeg,
             )
+        if str(prepared.get("mode") or "") == "inpaint":
+            return self._run_facefix(
+                request_id,
+                prepared,
+                brief,
+                options,
+                started=started,
+                render_busy=render_busy,
+            )
         override = str(options.get("target") or "").strip()
         if override in {"T2VA", "I2VA", "FL2VA", "L2VA", "Ref2VA"}:
             target = override
@@ -394,6 +403,77 @@ class PromptService:
         meta["assetsUsed"] = 0
         meta["assetBriefsTruncated"] = False
         meta["dub"] = {"durationSeconds": seconds, "source": source}
+        self._phase(request_id, "done", "生成完成", started)
+        return {"requestId": request_id, "prompt": prompt, "meta": meta}
+
+    # -- localized inpainting / FaceFix prompts -------------------------
+    def _run_facefix(
+        self,
+        request_id: str,
+        prepared: dict[str, Any],
+        brief: str,
+        options: dict[str, Any],
+        *,
+        started: float,
+        render_busy: bool,
+    ) -> dict[str, Any]:
+        """Rewrite a draft into a prompt for the masked region only.
+
+        ``--canvas`` + ``--mask`` lock every untouched pixel and ``--facefix``
+        crops the mask bbox, so this path has no H3 fields, reference labels or
+        keyframes: one compact detail paragraph per ``app/prompt_facefix.py``.
+        """
+        config = self.settings.section("promptAssistant")
+        provider = str(config.get("provider") or "off")
+        self._require_provider(config, provider, render_busy)
+
+        existing = str(options.get("existingPrompt") or "").strip()
+        if not existing:
+            existing = " ".join(str(brief or "").split())
+        if not existing:
+            raise LlmError(
+                "PROMPT_EMPTY_BRIEF",
+                "请先写一句简短描述",
+                "人脸修复提示词需要一段描述作输入",
+            )
+
+        section = prepared.get("inpaint") or {}
+        canvas = str(section.get("canvas") or "").strip()
+        canvas_kind = "video" if inpaint.canvas_is_video(canvas) else "image"
+        facefix = bool(section.get("facefix"))
+        try:
+            denoise = float(section.get("denoise"))
+        except (TypeError, ValueError):
+            denoise = None
+
+        messages = prompt_facefix.build_messages(
+            existing=existing,
+            canvas_kind=canvas_kind,
+            facefix=facefix,
+            denoise=denoise,
+        )
+        self._phase(request_id, "generating", "生成人脸修复提示词…", started)
+        result = self._chat(provider, messages, config, started)
+        prompt = prompt_facefix.finalize(result.content)
+        if not str(prompt.get("text") or "").strip():
+            raise LlmError(
+                "PROMPT_EMPTY_RESULT",
+                "模型没有返回可用提示词",
+                "请重试，或换一个模型 / 调高本地上下文",
+            )
+
+        elapsed = int((time.perf_counter() - started) * 1000)
+        meta = result.as_meta()
+        meta["elapsedMs"] = elapsed
+        meta["repaired"] = False
+        meta["assetsUsed"] = 0
+        meta["assetBriefsTruncated"] = False
+        meta["mode"] = "inpaint"
+        meta["inpaint"] = {
+            "canvasKind": canvas_kind,
+            "facefix": facefix,
+            "denoise": denoise,
+        }
         self._phase(request_id, "done", "生成完成", started)
         return {"requestId": request_id, "prompt": prompt, "meta": meta}
 

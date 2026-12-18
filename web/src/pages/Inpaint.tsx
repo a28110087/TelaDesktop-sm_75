@@ -24,6 +24,7 @@ import {
 } from "../components/workbench/IssueList";
 import { PromptEditor } from "../components/workbench/PromptEditor";
 import { BeforeAfterCompare } from "../components/inpaint/BeforeAfterCompare";
+import { FaceFixPromptDialog } from "../components/inpaint/FaceFixPromptDialog";
 import { InpaintCanvas } from "../components/inpaint/InpaintCanvas";
 import { MaskControls } from "../components/inpaint/MaskControls";
 import {
@@ -34,10 +35,9 @@ import {
   InlineAlert,
   Input,
   IconButton,
-  Progress,
+  Modal,
   Select,
   Spinner,
-  StatusPill,
   Switch,
   Tooltip,
   usePageMeta,
@@ -101,7 +101,13 @@ export function InpaintPage({ onNavigate }: { onNavigate: (hash: string) => void
   const [commandOpen, setCommandOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [libraryMaskOpen, setLibraryMaskOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [facefixAiOpen, setFacefixAiOpen] = useState(false);
   const [debounced, setDebounced] = useState<Spec | null>(null);
+  /** Ticks the footer elapsed clock while a job is queued / running. */
+  const [clock, setClock] = useState(() => Date.now());
+  /** Guards the one-shot terminal toast; reset when a new job is submitted. */
+  const toastedJob = useRef<string | null>(null);
 
   const specRef = useRef<Spec | null>(null);
   const baseline = useRef("");
@@ -133,6 +139,43 @@ export function InpaintPage({ onNavigate }: { onNavigate: (hash: string) => void
   const validation = useValidation(debounced, { keepPrevious: true });
   const preview = useCommandPreview(debounced, Boolean(debounced), { keepPrevious: true });
   const jobQuery = useJob(activeJobId);
+
+  const liveJob = jobQuery.data;
+  const jobActive =
+    Boolean(activeJobId) &&
+    (!liveJob || liveJob.status === "queued" || liveJob.status === "running");
+
+  // 1 s tick for the footer's mm:ss elapsed clock (queued counts from createdAt,
+  // running from startedAt). Stops as soon as the job reaches a terminal state.
+  useEffect(() => {
+    if (!jobActive) return;
+    setClock(Date.now());
+    const timer = window.setInterval(() => setClock(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [jobActive]);
+
+  // Toast exactly once per submitted job reaching a terminal status. The ref is
+  // keyed by job id so SSE/poll updates cannot repeat the toast.
+  useEffect(() => {
+    const current = jobQuery.data;
+    if (!activeJobId || !current || current.id !== activeJobId) return;
+    const terminal =
+      current.status === "succeeded" ||
+      current.status === "failed" ||
+      current.status === "cancelled" ||
+      current.status === "interrupted";
+    if (!terminal || toastedJob.current === current.id) return;
+    toastedJob.current = current.id;
+    if (current.status === "succeeded") {
+      toast.success("局部重绘完成", "可以打开结果对比查看原画与成品。");
+    } else if (current.status === "failed") {
+      toast.error("局部重绘失败", current.error?.message || "引擎返回失败，请查看日志。");
+    } else if (current.status === "cancelled") {
+      toast.info("局部重绘已取消");
+    } else {
+      toast.warn("局部重绘中断", "任务被中断，可到队列中重试。");
+    }
+  }, [activeJobId, jobQuery.data]);
 
   // Load the saved draft, falling back to the mode defaults on a fresh install.
   useEffect(() => {
@@ -245,7 +288,8 @@ export function InpaintPage({ onNavigate }: { onNavigate: (hash: string) => void
       // canvas that was actually rendered, not whatever the spec says later.
       setActiveJobId(result.job.id);
       setSubmittedCanvas(inpaintOf(snapshot).canvas);
-      toast.success("局部重绘已入队", "完成后会在本页显示原画与结果的对比。");
+      toastedJob.current = null;
+      toast.success("局部重绘已入队", "完成后可用结果对比查看原画与成品。");
     },
     onError: (error) => toast.error("无法开始局部重绘", errorText(error)),
   });
@@ -448,6 +492,22 @@ export function InpaintPage({ onNavigate }: { onNavigate: (hash: string) => void
     job && job.status === "succeeded"
       ? job.artifacts.find((item) => item.kind === "video" || item.kind === "image")
       : undefined;
+  // Footer progress: mm:ss from createdAt while queued, from startedAt once
+  // running. A job that never reported a step falls back to its pct only.
+  const elapsedFrom = job ? (job.status === "queued" ? job.createdAt : job.startedAt ?? job.createdAt) : null;
+  const elapsedSeconds = elapsedFrom
+    ? Math.max(0, Math.floor((clock - Date.parse(elapsedFrom)) / 1000))
+    : 0;
+  const elapsedLabel = `${String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:${String(
+    elapsedSeconds % 60,
+  ).padStart(2, "0")}`;
+  const progressText =
+    job?.progress?.step != null && job.progress.total != null
+      ? `step ${job.progress.step}/${job.progress.total}`
+      : job?.progress?.pct != null
+        ? `${Math.round(job.progress.pct)}%`
+        : "";
+  const canCompare = Boolean(job && job.status === "succeeded" && artifact && submittedCanvas);
   const canvasKind: "image" | "video" | "" =
     canvasProbe?.kind === "image" || canvasProbe?.kind === "video"
       ? canvasProbe.kind
@@ -469,16 +529,18 @@ export function InpaintPage({ onNavigate }: { onNavigate: (hash: string) => void
       : !mask
         ? "需要先选择遮罩。"
         : "";
-  const submitDisabled = blocks > 0 || !canvas || !mask || stale || submit.isPending;
-  const submitReason = !canvas
-    ? "先选择画布"
-    : !mask
-      ? "先选择遮罩"
-      : blocks > 0
-        ? `还有 ${blocks} 个阻断项，打开校验详情处理`
-        : stale
-          ? "正在校验最新改动"
-          : "";
+  const submitDisabled = blocks > 0 || !canvas || !mask || stale || submit.isPending || jobActive;
+  const submitReason = jobActive
+    ? "当前任务仍在生成，请等待完成"
+    : !canvas
+      ? "先选择画布"
+      : !mask
+        ? "先选择遮罩"
+        : blocks > 0
+          ? `还有 ${blocks} 个阻断项，打开校验详情处理`
+          : stale
+            ? "正在校验最新改动"
+            : "";
   const saveLabel =
     saveState === "saving"
       ? "保存中…"
@@ -518,12 +580,12 @@ export function InpaintPage({ onNavigate }: { onNavigate: (hash: string) => void
             <Button
               variant="primary"
               icon={<Play size={14} />}
-              loading={submit.isPending}
+              loading={submit.isPending || jobActive}
               disabled={submitDisabled}
               title={submitReason || undefined}
               onClick={() => submit.mutate(spec)}
             >
-              开始生成
+              {jobActive ? "生成中…" : "开始生成"}
             </Button>
           </Tooltip>
         </div>
@@ -863,20 +925,23 @@ export function InpaintPage({ onNavigate }: { onNavigate: (hash: string) => void
             </CardBody>
           </Card>
 
-          <PromptEditor
-            spec={spec}
-            onChange={onPromptChange}
-            getLatestSpec={() => specRef.current ?? undefined}
-            showOptimize={false}
-            notice={issues.find((issue) => issue.code === "V35_PROMPT_REQUIRED") ?? null}
-          />
-
           <AssetSlots
             spec={spec}
             onChange={setSpec}
             inputs={["refs"]}
             modeLabel="局部重绘 / FaceFix"
             getLatestSpec={() => specRef.current ?? undefined}
+          />
+
+          <PromptEditor
+            spec={spec}
+            onChange={onPromptChange}
+            getLatestSpec={() => specRef.current ?? undefined}
+            showToolbar={false}
+            rows={9}
+            showOptimize={false}
+            onOptimize={() => setFacefixAiOpen(true)}
+            notice={issues.find((issue) => issue.code === "V35_PROMPT_REQUIRED") ?? null}
           />
 
           {canvasProbe?.kind === "video" && (
@@ -1048,112 +1113,6 @@ export function InpaintPage({ onNavigate }: { onNavigate: (hash: string) => void
         </div>
       </div>
 
-      {activeJobId && (
-        <Card>
-          <CardBody>
-            <div className="form-block-head">
-              <h4>本次结果</h4>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onNavigate(queueHash(activeJobId))}
-              >
-                在队列中打开
-              </Button>
-            </div>
-
-            {!job ? (
-              <p className="muted small row gap-1">
-                <Spinner size={12} /> 正在读取任务状态…
-              </p>
-            ) : job.status === "failed" ? (
-              <InlineAlert
-                tone="danger"
-                title="生成失败"
-                actions={
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => onNavigate(queueHash(activeJobId))}
-                  >
-                    查看日志
-                  </Button>
-                }
-              >
-                <p>{job.error?.message || "引擎返回失败，但没有错误信息。"}</p>
-                {job.error?.hint && <p className="muted small">{job.error.hint}</p>}
-              </InlineAlert>
-            ) : job.status === "succeeded" ? (
-              artifact && submittedCanvas ? (
-                <div className="wb-stack">
-                  <BeforeAfterCompare
-                    before={api.mediaUrl(submittedCanvas)}
-                    after={api.mediaUrl(artifact.path)}
-                    kind={artifact.kind === "video" ? "video" : "image"}
-                  />
-                  <div className="row gap-2 wrap muted small">
-                    <span className="mono truncate" title={artifact.path}>
-                      {basename(artifact.path)}
-                    </span>
-                    <span className="spacer" />
-                    <button
-                      type="button"
-                      className="link-btn"
-                      onClick={() => onNavigate(queueHash(activeJobId))}
-                    >
-                      在队列中打开
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <p className="muted small">任务完成但没有找到可对比的产物。</p>
-              )
-            ) : job.status === "cancelled" || job.status === "interrupted" ? (
-              <p className="muted small row gap-2">
-                <span>{job.status === "cancelled" ? "任务已取消。" : "任务中断。"}</span>
-                <button
-                  type="button"
-                  className="link-btn"
-                  onClick={() => onNavigate(queueHash(activeJobId))}
-                >
-                  在队列中查看
-                </button>
-              </p>
-            ) : (
-              <div className="wb-stack">
-                <div className="row gap-2 wrap">
-                  <StatusPill tone={job.status === "running" ? "running" : "idle"}>
-                    {job.status === "running" ? "生成中" : "排队中"}
-                  </StatusPill>
-                  {job.progress && (
-                    <span className="muted small">
-                      {job.progress.phase || "准备中"}
-                      {job.progress.step !== null && job.progress.total !== null
-                        ? ` · ${job.progress.step}/${job.progress.total}`
-                        : ""}
-                    </span>
-                  )}
-                  <span className="spacer" />
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onNavigate(queueHash(activeJobId))}
-                  >
-                    在队列中打开
-                  </Button>
-                </div>
-                {job.progress && (
-                  <Progress
-                    value={job.progress.pct}
-                    indeterminate={job.progress.pct === null || job.progress.pct === undefined}
-                  />
-                )}
-              </div>
-            )}
-          </CardBody>
-        </Card>
-      )}
-
       <Card>
         <CardBody>
           <div className="row gap-2 wrap">
@@ -1177,20 +1136,89 @@ export function InpaintPage({ onNavigate }: { onNavigate: (hash: string) => void
               命令预览
             </Button>
             <span className="spacer" />
+            {jobActive && (
+              <span className="row gap-1 muted small" aria-live="polite" data-field="job.progress">
+                {job?.status === "running" ? (
+                  <>
+                    <Spinner size={12} />
+                    {progressText && <span>{progressText}</span>}
+                  </>
+                ) : (
+                  <span>排队中</span>
+                )}
+                <span className="mono">· {elapsedLabel}</span>
+              </span>
+            )}
+            {canCompare && (
+              <Button variant="secondary" size="sm" onClick={() => setCompareOpen(true)}>
+                结果对比
+              </Button>
+            )}
+            {job?.status === "failed" && activeJobId && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onNavigate(queueHash(activeJobId))}
+              >
+                查看日志
+              </Button>
+            )}
             {submitReason && <span className="muted small">{submitReason}</span>}
             <Button
               variant="primary"
               icon={<Play size={14} />}
-              loading={submit.isPending}
+              loading={submit.isPending || jobActive}
               disabled={submitDisabled}
               title={submitReason || undefined}
               onClick={() => submit.mutate(spec)}
             >
-              开始生成
+              {jobActive ? "生成中…" : "开始生成"}
             </Button>
           </div>
         </CardBody>
       </Card>
+
+      {canCompare && artifact && submittedCanvas && (
+        <Modal
+          open={compareOpen}
+          onOpenChange={setCompareOpen}
+          title="结果对比"
+          description="左侧为提交时的画布，右侧为本次生成的成品。"
+          size="lg"
+        >
+          <BeforeAfterCompare
+            before={api.mediaUrl(submittedCanvas)}
+            after={api.mediaUrl(artifact.path)}
+            kind={artifact.kind === "video" ? "video" : "image"}
+          />
+          <div className="row gap-2 wrap muted small">
+            <span className="mono truncate" title={artifact.path}>
+              {basename(artifact.path)}
+            </span>
+            <span className="spacer" />
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => activeJobId && onNavigate(queueHash(activeJobId))}
+            >
+              在队列中打开
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {facefixAiOpen && (
+        <FaceFixPromptDialog
+          spec={spec}
+          onClose={() => setFacefixAiOpen(false)}
+          onApply={(text) => {
+            patch((draft) => {
+              draft.prompt.text = text;
+            });
+            setFacefixAiOpen(false);
+          }}
+        />
+      )}
 
       <IssueModal
         open={issueOpen}

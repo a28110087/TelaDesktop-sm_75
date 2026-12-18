@@ -33,6 +33,9 @@ export function PromptEditor({
   windowPlan = null,
   getLatestSpec,
   showOptimize = true,
+  showToolbar = true,
+  rows = 14,
+  onOptimize,
 }: {
   spec: Spec;
   onChange: (spec: Spec) => void;
@@ -51,6 +54,19 @@ export function PromptEditor({
    * (currently `inpaint`). The library / skeleton / text editing stay available.
    */
   showOptimize?: boolean;
+  /**
+   * Hide the editing-mode tabs, 提示词库 and 插入骨架 to slim the card down on
+   * tool pages that only need a plain prompt box (e.g. localized inpainting).
+   */
+  showToolbar?: boolean;
+  /** Initial visible height of the plain-text prompt box. */
+  rows?: number;
+  /**
+   * Custom rewrite entry. When set the 「AI 优化」 button calls this instead of
+   * opening `PromptOptimizeDialog` (the inpaint page opens its own FaceFix
+   * dialog because the backend mode is `inpaint`).
+   */
+  onOptimize?: () => void;
 }) {
   const [mode, setMode] = useState<Mode>("text");
   const [showNegative, setShowNegative] = useState(false);
@@ -140,50 +156,61 @@ export function PromptEditor({
       <header className="wb-card-head">
         <FileText size={15} />
         <h3>提示词</h3>
-        <div className="segmented" role="tablist" aria-label="提示词编辑方式">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeMode === "text"}
-            className={clsx(activeMode === "text" && "is-active")}
-            onClick={() => setMode("text")}
-          >
-            纯文本
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeMode === "sections"}
-            className={clsx(activeMode === "sections" && "is-active")}
-            onClick={() => setMode("sections")}
-          >
-            {format === "ref2va" ? "六段式" : "H3 三字段"}
-          </button>
-          {canEditBeats && (
+        {showToolbar && (
+          <div className="segmented" role="tablist" aria-label="提示词编辑方式">
             <button
               type="button"
               role="tab"
-              aria-selected={activeMode === "beats"}
-              className={clsx(activeMode === "beats" && "is-active")}
-              onClick={() => setMode("beats")}
-              title="按窗口逐段编辑（用 || 拼成一条提示词）"
+              aria-selected={activeMode === "text"}
+              className={clsx(activeMode === "text" && "is-active")}
+              onClick={() => setMode("text")}
             >
-              分窗 · {windows} 窗
+              纯文本
             </button>
-          )}
-        </div>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeMode === "sections"}
+              className={clsx(activeMode === "sections" && "is-active")}
+              onClick={() => setMode("sections")}
+            >
+              {format === "ref2va" ? "六段式" : "H3 三字段"}
+            </button>
+            {canEditBeats && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeMode === "beats"}
+                className={clsx(activeMode === "beats" && "is-active")}
+                onClick={() => setMode("beats")}
+                title="按窗口逐段编辑（用 || 拼成一条提示词）"
+              >
+                分窗 · {windows} 窗
+              </button>
+            )}
+          </div>
+        )}
         <span className="spacer" />
-        {showOptimize && (
-          <Button variant="secondary" size="sm" icon={<Sparkles size={13} />} onClick={() => setOptimizeOpen(true)}>
+        {(showOptimize || onOptimize) && (
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<Sparkles size={13} />}
+            onClick={() => (onOptimize ? onOptimize() : setOptimizeOpen(true))}
+          >
             AI 优化
           </Button>
         )}
-        <Button variant="ghost" size="sm" icon={<BookMarked size={13} />} onClick={() => setLibraryOpen(true)}>
-          提示词库
-        </Button>
-        <Button variant="ghost" size="sm" icon={<Wand2 size={13} />} onClick={insertSkeleton}>
-          插入{format === "ref2va" ? "六段" : "H3"}骨架
-        </Button>
+        {showToolbar && (
+          <>
+            <Button variant="ghost" size="sm" icon={<BookMarked size={13} />} onClick={() => setLibraryOpen(true)}>
+              提示词库
+            </Button>
+            <Button variant="ghost" size="sm" icon={<Wand2 size={13} />} onClick={insertSkeleton}>
+              插入{format === "ref2va" ? "六段" : "H3"}骨架
+            </Button>
+          </>
+        )}
       </header>
 
       <div className="wb-card-body">
@@ -203,7 +230,7 @@ export function PromptEditor({
             onChange={(event) => setText(event.target.value)}
             placeholder="描述镜头、主体、动作、镜头语言与声音…"
             spellCheck={false}
-            rows={14}
+            rows={rows}
           />
         ) : activeMode === "beats" ? (
           <div className="beat-editor">
@@ -365,13 +392,15 @@ export function PromptEditor({
         </div>
       </div>
       </section>
-      <PromptLibraryDialog
-        open={libraryOpen}
-        onOpenChange={setLibraryOpen}
-        currentText={text}
-        onInsert={insertSnippet}
-      />
-      {showOptimize && (
+      {showToolbar && (
+        <PromptLibraryDialog
+          open={libraryOpen}
+          onOpenChange={setLibraryOpen}
+          currentText={text}
+          onInsert={insertSnippet}
+        />
+      )}
+      {showOptimize && !onOptimize && (
         <PromptOptimizeDialog
           open={optimizeOpen}
           spec={spec}
