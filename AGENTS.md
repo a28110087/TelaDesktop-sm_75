@@ -499,6 +499,13 @@ pnpm build
   tela 渲染**（基础三字段/首行指令是否被引擎完整接受仍是发布前验收门）。17 GB 本地模型与
   tela 同时占用显存的真实 OOM 边界也未验证——代码侧只做了渲染前卸载与 `LLM_RENDER_BUSY`。
   `h3-prompt-writing` 资源在 `resources/skills/`，改技能时同步 `SOURCE.md` 的 sha256。
+- **回环 HTTP 必须绕过代理（2026-12-19）**：`llama-server` 的健康检查 / 聊天请求与 `tela serve`
+  的控制调用统一走 `netutil.local_http_client()`（强制 `trust_env=False`）。httpx 的 `trust_env`
+  走 `urllib.request.getproxies()`，Windows 上会回退到 Internet Settings 注册表且**不读
+  `ProxyOverride`**，所以 Windows 全局/系统代理（或 `HTTP_PROXY`）会把 `127.0.0.1` 请求送给代理
+  （502 / 超时），表现为「llama-server 未能就绪」而模型其实已加载完。新增任何访问自己回环端口的
+  客户端时不要直接 `httpx.Client()` / `httpx.get()`；`serve.py` 原先单独写的 `trust_env=False`
+  已收敛到这个 helper。
 - **配音提示词（`0.12.2` 重打包）的验证边界**：规范与校验来自 tela 文档（`--dub` 锁定画面、
   `<d>` 台词标签、2–3 词/秒），只在 FakeCloud / 本地 chat 回调上验证了拼装、修复重试与响应形状；
   **没有把生成的配音提示词交给真实模型评估听感，也没有跑 `--dub` 真机出片**。时长靠

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import paths
+from . import netutil, paths
 from .config import SettingsStore
 from .deps import DependencyManager, DependencyError
 from .events import EventBus
@@ -406,10 +406,11 @@ class LlamaServer:
         timeout: float,
         cancel: Any | None,
     ) -> dict[str, Any]:
-        import httpx
-
         try:
-            with httpx.Client(timeout=timeout) as client:
+            # ``local_http_client`` forces ``trust_env=False``: llama-server
+            # binds loopback, and a system/global proxy must never sit between
+            # us and it (the health probe would get 502 and report "未就绪").
+            with netutil.local_http_client(timeout=timeout) as client:
                 with client.stream(
                     "POST",
                     f"http://127.0.0.1:{port}/v1/chat/completions",
@@ -632,17 +633,17 @@ def _free_port() -> int:
 
 def _wait_health(server: LlamaServer, timeout: float) -> bool:
     """Poll ``/health`` until 200. Kept module-level so tests can inject."""
-    import httpx
-
     deadline = time.time() + timeout
     with server._lock:
         port = server._port
-    while time.time() < deadline:
-        try:
-            response = httpx.get(f"http://127.0.0.1:{port}/health", timeout=2)
-            if response.status_code == 200:
-                return True
-        except Exception:  # noqa: BLE001
-            pass
-        time.sleep(0.5)
+    # Must not go through a proxy: see ``netutil.local_http_client``.
+    with netutil.local_http_client(timeout=2.0) as client:
+        while time.time() < deadline:
+            try:
+                response = client.get(f"http://127.0.0.1:{port}/health")
+                if response.status_code == 200:
+                    return True
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(0.5)
     return False

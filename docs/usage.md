@@ -342,6 +342,16 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
   开启「加载 mmproj」后会多出 **mmproj 模型文件** 选择器：可显式指定一个 `.gguf`，
   留空时沿用主模型同目录自动发现的 `mmproj*.gguf`。显式指定的文件不存在时启动会直接报
   `LLM_MMPROJ_MISSING`，不会悄悄加载别的 mmproj——这解决了多套模型共用目录时配对错误的问题。
+- **系统全局代理**：Windows 的「系统代理」/ 全局模式（Clash 等写注册表 `ProxyEnable`、`ProxyServer`，
+  或你设了 `HTTP_PROXY`）会让**回环请求也走代理**：httpx 取代理时走
+  `urllib.request.getproxies()`，Windows 上会回退到注册表，而这条路径**不读 `ProxyOverride`**，
+  所以 `127.*` / `localhost` 的绕过项传不过去。典型表现是模型其实已经加载完成，界面却报
+  `LLM_START_FAILED`「llama-server 未能就绪」（日志里能看到 model loaded），或者聊天请求返回
+  HTTP 502 / `LLM_OFFLINE`。当前源码的回环健康检查与 `/v1/chat/completions` 已强制
+  `trust_env=False`（`netutil.local_http_client()`），不再受代理影响；旧构建可临时用
+  「关闭系统代理 / 改用 TUN 模式（TUN 不接管回环）」或设置用户环境变量
+  `NO_PROXY=127.0.0.1,localhost` 后重启应用来绕过。`tela serve` 控制台的 `/health`、
+  `/free` 等控制调用同样走这条规则。
 - **素材理解**：工作台「AI 优化」弹窗直接读取当前草稿的参考图 / 视频；工具页
   `#/tools/prompt` 的「输入」表单也提供同一套「添加素材 / 从作品库选」素材槽，按目标格式显示
   `refs` 或首 / 尾帧。点「理解全部素材」后逐项生成可编辑的事实描述，再随提示词一起

@@ -10,6 +10,10 @@ from __future__ import annotations
 
 import socket
 import urllib.request
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:  # pragma: no cover - import cost only for type checkers
+    import httpx
 
 # Loopback spellings that keep the API unreachable from other hosts.
 # IPv6 is deliberately absent: ``--host`` is IPv4-only (see ``is_ipv6``), because
@@ -64,6 +68,24 @@ def connect_host(host: str) -> str:
 def open_local(request: urllib.request.Request, timeout: float = 1.0):
     """Open a request to our own server, bypassing any system proxy."""
     return _NO_PROXY_OPENER.open(request, timeout=timeout)
+
+
+def local_http_client(**kwargs: Any) -> "httpx.Client":
+    """httpx client for our own loopback services (llama-server, tela serve).
+
+    ``trust_env`` is forced off, and that is not a preference: httpx resolves
+    proxies through ``urllib.request.getproxies()``, which on Windows falls
+    back to the Internet Settings registry (``ProxyEnable`` / ``ProxyServer``).
+    That fallback ignores ``ProxyOverride``, so a ``127.*`` bypass entry in the
+    Windows proxy settings never reaches httpx. With a global/system proxy on
+    (Clash "system proxy" mode, or a shell ``HTTP_PROXY``), a loopback health
+    probe is sent *to the proxy*: it answers 502 or times out, so the local
+    llama-server looks like it never became ready even though it loaded fine.
+    """
+    import httpx
+
+    kwargs["trust_env"] = False
+    return httpx.Client(**kwargs)
 
 
 def _default_route_ip() -> str:

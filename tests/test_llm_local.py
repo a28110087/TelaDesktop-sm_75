@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import httpx
 import pytest
 
+from app import llm_local
 from app.config import SettingsStore
 from app.llm_common import LlmError
 from app.llm_local import LlamaServer, scan_llm_models
@@ -396,3 +399,57 @@ def test_chat_empty_error_reports_finish_reason_and_usage(
     assert "completion_tokens=16384" in excinfo.value.detail
     assert "reasoning_chars=1" in excinfo.value.detail
     assert "retried_with_thinking_off=yes" in excinfo.value.detail
+
+
+class _Health(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"status":"ok"}')
+
+    def log_message(self, *_args) -> None:
+        pass
+
+
+def _listen_health() -> tuple[ThreadingHTTPServer, int]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Health)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, int(server.server_address[1])
+
+
+def test_health_probe_ignores_system_proxy(tmp_path: Path, monkeypatch) -> None:
+    """A global/system proxy must not sit between us and loopback.
+
+    httpx resolves proxies from ``urllib.request.getproxies()``, which on
+    Windows reads the Internet Settings registry and ignores ``ProxyOverride``.
+    A Windows global proxy therefore turned every ``/health`` poll into a proxy
+    request; the probe got 502 and the app reported ``LLM_START_FAILED`` even
+    though llama-server had loaded fine.
+    """
+    server, port = _listen_health()
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    try:
+        settings = SettingsStore(tmp_path / "settings.json")
+        local = LlamaServer(settings, start_watchdog=False, log_dir=tmp_path / "logs")
+        local._port = port
+        assert llm_local._wait_health(local, 5.0) is True
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_chat_uses_no_proxy_client(tmp_path: Path, monkeypatch) -> None:
+    seen: dict = {}
+    fake = FakeClient([_chat_payload("final prompt", finish="stop", completion=8)], [])
+
+    def fake_client(**kwargs):
+        seen.update(kwargs)
+        return fake
+
+    monkeypatch.setattr(httpx, "Client", fake_client)
+    _local_server(tmp_path).chat([{"role": "user", "content": "make a prompt"}])
+    assert seen["trust_env"] is False
+    assert seen["timeout"] == 300

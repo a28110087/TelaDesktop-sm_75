@@ -31,12 +31,10 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-import httpx
-
 from .command import format_lora
 from .config import SettingsStore
 from .events import EventBus
-from .netutil import lan_addresses
+from .netutil import lan_addresses, local_http_client
 from .util import CREATE_NO_WINDOW, now_iso, tail_text
 from .winjob import JobObject
 
@@ -776,9 +774,10 @@ class ServeManager:
             raise ServeError("SERVE_NOT_RUNNING", "tela serve 未运行")
         url = f"http://127.0.0.1:{target}{path}"
         try:
-            # ``trust_env=False``: the user may have HTTP_PROXY set for model
-            # downloads; a proxy must never intercept our loopback control calls.
-            with httpx.Client(trust_env=False, timeout=timeout) as client:
+            # ``trust_env=False`` (inside ``local_http_client``): the user may
+            # have a system/global proxy; it must never intercept loopback
+            # control calls to our own tela serve.
+            with local_http_client(timeout=timeout) as client:
                 response = client.request(method, url)
         except Exception as exc:  # noqa: BLE001 - httpx raises a wide family
             if raise_on_error:

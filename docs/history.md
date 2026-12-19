@@ -16,6 +16,41 @@
 
 ---
 
+## 0.13.1 修复：系统全局代理导致本地 llama-server 报「未能就绪」（2026-12-19）
+
+> 现象：Windows 开着「系统代理」/ 全局模式（Clash 等）时，本地提示词助手的
+> `llama-server` 明明已加载完模型，界面却报 `LLM_START_FAILED`「llama-server 未能就绪」，
+> 或聊天返回 HTTP 502 / `LLM_OFFLINE`。关掉代理就能用。
+>
+> 根因：`app/llm_local.py` 的 `/health` 轮询与 `/v1/chat/completions` 用的是默认
+> `httpx.Client()` / `httpx.get()`（`trust_env=True`）。httpx 取代理走
+> `urllib.request.getproxies()`，Windows 上会回退到 Internet Settings 注册表
+> （`ProxyEnable` / `ProxyServer`），而这条注册表路径**不读 `ProxyOverride`**——用户在
+> 系统代理里勾的 `127.*` / `localhost` 绕过项传不到 httpx。于是回环请求被送到代理，
+> 代理按节点转发后 502 或超时；模型加载本身没有问题。
+
+### 交付
+
+| 文件 | 改动 |
+| --- | --- |
+| `app/netutil.py` | **新增** `local_http_client(**kwargs)`：强制 `trust_env=False`，专供回环服务（`llama-server`、`tela serve`）的 httpx 客户端；注释写清注册表代理与 `ProxyOverride` 失效的原因 |
+| `app/llm_local.py` | `_wait_health` 改用 `netutil.local_http_client(timeout=2)` 轮询（不再用 `httpx.get`）；`_post_chat` 改用 `netutil.local_http_client(timeout=timeout)`；删除不再需要的局部 `import httpx` |
+| `app/serve.py` | `_request` 收敛到 `netutil.local_http_client()`（行为不变，仍是 `trust_env=False`，只是不再散落各处）；顶层 `import httpx` 随之删除 |
+| `docs/usage.md` | 提示词助手「本地」小节后新增「系统全局代理」排障条目：症状、原因、旧构建的三个绕过方式（关闭系统代理 / 改 TUN 模式 / `NO_PROXY=127.0.0.1,localhost`） |
+| `AGENTS.md` | §9 增加不变量：访问自己回环端口的 HTTP 客户端必须走 `local_http_client()`，不要直接 `httpx.Client()` / `httpx.get()` |
+| `tests/` | `test_llm_local.py` 新增 2 条（带 `HTTP_PROXY` 时健康检查仍 200；聊天客户端 `trust_env=False`），`test_netutil.py` 新增 1 条（helper 强制关闭 `trust_env`，调用方传 `True` 也覆盖） |
+
+### 验证
+
+- `pytest` **1234 passed**（`tests/test_llm_local.py` 的健康检查用例在真实 `HTTPServer` 上跑：
+  设 `HTTP_PROXY=http://127.0.0.1:9` 仍能拿到 200；修复前该用例会失败）。
+- 手工复现：本机 `httpx.get("http://127.0.0.1:<port>/health")` 在
+  `HTTP_PROXY` / 模拟注册表代理下均超时，`trust_env=False` 时 200——确认这就是
+  「模型加载完成但探测失败」的路径。
+- 未重打包：本次只改后端，前端 bundle 不变；`build.ps1 -SkipWeb` 重打包留待下一次交付。
+
+---
+
 ## 0.13.1 模型网盘链接与 AI 优化输出语言（2026-12-19）
 
 > `0.13.0` → `0.13.1`：资产页「导入模型文件」区块增加两个夸克网盘链接；所有 AI 优化

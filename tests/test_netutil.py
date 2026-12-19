@@ -88,3 +88,17 @@ def test_instance_url_follows_the_recorded_host() -> None:
     assert instance.url({"port": 8800, "host": "0.0.0.0"}) == "http://127.0.0.1:8800/"
     # 旧记录里没有 host：它们都是回环绑定
     assert instance.url({"port": 8800}) == "http://127.0.0.1:8800/"
+
+
+def test_local_http_client_always_disables_env_proxy() -> None:
+    """回环服务（llama-server / tela serve）的客户端不能读环境或注册表代理。
+
+    httpx 的 ``trust_env`` 会走 ``urllib.request.getproxies()``，Windows 上还会
+    回退到注册表，而那条路径不看 ``ProxyOverride``——``127.*`` 的绕过项传不过来。
+    """
+    with netutil.local_http_client(timeout=1.0) as client:
+        assert client.trust_env is False
+    # 调用方就算显式传 True 也不能把回环请求交给代理
+    with netutil.local_http_client(timeout=1.0, trust_env=True) as client:
+        assert client.trust_env is False
+
