@@ -47,7 +47,7 @@
   - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 47,746,469 字节，FileVersion/ProductVersion 均为 `0.13.1`）。
   - `dist\TelaDesktop-Setup-0.13.1.exe` —— NSIS 安装包（22,918,145 字节，SHA256 `69590C1616CDC5B141325DB42FD4CC050CF6F5E6258C3146926C3ED7BAD3E927`）。
   - `F:\TelaStudio-发布\TelaDesktop-Setup-0.13.1.exe` —— 工作区外的发布副本（同一构建）。
-  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` / `0.12.0` / `0.12.1` / `0.12.2` / `0.13.0` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。GitHub Release 尚未上传（如需客户端自更新，发布 `v0.13.1` 并上传安装包）。
+  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` / `0.12.0` / `0.12.1` / `0.12.2` / `0.13.0` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。**已发布 GitHub Release `v0.13.1`**：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.13.1>（tag `v0.13.1`；只上传 `TelaDesktop-Setup-0.13.1.exe`，asset digest `sha256:69590c16…3e927` 与本地一致；release 非 draft / 非 prerelease，`/releases/latest` 已指向它）。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 

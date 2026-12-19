@@ -65,6 +65,10 @@
 `index-C6Ye7SHD.js` 822,775 字节 / `index-bCFaZ3gg.css` 96,963 字节，`dist\TelaDesktop`
 47,746,469 字节，`TelaDesktop-Setup-0.13.1.exe` 22,918,145 字节，SHA256
 `69590C1616CDC5B141325DB42FD4CC050CF6F5E6258C3146926C3ED7BAD3E927`），冒烟通过，发布副本已同步。
+**已发布 GitHub Release `v0.13.1`**：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.13.1>
+（release id `488794029`，tag `v0.13.1`，只上传 `TelaDesktop-Setup-0.13.1.exe`；asset digest
+`sha256:69590c16…3e927` 与本地一致，`/releases/latest` 已指向它）。Release 正文来自
+`docs/releases/0.13.1.md`。
 
 ### 同版本重打包（三）（2026-12-19）：切换本地模型后名称不刷新
 
