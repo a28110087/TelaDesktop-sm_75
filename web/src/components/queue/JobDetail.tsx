@@ -56,6 +56,12 @@ function Elapsed({ startedAt }: { startedAt: string | null }) {
   return <span className="mono small">已运行 {formatDuration(seconds)}</span>;
 }
 
+/** Give up on one frame request after this long; the pump then retries. */
+const PREVIEW_FETCH_TIMEOUT_MS = 5_000;
+/** Delay before re-fetching the same frame after a transient failure. */
+const PREVIEW_RETRY_DELAY_MS = 300;
+const PREVIEW_MAX_RETRIES = 2;
+
 /**
  * Paint preview frames onto a canvas instead of swapping an <img> src.
  *
@@ -63,63 +69,139 @@ function Elapsed({ startedAt }: { startedAt: string | null }) {
  * src made the element paint empty while the next frame was fetched/decoded —
  * a visible black flash at 4 fps. A canvas keeps the previous pixels until the
  * new bitmap has been decoded, so a slow or failed frame simply leaves the last
- * image on screen. Requests are aborted when a newer frame arrives, which also
- * coalesces frame drops instead of queueing them.
+ * image on screen.
+ *
+ * Frames are fetched by one single-flight pump. It must NOT abort the request
+ * in flight when the next `src` arrives: the engine emits at ~4 fps (250 ms),
+ * so once a frame took longer than that (slow disk, busy GPU, expensive decode)
+ * every new event cancelled the previous request before it could finish and
+ * the canvas stayed frozen on the last drawn frame for the rest of the render.
+ * Instead a newer URL only replaces the *next* fetch, so a slow machine simply
+ * drops to a lower frame rate and recovers on its own. Only unmount aborts.
  */
 function usePreviewCanvas(src: string) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  useEffect(() => {
-    if (!src) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const controller = new AbortController();
-    let cancelled = false;
-    const draw = async () => {
-      let context: CanvasRenderingContext2D | null = null;
+  // Newest frame URL; the pump reads it before each request.
+  const srcRef = useRef(src);
+  srcRef.current = src;
+  const aliveRef = useRef(false);
+  const pumpingRef = useRef(false);
+  const generationRef = useRef(0);
+  const controllerRef = useRef<AbortController | null>(null);
+
+  const pump = async (generation: number) => {
+    const current = () => aliveRef.current && generationRef.current === generation;
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve) => {
+        window.setTimeout(resolve, ms);
+      });
+    const draw = async (canvas: HTMLCanvasElement, blob: Blob): Promise<boolean> => {
       try {
-        const response = await fetch(src, { cache: "no-store", signal: controller.signal });
-        if (!response.ok) return;
-        const blob = await response.blob();
-        if (cancelled) return;
-        context = canvas.getContext("2d");
-        if (!context) return;
-        try {
-          const bitmap = await createImageBitmap(blob);
-          if (cancelled) {
-            bitmap.close();
-            return;
-          }
-          // Resize only after the decode succeeded, so the canvas never shows
-          // an empty frame while the next image is still in flight.
-          canvas.width = bitmap.width;
-          canvas.height = bitmap.height;
-          context.drawImage(bitmap, 0, 0);
+        const bitmap = await createImageBitmap(blob);
+        if (!current()) {
           bitmap.close();
-        } catch {
-          // Old WebView2 without createImageBitmap: decode through a blob URL.
-          const url = URL.createObjectURL(blob);
-          try {
-            const image = new Image();
-            image.src = url;
-            await image.decode();
-            if (cancelled) return;
-            canvas.width = image.naturalWidth || canvas.width;
-            canvas.height = image.naturalHeight || canvas.height;
-            context.drawImage(image, 0, 0);
-          } finally {
-            URL.revokeObjectURL(url);
-          }
+          return false;
         }
+        const context = canvas.getContext("2d");
+        if (!context) {
+          bitmap.close();
+          return false;
+        }
+        // Resize only after the decode succeeded, so the canvas never shows
+        // an empty frame while the next image is still in flight.
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        context.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        return true;
       } catch {
-        // Aborts and transient fetch failures keep the previous frame visible.
+        // Old WebView2 without createImageBitmap: decode through a blob URL.
+        const url = URL.createObjectURL(blob);
+        try {
+          const image = new Image();
+          image.src = url;
+          await image.decode();
+          if (!current()) return false;
+          const context = canvas.getContext("2d");
+          if (!context) return false;
+          canvas.width = image.naturalWidth || canvas.width;
+          canvas.height = image.naturalHeight || canvas.height;
+          context.drawImage(image, 0, 0);
+          return true;
+        } catch {
+          return false;
+        } finally {
+          URL.revokeObjectURL(url);
+        }
       }
     };
-    void draw();
+
+    try {
+      let failures = 0;
+      while (current() && srcRef.current) {
+        const target = srcRef.current;
+        const canvas = canvasRef.current;
+        if (!canvas) break;
+        const controller = new AbortController();
+        controllerRef.current = controller;
+        const timeout = window.setTimeout(() => controller.abort(), PREVIEW_FETCH_TIMEOUT_MS);
+        let drawn = false;
+        try {
+          const response = await fetch(target, { cache: "no-store", signal: controller.signal });
+          if (response.ok) {
+            const blob = await response.blob();
+            if (current()) drawn = await draw(canvas, blob);
+          }
+        } catch {
+          // Timeouts and transient fetch failures keep the previous frame visible.
+        } finally {
+          window.clearTimeout(timeout);
+          if (controllerRef.current === controller) controllerRef.current = null;
+        }
+        if (!current()) break;
+        if (srcRef.current !== target) {
+          // A newer frame landed while this request was in flight: fetch it
+          // now, skipping every frame that was superseded in the meantime.
+          failures = 0;
+          continue;
+        }
+        if (drawn) break;
+        // The URL did not change, so no new SSE event is coming to retry it.
+        if (failures >= PREVIEW_MAX_RETRIES) break;
+        failures += 1;
+        await sleep(PREVIEW_RETRY_DELAY_MS);
+      }
+    } finally {
+      if (generationRef.current === generation) pumpingRef.current = false;
+    }
+  };
+
+  const startPump = () => {
+    if (pumpingRef.current || !aliveRef.current || !srcRef.current) return;
+    const generation = generationRef.current + 1;
+    generationRef.current = generation;
+    pumpingRef.current = true;
+    void pump(generation);
+  };
+
+  // Unmount is the only thing that cancels a request in flight.
+  useEffect(() => {
+    aliveRef.current = true;
     return () => {
-      cancelled = true;
-      controller.abort();
+      aliveRef.current = false;
+      pumpingRef.current = false;
+      controllerRef.current?.abort();
+      controllerRef.current = null;
     };
+  }, []);
+
+  // A new frame URL wakes the pump when idle; a busy pump notices the change
+  // itself as soon as its current request settles.
+  useEffect(() => {
+    startPump();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- startPump only touches refs
   }, [src]);
+
   return canvasRef;
 }
 

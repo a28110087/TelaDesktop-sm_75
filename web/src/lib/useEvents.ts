@@ -122,7 +122,17 @@ export async function fetchJobPreservingProgress(queryClient: QueryClient, id: s
   const seq = nextEventSeq();
   const { job } = await api.job(id);
   const current = queryClient.getQueryData<Job>(["job", id]);
-  return { ...job, progress: mergeNewerProgress(id, current?.progress ?? null, job.progress, seq) };
+  // Preview frames are sequenced too: a poll that started before an SSE frame
+  // arrived must not put the older URL back on the canvas.
+  const preview =
+    current?.preview && (!job.preview || current.preview.seq > job.preview.seq)
+      ? current.preview
+      : job.preview;
+  return {
+    ...job,
+    preview,
+    progress: mergeNewerProgress(id, current?.progress ?? null, job.progress, seq),
+  };
 }
 
 function patchJobProgressQueries(queryClient: QueryClient, payload: JobEventPayload, name: string): void {
@@ -165,7 +175,12 @@ function patchJobPreviewQueries(queryClient: QueryClient, payload: JobEventPaylo
     fps: typeof payload.fps === "number" ? payload.fps : 0,
     at: typeof payload.at === "string" ? payload.at : null,
   };
-  const apply = (job: Job | undefined): Job | undefined => (job ? { ...job, preview } : job);
+  const apply = (job: Job | undefined): Job | undefined => {
+    if (!job) return job;
+    // Replayed or reordered events must never move the preview backwards.
+    if (job.preview && job.preview.seq > preview.seq) return job;
+    return { ...job, preview };
+  };
   queryClient.setQueryData<Job>(["job", jobId], apply);
   queryClient.setQueriesData<{ jobs: Job[] }>({ queryKey: ["jobs"] }, (current) => {
     if (!current?.jobs) return current;

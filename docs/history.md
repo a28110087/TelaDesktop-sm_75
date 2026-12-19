@@ -16,6 +16,30 @@
 
 ---
 
+## 0.13.2 采样预览卡顿恢复（2026-12-19）
+
+> 现象：运行中的采样预览动画偶尔会因为卡顿只显示静帧，之后无法恢复。
+>
+> 根因：`web/src/components/queue/JobDetail.tsx` 的 `usePreviewCanvas` 在每次 `src` 变化
+> （引擎约 4 fps / 250 ms 一帧）时都会 `abort()` 上一帧尚未完成的 `fetch`。只要某一帧的
+> 下载或解码超过 250 ms，下一帧就会把它取消，画布永远停在最后画出的那一帧；慢机一旦进入
+> 这个状态就会持续自我饿死。另有 `/api/jobs/{id}/preview` 用 `FileResponse` 持有文件句柄，
+> 在 Windows 上与渲染器的 `os.replace` 抢锁丢帧；SSE / 轮询合并 `job.preview` 时也没有按
+> `seq` 单调，旧帧可能覆盖新帧。
+>
+> 修复：`usePreviewCanvas` 改为单飞循环（single-flight pump），新帧只替换下一次请求，
+> 超时 / 瞬时失败重试，只有卸载才 `abort`；预览端点把 PNG 读进内存后返回 `Response`；
+> `useEvents.ts` 的 `job.preview` 合并按 `seq` 单调。`docs/usage.md` 与 `AGENTS.md` 同步。
+>
+> 验证：`tsc --noEmit` 通过；`pytest` **1234 passed**；`build.ps1` 完整流水线通过，冒烟
+> 健康检查通过；exe 与安装包 FileVersion/ProductVersion 均为 `0.13.2`。产物：
+> `dist\TelaDesktop` 目录 47,748,578 字节；`dist\TelaDesktop-Setup-0.13.2.exe` 22,918,178
+> 字节，SHA256 `A7C7DC3908195D6F540DA3C7B0989926E10B3D9DC508E3FF46ADFF28628D4242`；发布副本
+> `F:\TelaStudio-发布\TelaDesktop-Setup-0.13.2.exe` 同哈希。未内置引擎；未创建 GitHub
+> Release `v0.13.2`。未用真实引擎做慢机长时间真机压测。
+
+---
+
 ## 0.13.1 修复：系统全局代理导致本地 llama-server 报「未能就绪」（2026-12-19）
 
 > 现象：Windows 开着「系统代理」/ 全局模式（Clash 等）时，本地提示词助手的

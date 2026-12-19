@@ -3091,20 +3091,39 @@ def create_app(ctx: AppContext) -> FastAPI:
         return {"job": await run_in_threadpool(ctx.jobs.get, job_id)}
 
     @app.get("/api/jobs/{job_id}/preview")
-    async def jobs_preview(job_id: str) -> FileResponse:
+    async def jobs_preview(job_id: str) -> Response:
         """Latest low-resolution sampling preview, as a PNG.
 
         The image is written atomically by the runner; this route only checks
         that the job exists (so a deleted job cannot leak a stale file) and
         serves the one path derived from the job id.  There is no arbitrary
         ``path`` parameter here on purpose.
+
+        The bytes are read into memory instead of streamed with ``FileResponse``:
+        the runner replaces the same path every ~250 ms, and a streaming handle
+        kept the file open long enough for the replacement to fail on Windows
+        (dropping frames exactly while the UI was already lagging).
         """
         await run_in_threadpool(ctx.jobs.get, job_id)
         target = ctx.jobs.preview_path(job_id)
-        if not target.is_file():
+
+        def _read() -> bytes | None:
+            for attempt in range(3):
+                try:
+                    return target.read_bytes()
+                except FileNotFoundError:
+                    return None
+                except PermissionError:
+                    if attempt == 2:
+                        raise
+                    time.sleep(0.02)
+            return None
+
+        data = await run_in_threadpool(_read)
+        if data is None:
             raise HTTPException(status_code=404, detail="该任务还没有采样预览")
-        return FileResponse(
-            target,
+        return Response(
+            content=data,
             media_type="image/png",
             headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
         )
