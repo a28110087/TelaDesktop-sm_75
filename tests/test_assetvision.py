@@ -331,6 +331,38 @@ def test_build_messages_injects_asset_briefs() -> None:
     assert "A woman in blue." in messages[1]["content"]
 
 
+def test_understanding_messages_follow_output_language() -> None:
+    asset = {"label": "<Picture 1>", "kind": "image", "path": "D:/a.png", "name": "a.png"}
+    images = [{"data": PNG_1X1, "mime": "image/png", "at": None}]
+    zh = assetvision.build_understanding_messages(asset, images, output_language="zh")
+    assert "Chinese factual paragraph" in zh[0]["content"]
+    assert "Simplified Chinese" in zh[0]["content"]
+    en = assetvision.build_understanding_messages(asset, images, output_language="en")
+    assert "English factual paragraph" in en[0]["content"]
+    assert "Simplified Chinese" not in en[0]["content"]
+    compact = assetvision.build_understanding_messages(
+        asset, images, compact=True, output_language="zh"
+    )
+    assert "Chinese factual paragraph" in compact[0]["content"]
+
+
+def test_understand_asset_records_output_language(tmp_path: Path) -> None:
+    image = _image(tmp_path)
+    cloud = FakeCloud(['{"summary":"一位穿蓝色开衫的年轻女子。"}'])
+    service = _service(tmp_path, cloud)
+    spec = {"mode": "ref2va-multi", "refs": [{"kind": "image", "path": str(image)}]}
+    result = service.understand_asset(
+        spec, "<Picture 1>", allowed=lambda _path: True, output_language="zh"
+    )
+    assert result["asset"]["meta"]["outputLanguage"] == "zh"
+    assert "Simplified Chinese" in cloud.calls[0][0][0]["content"]
+    # A different output language must not reuse the other language's cache.
+    cloud.contents.append('{"summary":"A young woman in a blue cardigan."}')
+    other = service.understand_asset(spec, "<Picture 1>", allowed=lambda _path: True)
+    assert other["asset"]["cached"] is False
+    assert other["asset"]["text"].startswith("A young woman")
+
+
 def test_understand_asset_uses_cache_and_force(tmp_path: Path) -> None:
     image = _image(tmp_path)
     cloud = FakeCloud(

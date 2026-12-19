@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import paths
+from .prompt_language import language_name, normalize_output_language
 
 log = logging.getLogger(__name__)
 
@@ -31,15 +32,83 @@ REF_FIELDS = (
     "non_diegetic_music",
 )
 MAX_PROMPT_CHARS = 16_000
-MAX_REPAIR_ATTEMPTS = 1
+MAX_REPAIR_ATTEMPTS = 2
 # Reference-asset observations are untrusted model output from another call;
 # cap them before they reach the prompt so one bad asset cannot flood the model.
 ASSET_BRIEF_MAX_ITEMS = 12
 ASSET_BRIEF_MAX_CHARS = 1200
 ASSET_BRIEF_MAX_TOTAL = 6000
 
+# Local models frequently translate the section headers along with the content.
+# Accept the common Chinese names so a correct prompt is not reported as missing
+# three fields just because the labels were localized.
+_FIELD_ALIASES: dict[str, str] = {
+    "综合多模态描述": "integrated_multimodal_description",
+    "整合多模态描述": "integrated_multimodal_description",
+    "整体多模态描述": "integrated_multimodal_description",
+    "多模态描述": "integrated_multimodal_description",
+    "综合描述": "integrated_multimodal_description",
+    "整体声景": "overall_soundscape",
+    "声音景观": "overall_soundscape",
+    "整体音景": "overall_soundscape",
+    "环境声音": "overall_soundscape",
+    "整体环境声": "overall_soundscape",
+    "声音层": "overall_soundscape",
+    "音景": "overall_soundscape",
+    "声景": "overall_soundscape",
+    "非叙事音乐": "non_diegetic_music",
+    "画外音乐": "non_diegetic_music",
+    "非画内音乐": "non_diegetic_music",
+    "背景音乐": "non_diegetic_music",
+    "配乐": "non_diegetic_music",
+    "主体定义": "subject_definitions",
+    "角色定义": "subject_definitions",
+    "人物定义": "subject_definitions",
+    "参考主体定义": "subject_definitions",
+    "主体说明": "subject_definitions",
+    "摘要": "summary",
+    "总结": "summary",
+    "概述": "summary",
+    "保留度分析": "retention_analysis",
+    "保留分析": "retention_analysis",
+    "一致性分析": "retention_analysis",
+    "保持度分析": "retention_analysis",
+    "详细描述": "detailed_description",
+    "细化描述": "detailed_description",
+    "具体描述": "detailed_description",
+    "完整描述": "detailed_description",
+    # Space-separated variants some models emit instead of the snake_case names.
+    "integrated multimodal description": "integrated_multimodal_description",
+    "multimodal description": "integrated_multimodal_description",
+    "overall soundscape": "overall_soundscape",
+    "soundscape": "overall_soundscape",
+    "non diegetic music": "non_diegetic_music",
+    "non-diegetic music": "non_diegetic_music",
+    "subject definitions": "subject_definitions",
+    "retention analysis": "retention_analysis",
+    "detailed description": "detailed_description",
+}
+
+_FIELD_WORDS = (*REF_FIELDS, *BASE_FIELDS, *_FIELD_ALIASES)
+_FIELD_PATTERN = "|".join(
+    re.escape(word) for word in sorted(_FIELD_WORDS, key=len, reverse=True)
+)
+
+# Accept "1. field:", "- field:" and "【field】" prefixes that small models add
+# even when the contract asks for bare headers.
+_FIELD_PREFIX = r"^\s*(?:[-*•]\s*)?(?:\d+\s*[.、)）]\s*)?"
 _FIELD_RE = re.compile(
-    r"^\s*(?:\*\*)?\s*(" + "|".join((*REF_FIELDS, *BASE_FIELDS)) + r")\s*(?:\*\*)?\s*[:：]\s*(.*)$",
+    _FIELD_PREFIX
+    + r"(?:\*\*)?\s*(?P<field>"
+    + _FIELD_PATTERN
+    + r")\s*(?:\*\*)?\s*[:：]\s*(?P<body>.*)$",
+    re.I,
+)
+_FIELD_BARE_RE = re.compile(
+    _FIELD_PREFIX
+    + r"[【\[［]\s*(?P<field>"
+    + _FIELD_PATTERN
+    + r")\s*[】\]］]\s*[:：]?\s*(?P<body>.*)$",
     re.I,
 )
 _FENCE_RE = re.compile(r"^\s*```[a-zA-Z0-9_-]*\s*$", re.M)
@@ -50,7 +119,32 @@ _VIDEO_RE = re.compile(r"<Video\s+(\d+)>", re.I)
 _AUDIO_RE = re.compile(r"<Audio\s+(\d+)>", re.I)
 _SUBJECT_RE = re.compile(r"<Subject\s+(\d+)>", re.I)
 _DIALOGUE_RE = re.compile(r"(说话|唱歌|开口|台词|says|sings|dialogue)", re.I)
+_DIALOGUE_TAG_RE = re.compile(r"(<d>\s*)(?!\[)(.*?)(</d>)", re.I | re.S)
 _CJK_RE = re.compile(r"[\u3400-\u9fff]")
+
+# Chinese / full-width variants that local models emit even when told to keep
+# the English format tokens.
+_SHOT_CN_RE = re.compile(
+    r"[【\[［(（]\s*(?:镜头|分镜|镜|Shot)\s*(\d+)\s*[】\]］)）]", re.I
+)
+_LABEL_CN_RE = re.compile(
+    r"[<＜]\s*(图片|图像|画面|视频|音频|声音|主体|角色|人物)\s*(\d+)\s*[>＞]"
+)
+_LABEL_KIND = {
+    "图片": "Picture",
+    "图像": "Picture",
+    "画面": "Picture",
+    "视频": "Video",
+    "音频": "Audio",
+    "声音": "Audio",
+    "主体": "Subject",
+    "角色": "Subject",
+    "人物": "Subject",
+}
+_TIMESTAMP_CN_RE = re.compile(
+    r"(?:At|在|于)\s*(\d{1,2})\s*[:：]\s*(\d{2})(?:[.．](\d{1,3}))?\s*秒?"
+)
+
 
 _ALIGN_I2VA = (
     "For the target video, at 0.00 seconds into the target video, "
@@ -201,21 +295,36 @@ def build_messages(
     existing: str = "",
     labels: list[dict[str, str]] | None = None,
     asset_briefs: list[dict[str, str]] | None = None,
+    output_language: str = "en",
 ) -> list[dict[str, str]]:
     """Build the chat messages for one prompt compilation."""
     labels = labels if labels is not None else labels_for(spec, target)
     label_text = "\n".join(
         f"- {item['label']}: {item['note']}" for item in labels
     ) or "- (none)"
-    system = "\n\n".join(
-        [
-            _role_text(target, seconds, shots, label_text),
-            _format_contract(target),
-            load_skill(target, compact=compact),
-        ]
-    )
+    output_language = normalize_output_language(output_language)
+    system_parts = [
+        _role_text(target, seconds, shots, label_text, output_language),
+        _format_contract(target),
+        load_skill(target, compact=compact),
+    ]
+    if output_language == "zh":
+        # The bundled skill guide is the English-language baseline and repeats
+        # "write in English" in several places. Put the override last so the
+        # model treats it as the authoritative instruction for the content.
+        system_parts.append(_language_override())
+    system = "\n\n".join(system_parts)
     user = _user_text(
-        target, spec, brief, action, seconds, shots, labels, existing, asset_briefs
+        target,
+        spec,
+        brief,
+        action,
+        seconds,
+        shots,
+        labels,
+        existing,
+        asset_briefs,
+        output_language=output_language,
     )
     return [
         {"role": "system", "content": system},
@@ -300,13 +409,31 @@ def finalize(
     seconds: float,
     shots: int,
     labels: list[dict[str, str]] | None = None,
+    output_language: str = "en",
 ) -> dict[str, Any]:
     """Normalize model output into a stable H3 prompt result."""
     labels = labels or []
-    text = _strip_fences(raw or "")
+    output_language = normalize_output_language(output_language)
+    text = _normalize_model_text(raw or "", output_language=output_language)
+    text = _strip_fences(text)
     text = _strip_preface(text, target)
     sections, order = _parse_sections(text)
     fields = REF_FIELDS if target == "Ref2VA" else BASE_FIELDS
+    # A model may use the base header for a Ref2VA answer (or vice versa); the
+    # content is still usable, so move it to the field the target expects.
+    if target == "Ref2VA":
+        if not sections.get("detailed_description") and sections.get(
+            "integrated_multimodal_description"
+        ):
+            sections["detailed_description"] = sections.pop(
+                "integrated_multimodal_description"
+            )
+    elif not sections.get("integrated_multimodal_description") and sections.get(
+        "detailed_description"
+    ):
+        sections["integrated_multimodal_description"] = sections.pop(
+            "detailed_description"
+        )
     cleaned: dict[str, str] = {}
     for field in fields:
         value = (sections.get(field) or "").strip()
@@ -317,7 +444,12 @@ def finalize(
         cleaned["integrated_multimodal_description"] = text.strip()
     formatted = _assemble(cleaned, target, seconds=seconds, shots=shots)
     missing, warnings = validate_prompt(
-        formatted, target=target, seconds=seconds, shots=shots, labels=labels
+        formatted,
+        target=target,
+        seconds=seconds,
+        shots=shots,
+        labels=labels,
+        output_language=output_language,
     )
     if len(formatted) > MAX_PROMPT_CHARS:
         formatted = formatted[: MAX_PROMPT_CHARS - 3].rstrip() + "..."
@@ -329,8 +461,43 @@ def finalize(
         "sections": cleaned,
         "missing": missing,
         "warnings": warnings,
+        "defects": missing
+        + [
+            item
+            for item in warnings
+            if is_critical_warning(item, has_labels=bool(labels))
+        ],
         "charCount": len(formatted),
     }
+
+
+def is_critical_warning(warning: str, *, has_labels: bool = True) -> bool:
+    """Warnings that are worth one more model call to fix.
+
+    Cosmetic warnings (a slightly long description, a misspelled label hint)
+    should not trigger a retry; a missing tag, a broken shot marker or an
+    out-of-range reference label makes the prompt unusable. Label complaints
+    are only actionable when the request actually offered labels.
+    """
+    text = str(warning or "")
+    label_markers = (
+        "不在可用标签内",
+        "超出可用参考数量",
+        "未在 subject_definitions 中定义",
+        "subject_definitions 未提到",
+        "retention_analysis 未提到",
+    )
+    if any(marker in text for marker in label_markers):
+        return has_labels
+    markers = (
+        "缺少 [Shot 1]",
+        "镜头数超过",
+        "时间戳",
+        "台词标签",
+        "与所选输出语言",
+    )
+    return any(marker in text for marker in markers)
+
 
 
 def validate_prompt(
@@ -340,8 +507,10 @@ def validate_prompt(
     seconds: float,
     shots: int,
     labels: list[dict[str, str]],
+    output_language: str = "en",
 ) -> tuple[list[str], list[str]]:
     """Return ``(missing_fields, warnings)`` for an assembled prompt."""
+    output_language = normalize_output_language(output_language)
     fields = REF_FIELDS if target == "Ref2VA" else BASE_FIELDS
     missing = [field for field in fields if not _section_value(text, field)]
     warnings: list[str] = []
@@ -393,8 +562,17 @@ def validate_prompt(
         "detailed_description" if target == "Ref2VA" else "integrated_multimodal_description"
     )
     described = _section_value(text, description_field)
-    if described and _cjk_ratio(described) > 0.2:
-        warnings.append("描述部分中文占比偏高；H3 规范建议用英文写描述，仅台词保留原文")
+    if described and output_language == "en":
+        ratio = _cjk_ratio(described)
+        if ratio > 0.35:
+            warnings.append("描述主体是中文，与所选输出语言（英文）不一致")
+        elif ratio > 0.2:
+            warnings.append("描述部分中文占比偏高；当前输出语言为英文，仅台词保留原文")
+    if described and output_language == "zh":
+        # A short Chinese answer can legitimately contain English tokens
+        # (labels, on-screen text); only flag a clearly unmatching answer.
+        if len(described) >= 60 and _cjk_ratio(described) < 0.05:
+            warnings.append("描述主体不是中文，与所选输出语言（中文）不一致")
     return missing, _dedupe(warnings)
 
 
@@ -413,7 +591,50 @@ def fits_context(*, system: str, brief: str, max_tokens: int, ctx: int) -> bool:
 
 
 # -- helpers ------------------------------------------------------------
-def _role_text(target: str, seconds: float, shots: int, labels: str) -> str:
+def _description_language_text(output_language: str) -> str:
+    if normalize_output_language(output_language) == "zh":
+        return (
+            "Simplified Chinese. Keep every field name and section header in English "
+            "exactly as specified; write only the field content in Chinese. Preserve "
+            "dialogue, lyrics, and on-screen text in their original language, wrapped "
+            "as <d>[Language] ...</d>."
+        )
+    return (
+        "English. Preserve dialogue, lyrics, and on-screen text in their original "
+        "language, wrapped as <d>[Language] ...</d>."
+    )
+
+
+def _language_override() -> str:
+    return """OUTPUT LANGUAGE OVERRIDE (highest priority)
+- Write all descriptive field content in Simplified Chinese.
+- The skill guide above was written for the default English output. Follow its
+  structure, field rules, timing rules and content requirements, but ignore
+  every statement that requires English sentences or English words in the
+  description fields.
+- Keep these in English/verbatim: field names, section headers, `[Shot N]`,
+  timestamps, `<Picture N>` / `<Video N>` / `<Audio N>` / `<Subject N>` labels,
+  `<d>[Language] ... </d>` tags and the language names inside them. Keep
+  dialogue, lyrics and on-screen text in their original language.
+- Never translate or rename the field headers. Write `integrated_multimodal_description:`
+  exactly, then Chinese prose after the colon.
+
+EXAMPLE (T2VA, Chinese output; the first line is part of the answer)
+integrated_multimodal_description: [Shot 1] 午后逆光的窗台上蹲着一只白色长毛猫，毛发边缘被阳光勾出金边。镜头缓慢推近，猫转头看向窗外，尾巴轻轻摆动。At 00:03.000，切到猫眼特写，瞳孔在光线下收缩，画外传来鸟鸣。
+overall_soundscape: 室内安静，窗外的鸟鸣与远处的车流声，猫的呼噜声持续存在。
+non_diegetic_music: 一段缓慢的钢琴单音，音量很轻。
+
+Return the prompt text only."""
+
+
+
+def _role_text(
+    target: str,
+    seconds: float,
+    shots: int,
+    labels: str,
+    output_language: str = "en",
+) -> str:
     return f"""You are Tela Desktop's MiniMax H3 prompt compiler.
 
 TASK
@@ -421,8 +642,7 @@ TASK
 - Target format: {target}
 - Duration: {seconds:.2f} seconds
 - Shots: {shots}
-- Description language: English. Preserve dialogue, lyrics, and on-screen text
-  in their original language, wrapped as <d>[Language] ...</d>.
+- Description language: {_description_language_text(output_language)}
 - Available reference labels:
 {labels}
   (Only these labels may appear. Never invent <Picture N>, <Video N>,
@@ -475,12 +695,19 @@ def _user_text(
     labels: list[dict[str, str]],
     existing: str,
     asset_briefs: list[dict[str, str]] | None = None,
+    *,
+    output_language: str = "en",
 ) -> str:
+    output_language = normalize_output_language(output_language)
     action_text = {
         "draft": "Write a complete prompt from the brief.",
         "rewrite": "Rewrite the existing prompt into the target format, preserving its intent and concrete details.",
         "polish": "Polish the existing prompt; fix structure and wording without adding new story content.",
-        "translate": "Translate the existing prompt into English and organize it in the target format; keep dialogue and visible text in their original language.",
+        "translate": (
+            f"Translate the existing prompt into {language_name(output_language)} and "
+            "organize it in the target format; keep dialogue and visible text in their "
+            "original language."
+        ),
     }.get(action, "Write a complete prompt from the brief.")
     lines = [
         action_text,
@@ -492,6 +719,7 @@ def _user_text(
         f"- mode: {spec.get('mode') or ''}",
         f"- duration: {seconds:.2f}s",
         f"- shots: {shots}",
+        f"- output language: {language_name(output_language)}",
         "- reference labels: "
         + (", ".join(item["label"] for item in labels) if labels else "(none)"),
     ]
@@ -509,8 +737,52 @@ def _user_text(
     return "\n".join(lines)
 
 
+def _canonical_field(name: str) -> str:
+    raw = str(name or "").strip().strip("*").strip()
+    lowered = raw.lower()
+    if lowered in REF_FIELDS or lowered in BASE_FIELDS:
+        return lowered
+    return _FIELD_ALIASES.get(raw, lowered)
+
+
+def _normalize_model_text(text: str, *, output_language: str = "en") -> str:
+    """Repair the format tokens a localized model tends to translate.
+
+    Only format syntax is touched (shot markers, reference labels, timestamp
+    prefixes and the ``<d>`` language tag); prose is left exactly as written.
+    """
+    value = str(text or "")
+    value = _SHOT_CN_RE.sub(lambda match: f"[Shot {int(match.group(1))}]", value)
+    value = _LABEL_CN_RE.sub(
+        lambda match: f"<{_LABEL_KIND.get(match.group(1), 'Picture')} {int(match.group(2))}>",
+        value,
+    )
+    value = _TIMESTAMP_CN_RE.sub(_format_timestamp_match, value)
+    if normalize_output_language(output_language) == "zh":
+        value = _DIALOGUE_TAG_RE.sub(_add_dialogue_language, value)
+    return value
+
+
+def _format_timestamp_match(match: re.Match[str]) -> str:
+    minutes = int(match.group(1))
+    seconds = int(match.group(2))
+    millis = (match.group(3) or "0").ljust(3, "0")[:3]
+    return f"At {minutes:02d}:{seconds:02d}.{millis}"
+
+
+def _add_dialogue_language(match: re.Match[str]) -> str:
+    body = match.group(2).strip()
+    if not body:
+        return match.group(0)
+    return f"{match.group(1)}[Chinese] {body}{match.group(3)}"
+
+
 def _strip_fences(text: str) -> str:
     return _FENCE_RE.sub("", text).strip()
+
+
+def _match_field(line: str) -> re.Match[str] | None:
+    return _FIELD_RE.match(line) or _FIELD_BARE_RE.match(line)
 
 
 def _strip_preface(text: str, target: str) -> str:
@@ -518,7 +790,7 @@ def _strip_preface(text: str, target: str) -> str:
     lines = text.splitlines()
     start = 0
     for index, line in enumerate(lines):
-        if _FIELD_RE.match(line):
+        if _match_field(line):
             start = index
             break
     else:
@@ -538,13 +810,13 @@ def _parse_sections(text: str) -> tuple[dict[str, str], list[str]]:
     current = ""
     buffer: list[str] = []
     for line in text.splitlines():
-        match = _FIELD_RE.match(line)
+        match = _match_field(line)
         if match:
             if current:
                 sections[current] = "\n".join(buffer).strip()
-            current = match.group(1).lower()
+            current = _canonical_field(match.group("field"))
             order.append(current)
-            buffer = [match.group(2)] if match.group(2).strip() else []
+            buffer = [match.group("body")] if match.group("body").strip() else []
             continue
         if current:
             buffer.append(line)
@@ -555,9 +827,24 @@ def _parse_sections(text: str) -> tuple[dict[str, str], list[str]]:
 
 def _assemble(sections: dict[str, str], target: str, *, seconds: float, shots: int) -> str:
     fields = REF_FIELDS if target == "Ref2VA" else BASE_FIELDS
-    body = "\n\n".join(
-        f"{field}: {sections[field].strip()}" for field in fields if sections.get(field)
-    )
+    description_fields = {"integrated_multimodal_description", "detailed_description"}
+    parts: list[str] = []
+    for field in fields:
+        if not sections.get(field):
+            continue
+        value = sections[field].strip()
+        # A description with no shot marker at all is almost always a model that
+        # forgot the "[Shot 1]" opener; adding it is safe and makes the prompt
+        # valid without another model call.
+        if (
+            field in description_fields
+            and value
+            and not _SHOT_RE.search(value)
+            and not _TIMESTAMP_RE.search(value)
+        ):
+            value = f"[Shot 1] {value}"
+        parts.append(f"{field}: {value}")
+    body = "\n\n".join(parts)
     instruction = instruction_for(target, seconds=seconds, shots=shots)
     if instruction and body:
         return f"{instruction}\n\n{body}"
@@ -567,7 +854,7 @@ def _assemble(sections: dict[str, str], target: str, *, seconds: float, shots: i
 def _section_value(text: str, field: str) -> str:
     match = re.search(
         rf"(?ims)^\s*{re.escape(field)}\s*[:：]\s*(.*?)(?=^\s*(?:"
-        + "|".join((*REF_FIELDS, *BASE_FIELDS))
+        + _FIELD_PATTERN
         + r")\s*[:：]|\Z)",
         text,
     )

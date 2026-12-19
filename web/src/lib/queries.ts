@@ -82,7 +82,10 @@ export function useLlmStatus(enabled = true) {
   return useQuery({
     queryKey: ["llm"],
     queryFn: api.llm,
-    staleTime: 5_000,
+    // Model selection lives in settings and can change between visits; a cached
+    // label from five minutes ago is exactly the bug this query used to show.
+    staleTime: 0,
+    refetchOnMount: "always",
     enabled,
     refetchInterval: (query) => {
       const state = query.state.data?.local.state;

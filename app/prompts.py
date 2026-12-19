@@ -15,6 +15,7 @@ from .config import SettingsStore
 from .events import EventBus
 from .llm_cloud import CloudProvider
 from .llm_common import ChatResult, LlmError
+from .prompt_language import normalize_output_language
 from .prompt_h3 import (
     MAX_REPAIR_ATTEMPTS,
     build_messages,
@@ -37,6 +38,10 @@ ACTIONS = frozenset({"draft", "rewrite", "polish", "translate"})
 # Local prompt compilation gets a much larger output budget than cloud defaults
 # because H3 Ref2VA six-section answers (and occasional reasoning) are long.
 LOCAL_MAX_TOKENS = 16384
+# Format adherence matters more than variety for a constrained rewrite, and
+# small local models are much more likely to keep the English headers, `[Shot N]`
+# markers and the selected output language at a lower temperature.
+LOCAL_TEMPERATURE = 0.4
 
 
 class PromptService:
@@ -117,7 +122,13 @@ class PromptService:
                 elif not (
                     local_status.get("useMmproj") and local_status.get("mmprojAvailable")
                 ):
-                    vision_reason = reason or "本地模型未启用 mmproj"
+                    if local_status.get("useMmproj"):
+                        vision_reason = (
+                            reason
+                            or "未找到可用的 mmproj 文件；请在设置 → 提示词助手 → 本地 llama.cpp 选择 mmproj"
+                        )
+                    else:
+                        vision_reason = reason or "本地模型未启用 mmproj"
                 else:
                     vision_reason = reason or "本地模型暂不可用"
         return {
@@ -259,6 +270,7 @@ class PromptService:
 
         config = self.settings.section("promptAssistant")
         provider = str(config.get("provider") or "off")
+        output_language = _resolve_output_language(config, options)
         self._require_provider(config, provider, render_busy)
 
         compact = self._should_compact(
@@ -275,6 +287,7 @@ class PromptService:
             existing=str(options.get("existingPrompt") or ""),
             labels=labels,
             asset_briefs=asset_briefs,
+            output_language=output_language,
         )
         self._phase(request_id, "generating", "生成提示词…", started)
         result = self._chat(provider, messages, config, started)
@@ -284,20 +297,26 @@ class PromptService:
             seconds=seconds,
             shots=shots,
             labels=labels,
+            output_language=output_language,
         )
         repaired = False
-        if prompt["missing"] and MAX_REPAIR_ATTEMPTS:
+        # Retry while the answer is structurally unusable (missing sections or
+        # broken format tokens). Small local models often need a second pass;
+        # keep whichever attempt has fewer defects instead of the last one.
+        for _attempt in range(MAX_REPAIR_ATTEMPTS):
+            defects = list(prompt.get("defects") or [])
+            if not defects:
+                break
             self._phase(request_id, "repairing", "补齐缺失字段…", started)
             repair_messages = [
                 *messages,
                 {"role": "assistant", "content": result.content},
                 {
                     "role": "user",
-                    "content": (
-                        "Your previous answer had these defects:\n"
-                        + "\n".join(f"- missing section: {item}" for item in prompt["missing"])
-                        + "\n\nRewrite the COMPLETE prompt, keep the same content, fix only "
-                        "these defects. Return prompt text only."
+                    "content": _repair_text(
+                        defects,
+                        output_language=output_language,
+                        truncated=result.finish_reason == "length",
                     ),
                 },
             ]
@@ -308,10 +327,45 @@ class PromptService:
                 seconds=seconds,
                 shots=shots,
                 labels=labels,
+                output_language=output_language,
             )
-            if len(repaired_prompt["missing"]) < len(prompt["missing"]):
+            repaired = True
+            if len(repaired_prompt.get("defects") or []) <= len(defects):
                 prompt = repaired_prompt
                 result = repaired_result
+            if not repaired_prompt.get("defects"):
+                break
+
+        # Last resort for local models: the full skill guide can drown a small
+        # model. Retry once from scratch with the compact contract instead of
+        # handing the user a structurally invalid prompt.
+        if prompt.get("defects") and provider == "local" and not compact:
+            self._phase(request_id, "repairing", "用精简契约重试…", started)
+            compact_messages = build_messages(
+                target,
+                prepared,
+                brief,
+                action,
+                seconds=seconds,
+                shots=shots,
+                compact=True,
+                existing=str(options.get("existingPrompt") or ""),
+                labels=labels,
+                asset_briefs=asset_briefs,
+                output_language=output_language,
+            )
+            compact_result = self._chat(provider, compact_messages, config, started)
+            compact_prompt = finalize(
+                compact_result.content,
+                target=target,
+                seconds=seconds,
+                shots=shots,
+                labels=labels,
+                output_language=output_language,
+            )
+            if len(compact_prompt.get("defects") or []) < len(prompt.get("defects") or []):
+                prompt = compact_prompt
+                result = compact_result
                 repaired = True
 
         elapsed = int((time.perf_counter() - started) * 1000)
@@ -320,6 +374,7 @@ class PromptService:
         meta["repaired"] = repaired
         meta["assetsUsed"] = len(asset_briefs)
         meta["assetBriefsTruncated"] = briefs_truncated
+        meta["outputLanguage"] = output_language
         self._phase(request_id, "done", "生成完成", started)
         return {"requestId": request_id, "prompt": prompt, "meta": meta}
 
@@ -343,6 +398,7 @@ class PromptService:
         """
         config = self.settings.section("promptAssistant")
         provider = str(config.get("provider") or "off")
+        output_language = _resolve_output_language(config, options)
         self._require_provider(config, provider, render_busy)
 
         existing = str(options.get("existingPrompt") or "").strip()
@@ -361,10 +417,13 @@ class PromptService:
             existing=existing,
             seconds=seconds,
             source_name=Path(source).name if source else "",
+            output_language=output_language,
         )
         self._phase(request_id, "generating", "生成配音提示词…", started)
         result = self._chat(provider, messages, config, started)
-        prompt = prompt_dub.finalize(result.content, seconds=seconds)
+        prompt = prompt_dub.finalize(
+            result.content, seconds=seconds, output_language=output_language
+        )
         if not prompt["text"].strip():
             raise LlmError(
                 "PROMPT_EMPTY_RESULT",
@@ -390,7 +449,9 @@ class PromptService:
                 },
             ]
             repaired_result = self._chat(provider, repair_messages, config, started)
-            repaired_prompt = prompt_dub.finalize(repaired_result.content, seconds=seconds)
+            repaired_prompt = prompt_dub.finalize(
+                repaired_result.content, seconds=seconds, output_language=output_language
+            )
             if len(repaired_prompt["warnings"]) < len(prompt["warnings"]):
                 prompt = repaired_prompt
                 result = repaired_result
@@ -402,6 +463,7 @@ class PromptService:
         meta["repaired"] = repaired
         meta["assetsUsed"] = 0
         meta["assetBriefsTruncated"] = False
+        meta["outputLanguage"] = output_language
         meta["dub"] = {"durationSeconds": seconds, "source": source}
         self._phase(request_id, "done", "生成完成", started)
         return {"requestId": request_id, "prompt": prompt, "meta": meta}
@@ -425,6 +487,7 @@ class PromptService:
         """
         config = self.settings.section("promptAssistant")
         provider = str(config.get("provider") or "off")
+        output_language = _resolve_output_language(config, options)
         self._require_provider(config, provider, render_busy)
 
         existing = str(options.get("existingPrompt") or "").strip()
@@ -457,6 +520,7 @@ class PromptService:
                 if isinstance(item, dict) and str(item.get("kind") or "image") == "image"
             ),
             refmods=len(prepared.get("refmods") or []),
+            output_language=output_language,
         )
         self._phase(request_id, "generating", "生成人脸修复提示词…", started)
         result = self._chat(provider, messages, config, started)
@@ -475,6 +539,7 @@ class PromptService:
         meta["assetsUsed"] = 0
         meta["assetBriefsTruncated"] = False
         meta["mode"] = "inpaint"
+        meta["outputLanguage"] = output_language
         meta["inpaint"] = {
             "canvasKind": canvas_kind,
             "facefix": facefix,
@@ -541,6 +606,7 @@ class PromptService:
         ffmpeg: str | Path | None = None,
         allowed: Callable[[str], bool] | None = None,
         render_busy: bool = False,
+        output_language: str = "",
     ) -> dict[str, Any]:
         """Describe one reference asset from the current draft.
 
@@ -563,6 +629,7 @@ class PromptService:
                 ffmpeg=ffmpeg,
                 allowed=allowed,
                 render_busy=render_busy,
+                output_language=output_language,
                 started=started,
             )
         finally:
@@ -580,6 +647,7 @@ class PromptService:
         allowed: Callable[[str], bool] | None,
         render_busy: bool,
         started: float,
+        output_language: str = "",
     ) -> dict[str, Any]:
         prepared, _ = prepare_spec(spec or {})
         target = target_for(str(prepared.get("mode") or ""), prepared)
@@ -609,6 +677,9 @@ class PromptService:
 
         config = self.settings.section("promptAssistant")
         provider = str(config.get("provider") or "off")
+        output_language = _resolve_output_language(
+            config, {"outputLanguage": output_language}
+        )
         if provider == "off":
             raise LlmError("LLM_DISABLED", "提示词助手未启用", "请在设置 → 提示词助手启用")
         vision = config.get("vision") or {}
@@ -639,6 +710,12 @@ class PromptService:
             elif not (
                 local_status.get("useMmproj") and local_status.get("mmprojAvailable")
             ):
+                if local_status.get("useMmproj"):
+                    raise LlmError(
+                        "ASSET_VISION_UNAVAILABLE",
+                        "没有找到可用的 mmproj 文件",
+                        "请在设置 → 提示词助手 → 本地 llama.cpp 选择正确的 mmproj 模型文件",
+                    )
                 raise LlmError(
                     "ASSET_VISION_UNAVAILABLE",
                     "本地模型未启用 mmproj",
@@ -671,6 +748,7 @@ class PromptService:
                     "meta": {
                         "provider": "none",
                         "elapsedMs": int((time.perf_counter() - started) * 1000),
+                        "outputLanguage": output_language,
                         "audio": info,
                     },
                 }
@@ -686,6 +764,7 @@ class PromptService:
                 model=model_label,
                 max_edge=max_edge,
                 video_frames=video_frames,
+                output_language=output_language,
             )
         except OSError as exc:
             raise LlmError("ASSET_NOT_FOUND", "无法读取素材文件", str(exc)) from exc
@@ -706,6 +785,7 @@ class PromptService:
                         "meta": {
                             "provider": str(cached.get("provider") or ""),
                             "elapsedMs": 0,
+                            "outputLanguage": output_language,
                             "facts": cached.get("facts") or {},
                         },
                     }
@@ -719,7 +799,10 @@ class PromptService:
             video_frames=video_frames,
         )
         messages = assetvision.build_understanding_messages(
-            asset, prepared_asset.images, note
+            asset,
+            prepared_asset.images,
+            note,
+            output_language=output_language,
         )
         max_tokens = (
             assetvision.VISION_MAX_TOKENS
@@ -734,7 +817,11 @@ class PromptService:
             or result.content.lstrip().startswith("{")
         ):
             compact_messages = assetvision.build_understanding_messages(
-                asset, prepared_asset.images, note, compact=True
+                asset,
+                prepared_asset.images,
+                note,
+                compact=True,
+                output_language=output_language,
             )
             retry_result = self._chat_vision(
                 provider,
@@ -768,10 +855,12 @@ class PromptService:
                 "frames": len(prepared_asset.images),
                 "warnings": warnings,
                 "provider": result.provider,
+                "outputLanguage": output_language,
             },
         )
         meta = result.as_meta()
         meta["elapsedMs"] = elapsed
+        meta["outputLanguage"] = output_language
         meta["facts"] = parsed["facts"]
         meta["asset"] = prepared_asset.meta
         return {
@@ -864,7 +953,7 @@ class PromptService:
             raise LlmError("LLM_NOT_INSTALLED", "未配置本地 llama.cpp")
         return self.local.chat(
             messages,
-            temperature=0.6,
+            temperature=LOCAL_TEMPERATURE,
             max_tokens=self._local_max_tokens(messages, local),
             timeout=300,
             cancel=self._cancel,
@@ -926,6 +1015,48 @@ class PromptService:
                 "elapsedMs": int((time.perf_counter() - started) * 1000),
             },
         )
+
+
+def _resolve_output_language(
+    config: dict[str, Any],
+    options: dict[str, Any],
+) -> str:
+    """Per-request option → legacy option → saved default → English."""
+    for key in ("outputLanguage", "language"):
+        raw = options.get(key)
+        if raw is not None and str(raw).strip():
+            return normalize_output_language(raw)
+    defaults = config.get("defaults") or {}
+    return normalize_output_language(defaults.get("language"))
+
+
+def _repair_text(
+    defects: list[str],
+    *,
+    output_language: str,
+    truncated: bool,
+) -> str:
+    """Second-pass instruction: fix only the listed structural defects."""
+    lines = ["Your previous answer had these defects:"]
+    lines.extend(f"- {item}" for item in defects)
+    lines.extend(
+        [
+            "",
+            "Rewrite the COMPLETE prompt, keep the same content and the same language, "
+            "fix only these defects. Use the exact English field headers and format "
+            "tokens; do not add commentary.",
+        ]
+    )
+    if normalize_output_language(output_language) == "zh":
+        lines.append("Keep all descriptive field content in Simplified Chinese.")
+    if truncated:
+        lines.append(
+            "Your previous answer was cut off by the output token limit; be concise "
+            "(about 40-80 Chinese characters or 60-100 English words per field)."
+        )
+    lines.append("Return prompt text only.")
+    return "\n".join(lines)
+
 
 
 def _ffprobe_for(ffmpeg: str | Path | None) -> Path | None:

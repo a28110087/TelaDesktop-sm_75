@@ -25,7 +25,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-SYSTEM = """You are Tela Desktop's prompt compiler for localized inpainting and tela's `--facefix` mode.
+from .prompt_language import normalize_output_language
+
+_SYSTEM_TEMPLATE = """You are Tela Desktop's prompt compiler for localized inpainting and tela's `--facefix` mode.
 
 HOW THE RENDER WORKS
 - `--canvas` plus `--mask` regenerate ONLY the masked region; every untouched pixel is locked.
@@ -67,11 +69,37 @@ NEVER
   start with the detail itself.
 
 OUTPUT
-- ONE short English sentence (two at most), 8-40 words, at most 80 words hard limit.
+{output_rule}
 - Plain prose only: no headings, no bullet lists, no quotes, no "Prompt:" prefix,
   no `<d>` dialogue tags and no XML tags.
 
 Return the prompt text only."""
+
+_OUTPUT_RULES = {
+    "en": (
+        "- ONE short English sentence (two at most), 8-40 words, at most 80 words hard limit."
+    ),
+    "zh": (
+        "- ONE short Simplified Chinese sentence (two at most), about 20-80 Chinese "
+        "characters, at most 160 characters. Use Simplified Chinese for the final prompt; "
+        "keep `<Picture N>` labels verbatim."
+    ),
+}
+
+
+def system_text(output_language: str = "en") -> str:
+    """System prompt for the chosen output language."""
+    language = normalize_output_language(output_language)
+    text = _SYSTEM_TEMPLATE.replace("{output_rule}", _OUTPUT_RULES[language])
+    if language == "zh":
+        text = text.replace(
+            "Return the prompt text only.",
+            "Return the prompt text only, written in Simplified Chinese.",
+        )
+    return text
+
+
+SYSTEM = system_text("en")
 
 MAX_CHARS = 600
 MAX_WORDS_WARN = 45
@@ -104,8 +132,10 @@ def build_messages(
     denoise: float | None,
     image_refs: int = 0,
     refmods: int = 0,
+    output_language: str = "en",
 ) -> list[dict[str, str]]:
     """Chat messages for one inpainting / FaceFix prompt rewrite."""
+    output_language = normalize_output_language(output_language)
     kind = "video" if str(canvas_kind or "").strip().lower() == "video" else "image"
     lines = [
         "Rewrite the draft below into one localized inpainting prompt for the masked region.",
@@ -133,10 +163,16 @@ def build_messages(
                 f"- refmod latents: {mods} (already encoded; no <Picture> label, "
                 "match them by likeness wording, not by tag)"
             )
+    style_line = (
+        "- 20-80 Chinese characters, one sentence (two at most), noun phrase + "
+        "'匹配…' clause; keep <Picture N> labels verbatim."
+        if output_language == "zh"
+        else "- 8-40 words, one sentence (two at most), noun phrase + 'matching ...' clause."
+    )
     lines += [
         "",
         "TARGET STYLE",
-        "- 8-40 words, one sentence (two at most), noun phrase + 'matching ...' clause.",
+        style_line,
         "- Name the repaired detail and what it must match; do not narrate the scene.",
         "",
         "USER'S DRAFT",
@@ -145,7 +181,7 @@ def build_messages(
         "Keep the user's intent and any named detail. Answer with the prompt only.",
     ]
     return [
-        {"role": "system", "content": SYSTEM},
+        {"role": "system", "content": system_text(output_language)},
         {"role": "user", "content": "\n".join(lines)},
     ]
 

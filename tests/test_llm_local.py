@@ -50,6 +50,53 @@ def test_scan_excludes_auxiliary_and_split_parts(tmp_path: Path) -> None:
     assert models[0].mmproj is not None
 
 
+def test_status_label_follows_selected_model(tmp_path: Path) -> None:
+    older = _model(tmp_path / "llm" / "A" / "old-Q4_K_XL.gguf", 3000)
+    chosen = _model(tmp_path / "llm" / "B" / "new-Q8_0.gguf", 1000)
+    settings = SettingsStore(tmp_path / "settings.json")
+    settings.update(
+        {
+            "paths": {"models": str(tmp_path)},
+            "promptAssistant": {
+                "local": {"modelPath": str(chosen), "useMmproj": False}
+            },
+        }
+    )
+    server = LlamaServer(settings, start_watchdog=False, log_dir=tmp_path / "logs")
+
+    stopped = server.status()
+    assert stopped["model"] == str(chosen)
+    assert stopped["modelLabel"] == "new-Q8_0"
+    assert stopped["quant"] == "Q8_0"
+    assert stopped["runningModel"] == ""
+    assert stopped["modelPendingRestart"] is False
+
+    # Simulate a server that was started with the old model before the setting
+    # changed: the label must follow the new selection, and the pending flag
+    # must tell the UI a restart is required.
+    models = scan_llm_models([tmp_path])
+    server._model = next(item for item in models if item.path == older)
+    server._state = "ready"
+
+    running = server.status()
+    assert running["model"] == str(chosen)
+    assert running["modelLabel"] == "new-Q8_0"
+    assert running["runningModel"] == str(older)
+    assert running["runningModelLabel"] == "old-Q4_K_XL"
+    assert running["modelPendingRestart"] is True
+
+
+def test_status_without_selection_reports_largest_model(tmp_path: Path) -> None:
+    _model(tmp_path / "llm" / "A" / "small-Q4.gguf", 500)
+    big = _model(tmp_path / "llm" / "A" / "big-Q8.gguf", 4000)
+    settings = SettingsStore(tmp_path / "settings.json")
+    settings.update({"paths": {"models": str(tmp_path)}})
+    status = LlamaServer(settings, start_watchdog=False).status()
+    assert status["model"] == str(big)
+    assert status["modelLabel"] == "big-Q8"
+    assert status["modelPendingRestart"] is False
+
+
 def test_start_builds_expected_argv_and_stop(tmp_path: Path, monkeypatch) -> None:
     model = _model(tmp_path / "llm" / "Inkling" / "main-Q4_K_XL.gguf")
     settings = SettingsStore(tmp_path / "settings.json")
@@ -95,6 +142,101 @@ def test_start_builds_expected_argv_and_stop(tmp_path: Path, monkeypatch) -> Non
 
     stopped = server.stop()
     assert stopped["state"] == "stopped"
+
+
+def test_start_uses_explicit_mmproj_path(tmp_path: Path) -> None:
+    model = _model(tmp_path / "llm" / "Inkling" / "main-Q4_K_XL.gguf")
+    auto = _model(tmp_path / "llm" / "Inkling" / "mmproj-auto.gguf", 10)
+    chosen = _model(tmp_path / "llm" / "shared" / "mmproj-vision.gguf", 10)
+    settings = SettingsStore(tmp_path / "settings.json")
+    settings.update(
+        {
+            "paths": {"models": str(tmp_path)},
+            "promptAssistant": {
+                "local": {
+                    "binaryPath": str(tmp_path / "llama-server.exe"),
+                    "modelPath": str(model),
+                    "mmprojPath": str(chosen),
+                    "useMmproj": True,
+                }
+            },
+        }
+    )
+    (tmp_path / "llama-server.exe").write_text("fake", encoding="utf-8")
+    calls: list[list[str]] = []
+
+    server = LlamaServer(
+        settings,
+        popen=lambda argv, **_kwargs: (calls.append(list(argv)) or FakeProcess()),
+        wait_ready=lambda _server, _timeout: True,
+        start_watchdog=False,
+        log_dir=tmp_path / "logs",
+    )
+    status = server.start(wait=True)
+    assert status["state"] == "ready"
+    argv = calls[0]
+    assert argv[argv.index("--mmproj") + 1] == str(chosen)
+    assert str(auto) not in argv
+    assert status["mmproj"] == str(chosen)
+    assert status["mmprojPath"] == str(chosen)
+
+
+def test_start_fails_when_mmproj_path_missing(tmp_path: Path) -> None:
+    model = _model(tmp_path / "llm" / "Inkling" / "main-Q4_K_XL.gguf")
+    settings = SettingsStore(tmp_path / "settings.json")
+    settings.update(
+        {
+            "paths": {"models": str(tmp_path)},
+            "promptAssistant": {
+                "local": {
+                    "binaryPath": str(tmp_path / "llama-server.exe"),
+                    "modelPath": str(model),
+                    "mmprojPath": str(tmp_path / "nope.gguf"),
+                    "useMmproj": True,
+                }
+            },
+        }
+    )
+    (tmp_path / "llama-server.exe").write_text("fake", encoding="utf-8")
+    calls: list[list[str]] = []
+
+    server = LlamaServer(
+        settings,
+        popen=lambda argv, **_kwargs: (calls.append(list(argv)) or FakeProcess()),
+        wait_ready=lambda _server, _timeout: True,
+        start_watchdog=False,
+        log_dir=tmp_path / "logs",
+    )
+    status = server.start(wait=True)
+    assert status["state"] == "failed"
+    assert status["error"]["code"] == "LLM_MMPROJ_MISSING"
+    assert calls == []
+
+
+def test_status_reports_configured_mmproj_and_availability(tmp_path: Path) -> None:
+    model = _model(tmp_path / "llm" / "Inkling" / "main-Q4_K_XL.gguf")
+    _model(tmp_path / "llm" / "Inkling" / "mmproj-auto.gguf", 10)
+    chosen = _model(tmp_path / "llm" / "shared" / "mmproj-vision.gguf", 10)
+    settings = SettingsStore(tmp_path / "settings.json")
+    settings.update(
+        {
+            "paths": {"models": str(tmp_path)},
+            "promptAssistant": {
+                "local": {
+                    "modelPath": str(model),
+                    "mmprojPath": str(chosen),
+                    "useMmproj": True,
+                }
+            },
+        }
+    )
+    status = LlamaServer(settings, start_watchdog=False).status()
+    assert status["mmprojPath"] == str(chosen)
+    assert status["mmprojAvailable"] is True
+
+    settings.update({"promptAssistant": {"local": {"mmprojPath": str(tmp_path / "gone.gguf")}}})
+    missing = LlamaServer(settings, start_watchdog=False).status()
+    assert missing["mmprojAvailable"] is False
 
 
 def test_start_failure_reports_log_tail(tmp_path: Path) -> None:

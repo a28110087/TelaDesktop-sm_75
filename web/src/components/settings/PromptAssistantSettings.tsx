@@ -1,11 +1,13 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Cloud, Cpu, Eye, KeyRound, Power, RefreshCw, Save, Sparkles, Square } from "lucide-react";
+import { Cloud, Cpu, Eye, FolderOpen, KeyRound, Power, RefreshCw, Save, Sparkles, Square } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../../lib/api";
+import { normalizePromptLanguage } from "../../lib/promptLanguage";
 import { useLlmStatus } from "../../lib/queries";
-import type { Bootstrap } from "../../lib/types";
+import type { Bootstrap, PromptLanguage } from "../../lib/types";
 import { toast } from "../../stores/toasts";
-import { Badge, Button, Card, CardBody, CardHeader, InlineAlert, Spinner } from "../ui";
+import { Badge, Button, Card, CardBody, CardHeader, InlineAlert, Input, Spinner } from "../ui";
+import { PromptLanguageField } from "../prompt/PromptLanguageField";
 
 type Provider = "off" | "cloud" | "local";
 
@@ -28,8 +30,12 @@ export function PromptAssistantSettings({ bootstrap }: { bootstrap: Bootstrap })
   const [idleMinutes, setIdleMinutes] = useState(String(config.local.idleMinutes));
   const [unload, setUnload] = useState(config.local.unloadBeforeRender);
   const [useMmproj, setUseMmproj] = useState(config.local.useMmproj);
+  const [mmprojPath, setMmprojPath] = useState(config.local.mmprojPath || "");
   const [enableThinking, setEnableThinking] = useState(config.local.enableThinking ?? false);
   const [fullGuide, setFullGuide] = useState(config.defaults.fullGuide);
+  const [outputLanguage, setOutputLanguage] = useState<PromptLanguage>(() =>
+    normalizePromptLanguage(config.defaults.language),
+  );
   const visionConfig = config.vision ?? {
     enabled: true,
     model: "",
@@ -46,11 +52,26 @@ export function PromptAssistantSettings({ bootstrap }: { bootstrap: Bootstrap })
     setProvider(config.provider);
   }, [config.provider]);
 
+  useEffect(() => {
+    setOutputLanguage(normalizePromptLanguage(config.defaults.language));
+  }, [config.defaults.language]);
+
+  useEffect(() => {
+    setMmprojPath(config.local.mmprojPath || "");
+  }, [config.local.mmprojPath]);
+
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ["llm"] });
     void queryClient.invalidateQueries({ queryKey: ["settings"] });
     void queryClient.invalidateQueries({ queryKey: ["bootstrap"] });
   };
+
+  // The backend refuses a model switch while llama-server runs; warn before the
+  // user hits save instead of only surfacing the rejected request.
+  const localRunning =
+    llm?.local.state === "starting" || llm?.local.state === "ready";
+  const modelChanged =
+    modelPath.trim() !== (config.local.modelPath || "").trim();
 
   const save = useMutation({
     mutationFn: (patch: Record<string, unknown>) => api.saveSettings(patch),
@@ -59,7 +80,12 @@ export function PromptAssistantSettings({ bootstrap }: { bootstrap: Bootstrap })
       invalidate();
     },
     onError: (error) =>
-      toast.error("保存失败", error instanceof ApiError ? error.message : String(error)),
+      toast.error(
+        "保存失败",
+        error instanceof ApiError
+          ? `${error.message}${error.detail ? ` · ${error.detail}` : ""}`
+          : String(error),
+      ),
   });
 
   const saveKey = useMutation({
@@ -124,6 +150,7 @@ export function PromptAssistantSettings({ bootstrap }: { bootstrap: Bootstrap })
         },
         local: {
           modelPath: modelPath.trim(),
+          mmprojPath: mmprojPath.trim(),
           ctxSize: Number(ctxSize) || 32768,
           enableThinking,
           gpuLayers: Number(gpuLayers) || 99,
@@ -134,6 +161,30 @@ export function PromptAssistantSettings({ bootstrap }: { bootstrap: Bootstrap })
         defaults: { fullGuide },
       },
     });
+  };
+
+  const saveDefaults = () => {
+    save.mutate({
+      promptAssistant: {
+        defaults: { fullGuide, language: outputLanguage },
+      },
+    });
+  };
+
+  const pickMmproj = async () => {
+    try {
+      const result = await api.pick({
+        kind: "file",
+        title: "选择 mmproj 模型文件",
+        filters: [{ label: "GGUF 模型", pattern: "*.gguf" }],
+      });
+      if (result.paths.length > 0) setMmprojPath(result.paths[0]);
+    } catch (error) {
+      toast.error(
+        "无法选择 mmproj 文件",
+        error instanceof ApiError ? error.message : String(error),
+      );
+    }
   };
 
   const saveVision = () => {
@@ -298,6 +349,17 @@ export function PromptAssistantSettings({ bootstrap }: { bootstrap: Bootstrap })
                 ))}
               </select>
               <span className="field-hint">排除 mmproj 与 dspark 草稿模型。</span>
+              {localRunning && modelChanged && (
+                <span className="field-hint warn-text">
+                  本地模型正在运行，保存会被拒绝；请先点下方「停止」，再保存新的模型选择。
+                </span>
+              )}
+              {llm?.local.modelPendingRestart && (
+                <span className="field-hint warn-text">
+                  已选择「{llm.local.modelLabel || "新模型"}」，当前运行的仍是「
+                  {llm.local.runningModelLabel || "旧模型"}」；重启本地模型后生效。
+                </span>
+              )}
             </label>
             <div className="form-grid-2">
               <label className="field">
@@ -351,6 +413,37 @@ export function PromptAssistantSettings({ bootstrap }: { bootstrap: Bootstrap })
                 />
               </label>
             </div>
+            {useMmproj && (
+              <div className="field">
+                <span className="field-label">mmproj 模型文件</span>
+                <div className="path-input-row">
+                  <Input
+                    className="mono"
+                    value={mmprojPath}
+                    placeholder="留空自动匹配同目录的 mmproj*.gguf"
+                    spellCheck={false}
+                    onChange={(event) => setMmprojPath(event.target.value)}
+                  />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<FolderOpen size={14} />}
+                    onClick={() => void pickMmproj()}
+                  >
+                    选择文件
+                  </Button>
+                  {mmprojPath && (
+                    <Button variant="ghost" size="sm" onClick={() => setMmprojPath("")}>
+                      清除
+                    </Button>
+                  )}
+                </div>
+                <span className="field-hint">
+                  指定启动 llama-server 时使用的 <code className="mono">--mmproj</code>；留空时使用主模型同目录自动发现的
+                  mmproj。指定的文件不存在时启动会直接报错，不会悄悄加载其他 mmproj。
+                </span>
+              </div>
+            )}
             <div className="row gap-2">
               <Button variant="primary" size="sm" icon={<Save size={13} />} onClick={() => saveProvider("local")} loading={save.isPending}>
                 保存本地设置
@@ -377,9 +470,10 @@ export function PromptAssistantSettings({ bootstrap }: { bootstrap: Bootstrap })
                 {llm.local.error.message}
               </InlineAlert>
             )}
-            {llm?.local.port && (
+            {(llm?.local.port ?? 0) > 0 && llm && (
               <span className="muted small mono">
-                端口 {llm.local.port} · PID {llm.local.pid ?? "—"} · {llm.local.modelLabel || llm.local.model}
+                端口 {llm.local.port} · PID {llm.local.pid ?? "—"} · 运行中{" "}
+                {llm.local.runningModelLabel || llm.local.modelLabel || llm.local.model}
               </span>
             )}
           </CardBody>
@@ -479,9 +573,25 @@ export function PromptAssistantSettings({ bootstrap }: { bootstrap: Bootstrap })
             </span>
             <input type="checkbox" checked={fullGuide} onChange={(event) => setFullGuide(event.target.checked)} />
           </label>
+          <PromptLanguageField
+            value={outputLanguage}
+            onChange={setOutputLanguage}
+            hint="所有 AI 优化的默认输出语言（中文 / English）。H3 字段名、参考标签与 <d>[Language] 台词标记保持英文格式。"
+          />
           <span className="muted small">
-            输出描述固定用英文，台词/歌词/画面文字保留原文；这是 H3 规范的要求。
+            默认英文（H3 规范建议）；切到中文后仍会保留参考标签与台词原文语言。
           </span>
+          <div className="row gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<Save size={13} />}
+              onClick={saveDefaults}
+              loading={save.isPending}
+            >
+              保存默认值
+            </Button>
+          </div>
         </CardBody>
       </Card>
     </div>

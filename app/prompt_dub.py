@@ -17,6 +17,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .prompt_language import language_name, normalize_output_language
+
 DUB_TARGET = "DUB"
 DUB_MAX_CHARS = 4000
 
@@ -41,7 +43,19 @@ _CJK_RE = re.compile(r"[\u3400-\u9fff]")
 _WORD_RE = re.compile(r"[A-Za-z0-9']+")
 
 
-def _system_text(seconds: float | None) -> str:
+def _system_text(seconds: float | None, output_language: str = "en") -> str:
+    output_language = normalize_output_language(output_language)
+    target_language = language_name(output_language)
+    if output_language == "zh":
+        style_translation = (
+            "If the brief is in English, translate the description into Simplified Chinese "
+            "but keep quoted dialogue in its original language."
+        )
+    else:
+        style_translation = (
+            "If the brief is in Chinese, translate the description into English but keep "
+            "quoted dialogue in its original language."
+        )
     if seconds and seconds > 0:
         budget = (
             f"about {max(2, round(seconds * 2))}-{max(3, round(seconds * 3))} spoken words "
@@ -60,8 +74,10 @@ HOW DUB WORKS
 - Geometry and duration come from the source clip; never restate them.
 
 TASK
-- Rewrite the user's dubbing brief into ONE ready-to-render English prompt.
+- Rewrite the user's dubbing brief into ONE ready-to-render {target_language} prompt.
 - Output 1-3 sentences of plain prose, plus the dialogue lines when there are any.
+- Keep `<d>[Language] ... </d>` tags, speaker ids like `(S1)` and the language names inside
+  those tags exactly as specified below, even when the prose is in {target_language}.
 - No section headers, no field names, no bullet points, no markdown, no preface.
 
 WHAT TO INCLUDE (natural reading order)
@@ -103,8 +119,8 @@ NEVER
 STYLE
 - Concrete sound nouns beat adjectives; one specific detail beats three generic ones.
 - Keep every audible detail from the brief; drop visual details that no longer matter.
-- If the brief is in Chinese, translate the description into English but keep quoted
-  dialogue in its original language.
+- {style_translation}
+- Write the final prompt in {target_language}.
 
 Return the prompt text only."""
 
@@ -114,8 +130,10 @@ def build_messages(
     existing: str,
     seconds: float | None = None,
     source_name: str = "",
+    output_language: str = "en",
 ) -> list[dict[str, str]]:
     """Chat messages for one dub prompt rewrite."""
+    output_language = normalize_output_language(output_language)
     duration = f"{seconds:.2f} s" if seconds and seconds > 0 else "unknown (inherit from the clip)"
     user = "\n".join(
         [
@@ -133,15 +151,21 @@ def build_messages(
         ]
     )
     return [
-        {"role": "system", "content": _system_text(seconds)},
+        {"role": "system", "content": _system_text(seconds, output_language)},
         {"role": "user", "content": user},
     ]
 
 
-def finalize(raw: str, *, seconds: float | None = None) -> dict[str, Any]:
+def finalize(
+    raw: str,
+    *,
+    seconds: float | None = None,
+    output_language: str = "en",
+) -> dict[str, Any]:
     """Normalize model output into the shared prompt-result envelope."""
+    output_language = normalize_output_language(output_language)
     text = _clean(raw or "")
-    warnings = validate(text, seconds=seconds)
+    warnings = validate(text, seconds=seconds, output_language=output_language)
     if len(text) > DUB_MAX_CHARS:
         text = text[: DUB_MAX_CHARS - 3].rstrip() + "..."
         warnings.append(f"配音提示词超过 {DUB_MAX_CHARS} 字符，已截断")
@@ -167,8 +191,14 @@ def dialogue_word_budget(seconds: float | None) -> tuple[int, int] | None:
     return max(2, round(seconds * 2)), max(3, round(seconds * 3))
 
 
-def validate(text: str, *, seconds: float | None = None) -> list[str]:
+def validate(
+    text: str,
+    *,
+    seconds: float | None = None,
+    output_language: str = "en",
+) -> list[str]:
     """Checks that mirror the engine's dub guards and the prompt spec."""
+    output_language = normalize_output_language(output_language)
     warnings: list[str] = []
     text = str(text or "")
     if not text.strip():
@@ -192,7 +222,7 @@ def validate(text: str, *, seconds: float | None = None) -> list[str]:
             break
 
     body = _DIALOGUE_TAG_RE.sub(" ", text)
-    if _cjk_ratio(body) > 0.2:
+    if output_language == "en" and _cjk_ratio(body) > 0.2:
         warnings.append("正文建议用英文写，仅台词保留原文语言")
 
     budget = dialogue_word_budget(seconds)

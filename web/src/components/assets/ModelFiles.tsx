@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderOpen, HardDrive, MoveRight, RefreshCw, Trash2, Upload } from "lucide-react";
+import { ExternalLink, FolderOpen, HardDrive, MoveRight, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import { bytes as fmtBytes } from "../../lib/format";
@@ -30,6 +30,12 @@ const ROLE_LABELS: Record<string, string> = {
 };
 /** Files the engine opens by fixed name; importing into these roles is pointless. */
 const FIXED_NAME_ROLES = new Set(["text_encoder", "vae"]);
+
+/** Official model bundles shared by the tela maintainers on Quark Drive. */
+const MODEL_DOWNLOAD_LINKS = [
+  { label: "tela 官方", url: "https://pan.quark.cn/s/1fd797694789" },
+  { label: "MiniMax H3 基础模型", url: "https://pan.quark.cn/s/e2067ef4d1fa" },
+];
 
 function errorText(error: unknown): string {
   return error instanceof ApiError ? error.message : String(error);
@@ -226,6 +232,29 @@ export function ModelImport({ roles, onChanged }: { roles: string[]; onChanged: 
           >
             选择文件并导入
           </Button>
+        </div>
+        <div className="model-import-links">
+          <span className="field-label">模型网盘下载</span>
+          <div className="row gap-2 wrap">
+            {MODEL_DOWNLOAD_LINKS.map((item) => (
+              <Button
+                key={item.url}
+                variant="secondary"
+                size="sm"
+                icon={<ExternalLink size={13} />}
+                onClick={() => {
+                  void api.openExternal(item.url).catch(() => {
+                    toast.error("无法打开链接", item.label);
+                  });
+                }}
+              >
+                {item.label}
+              </Button>
+            ))}
+          </div>
+          <span className="muted small">
+            在浏览器打开夸克网盘，下载并解压后，用上方「选择文件并导入」放进对应角色目录。
+          </span>
         </div>
         <p className="muted small">
           只接受 .safetensors / .gguf / .bin / .pt / .ckpt；.safetensors 会先校验文件头，损坏或半截的下载会被拒绝。

@@ -2,10 +2,12 @@ import { useMutation } from "@tanstack/react-query";
 import { Check, Copy, Settings2, Sparkles, Wand2 } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError } from "../../lib/api";
-import { useLlmStatus } from "../../lib/queries";
-import type { PromptOptimizeResult, Spec } from "../../lib/types";
+import { normalizePromptLanguage, promptLanguageLabel } from "../../lib/promptLanguage";
+import { useBootstrap, useLlmStatus } from "../../lib/queries";
+import type { PromptLanguage, PromptOptimizeResult, Spec } from "../../lib/types";
 import { toast } from "../../stores/toasts";
 import { Badge, Button, InlineAlert, Modal, Spinner } from "../ui";
+import { PromptLanguageSelect } from "./PromptLanguageField";
 
 /**
  * `--dub` soundtrack prompt rewrite.
@@ -25,8 +27,14 @@ export function DubPromptDialog({
   onApply: (text: string) => void;
 }) {
   const statusQuery = useLlmStatus();
+  const bootstrapQuery = useBootstrap();
   const status = statusQuery.data;
   const [source, setSource] = useState(() => spec.prompt.text || "");
+  const [language, setLanguage] = useState<PromptLanguage>(() =>
+    normalizePromptLanguage(
+      bootstrapQuery.data?.settings.settings.promptAssistant.defaults.language,
+    ),
+  );
   const [result, setResult] = useState<PromptOptimizeResult | null>(null);
   const [error, setError] = useState("");
 
@@ -43,7 +51,7 @@ export function DubPromptDialog({
         spec: { ...spec, prompt: { ...spec.prompt, text: source } },
         brief: source,
         action: "polish",
-        options: { existingPrompt: source },
+        options: { existingPrompt: source, outputLanguage: language },
       }),
     onMutate: () => {
       setError("");
@@ -81,7 +89,7 @@ export function DubPromptDialog({
           <Wand2 size={18} /> AI 优化配音提示词
         </span>
       }
-      description="按 tela --dub 规范改写：只写声音层，台词用 <d>[语言] … </d>，每秒 2–3 个词。"
+      description="按 tela --dub 规范改写：只写声音层，台词用 <d>[语言] … </d>，每秒 2–3 个词；输出语言可选中文或 English。"
       size="lg"
       preventClose={pending}
       footer={
@@ -104,6 +112,14 @@ export function DubPromptDialog({
       <div className="dub-ai">
         <div className="row gap-2 wrap">
           <Badge tone={status?.canOptimize ? "success" : "warn"}>{providerLabel}</Badge>
+          {status?.provider === "local" && status.local.modelPendingRestart && (
+            <>
+              <Badge tone="warn">重启后生效</Badge>
+              <span className="muted small">
+                运行中：{status.local.runningModelLabel || "旧模型"}
+              </span>
+            </>
+          )}
           {status?.reason && <span className="muted small">{status.reason}</span>}
           <span className="spacer" />
           <Button
@@ -133,7 +149,13 @@ export function DubPromptDialog({
           </span>
         </label>
 
-        <div className="row gap-2">
+        <div className="row gap-2 wrap">
+          <PromptLanguageSelect
+            value={language}
+            onChange={setLanguage}
+            disabled={pending}
+            title="配音提示词输出语言；<d> 台词标签与语言名保持原格式"
+          />
           <Button
             variant="primary"
             icon={pending ? <Spinner size={14} /> : <Sparkles size={14} />}
@@ -160,6 +182,9 @@ export function DubPromptDialog({
               <span>{result.meta.model || result.meta.provider}</span>
               <span>{result.meta.elapsedMs} ms</span>
               <span>{result.prompt.charCount} 字符</span>
+              <span>
+                输出 {promptLanguageLabel(normalizePromptLanguage(result.meta.outputLanguage))}
+              </span>
               {result.meta.repaired && <Badge tone="warn">已补齐台词标签</Badge>}
             </div>
             <pre className="preformatted small dub-ai-result">{result.prompt.text}</pre>

@@ -1304,6 +1304,7 @@ export interface LibraryScan {
 }
 
 export type PromptAction = "draft" | "rewrite" | "polish" | "translate";
+export type PromptLanguage = "zh" | "en";
 export type H3Mode = "T2VA" | "I2VA" | "FL2VA" | "L2VA" | "Ref2VA";
 
 export interface PromptAssetBrief {
@@ -1317,6 +1318,8 @@ export interface PromptRequestOptions {
   durationSeconds?: number;
   shots?: number;
   language?: string;
+  /** Prose language of the generated prompt (`zh` / `en`); field names stay English. */
+  outputLanguage?: PromptLanguage;
   fullGuide?: boolean;
   existingPrompt?: string;
   /** Standalone tool override; when set the backend uses it directly. */
@@ -1337,6 +1340,8 @@ export interface AssetUnderstandRequest {
   label: string;
   note?: string;
   force?: boolean;
+  /** Prose language of the generated asset description (`zh` / `en`). */
+  outputLanguage?: PromptLanguage;
 }
 
 export interface AssetUnderstanding {
@@ -1365,6 +1370,8 @@ export interface PromptSectionResult {
   sections: Record<string, string>;
   missing: string[];
   warnings: string[];
+  /** Missing sections plus warnings the backend would retry to fix. */
+  defects?: string[];
   charCount: number;
 }
 
@@ -1378,6 +1385,7 @@ export interface PromptOptimizeResult {
     usage?: { promptTokens?: number; completionTokens?: number };
     finishReason: string;
     repaired: boolean;
+    outputLanguage?: PromptLanguage | string;
     assetsUsed?: number;
     assetBriefsTruncated?: boolean;
   };
@@ -1396,6 +1404,11 @@ export interface LlmLocalStatus {
   installed: boolean;
   model: string;
   modelLabel?: string;
+  /** Model the running llama-server was started with (empty when stopped). */
+  runningModel?: string;
+  runningModelLabel?: string;
+  /** True when settings select a different model than the running server. */
+  modelPendingRestart?: boolean;
   quant?: string;
   sizeBytes?: number;
   models: LocalModelInfo[];
@@ -1407,6 +1420,7 @@ export interface LlmLocalStatus {
   logPath?: string;
   visionReady?: boolean;
   mmproj?: string;
+  mmprojPath?: string;
   useMmproj?: boolean;
   mmprojAvailable?: boolean;
   error?: { code: string; message: string; detail: string } | null;

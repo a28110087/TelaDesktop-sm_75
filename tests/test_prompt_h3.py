@@ -127,6 +127,102 @@ def test_validate_warns_on_bad_timestamps_and_labels() -> None:
     assert any("<Picture 9>" in item for item in warnings)
 
 
+def test_localized_headers_are_accepted() -> None:
+    raw = (
+        "综合多模态描述： [镜头 1] 一只白猫蹲在窗台上，午后逆光。\n\n"
+        "整体声景： 雨点敲打玻璃。\n\n"
+        "非叙事音乐： 无"
+    )
+    result = prompt_h3.finalize(raw, target="T2VA", seconds=5, shots=1)
+    assert set(result["sections"]) == set(prompt_h3.BASE_FIELDS)
+    assert result["missing"] == []
+    assert result["text"].startswith("integrated_multimodal_description:")
+    assert "一只白猫蹲在窗台上" in result["text"]
+
+
+def test_localized_ref2va_headers_are_mapped() -> None:
+    raw = (
+        "主体定义： <Picture 1> 是一名白衣女子。\n"
+        "摘要： 女子在雨中撑伞。\n"
+        "保留度分析： 保留 <Picture 1> 的面部特征。\n"
+        "详细描述： [镜头 1] 女子撑伞走过街口。\n"
+        "整体声景： 雨声。\n"
+        "非叙事音乐： 无"
+    )
+    result = prompt_h3.finalize(raw, target="Ref2VA", seconds=5, shots=1)
+    assert result["format"] == "ref2va"
+    assert result["missing"] == []
+    # The six canonical sections come out in the engine's required order.
+    positions = [result["text"].index(field) for field in prompt_h3.REF_FIELDS]
+    assert positions == sorted(positions)
+
+
+def test_localized_format_tokens_are_normalized() -> None:
+    raw = (
+        "integrated_multimodal_description: 【镜头 1】女子看向＜图片 1＞。"
+        "在 00:03.5 切到特写，她说：<d>你好。</d>\n\n"
+        "overall_soundscape: 雨声。\n\n"
+        "non_diegetic_music: 无"
+    )
+    result = prompt_h3.finalize(
+        raw,
+        target="Ref2VA",
+        seconds=5,
+        shots=2,
+        labels=[{"label": "<Picture 1>", "kind": "image", "note": "a.png"}],
+        output_language="zh",
+    )
+    text = result["text"]
+    assert "<Picture 1>" in text
+    assert "【镜头" not in text
+    assert "At 00:03.500" in text
+    assert "<d>[Chinese] 你好。</d>" in text
+
+
+def test_missing_first_shot_marker_is_added() -> None:
+    raw = (
+        "integrated_multimodal_description: 一只猫蹲在窗台上。\n\n"
+        "overall_soundscape: 雨声。\n\n"
+        "non_diegetic_music: 无"
+    )
+    result = prompt_h3.finalize(
+        raw, target="T2VA", seconds=5, shots=1, output_language="zh"
+    )
+    assert "integrated_multimodal_description: [Shot 1] 一只猫蹲在窗台上。" in result["text"]
+    assert not any("缺少 [Shot 1]" in item for item in result["warnings"])
+
+
+def test_defects_flag_structural_problems() -> None:
+    raw = "integrated_multimodal_description: A woman says hello.\n"
+    result = prompt_h3.finalize(raw, target="T2VA", seconds=5, shots=1)
+    assert "overall_soundscape" in result["defects"]
+    assert any("台词标签" in item for item in result["defects"])
+    assert prompt_h3.is_critical_warning("描述中出现说话/唱歌，但没有 <d>[语言] … </d> 台词标签")
+    assert not prompt_h3.is_critical_warning("配音提示词偏长；1-3 句声音描述通常就够")
+
+
+def test_numbered_and_bracketed_headers_are_accepted() -> None:
+    numbered = (
+        "1. integrated multimodal description: [Shot 1] A cat sits by the window.\n\n"
+        "2. overall soundscape: Rain and a purr.\n\n"
+        "3. non diegetic music: N/A"
+    )
+    result = prompt_h3.finalize(numbered, target="T2VA", seconds=5, shots=1)
+    assert result["missing"] == []
+    assert "overall_soundscape: Rain and a purr." in result["text"]
+
+    bracketed = (
+        "【integrated_multimodal_description】[Shot 1] 一只猫蹲在窗台上。\n"
+        "【overall_soundscape】雨声。\n"
+        "【non_diegetic_music】无"
+    )
+    result = prompt_h3.finalize(
+        bracketed, target="T2VA", seconds=5, shots=1, output_language="zh"
+    )
+    assert result["missing"] == []
+    assert "雨声。" in result["text"]
+
+
 def test_context_budget() -> None:
     guide = "x" * 4000
     assert prompt_h3.fits_context(system=guide, brief="short", max_tokens=512, ctx=16384)

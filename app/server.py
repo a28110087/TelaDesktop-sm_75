@@ -58,7 +58,7 @@ from .jobs import JobError, JobStore
 from .library import LibraryStore
 from .llm_cloud import CloudProvider
 from .llm_common import LlmError
-from .llm_local import LlamaServer
+from .llm_local import LlamaServer, same_path
 from .media import MediaGuard, content_type, probe_asset
 from .modelplan import missing_for_spec
 from .models import DIT_LAYOUT_UNPRUNED, ModelCatalog
@@ -165,6 +165,7 @@ class PromptAssetPayload(BaseModel):
     label: str = ""
     note: str = ""
     force: bool = False
+    outputLanguage: str = ""
 
 
 class PromptCancelPayload(BaseModel):
@@ -376,8 +377,41 @@ def _error_payload(code: str, message: str, detail: str = "", actions: list[dict
     return {"error": body}
 
 
+def _guard_llm_model_switch(ctx: Any, patch: dict[str, Any]) -> None:
+    """Refuse to switch the local model while ``llama-server`` is running.
+
+    Saving a different ``modelPath`` would leave the running process on the old
+    weights while every label says the new model is selected; the user must stop
+    the server first (or the UI restarts it), so the request is rejected instead
+    of silently taking effect on the next start.
+    """
+    section = patch.get("promptAssistant")
+    if not isinstance(section, dict):
+        return
+    local = section.get("local")
+    if not isinstance(local, dict) or "modelPath" not in local:
+        return
+    llm = getattr(ctx, "llm", None)
+    if llm is None:
+        return
+    status = llm.status()
+    if str(status.get("state") or "") not in {"starting", "ready"}:
+        return
+    current_prompt = ctx.settings.section("promptAssistant") or {}
+    current_local = current_prompt.get("local") or {}
+    current = str(current_local.get("modelPath") or "")
+    wanted = str(local.get("modelPath") or "")
+    if current == wanted or same_path(current, wanted):
+        return
+    raise LlmError(
+        "LLM_MODEL_RUNNING",
+        "本地模型正在运行，不能切换模型",
+        "请先在 设置 → 提示词助手 → 本地 llama.cpp 点「停止」，再选择其他模型并保存",
+    )
+
+
 def _status_for(code: str) -> int:
-    if code in {"ENGINE_BUSY", "JOB_NOT_CANCELLABLE", "JOB_ALREADY_RUNNING", "JOB_ACTIVE", "LIBRARY_NO_SPEC", "DEP_BUSY", "DEP_CANCELLED", "LLM_BUSY", "LLM_RENDER_BUSY", "LLM_CANCELLED", "REFMOD_EXISTS", "UPDATE_BUSY", "SERVE_BUSY", "SERVE_NOT_RUNNING", "SERVE_PORT_IN_USE", "SERVE_RENDER_BUSY"}:
+    if code in {"ENGINE_BUSY", "JOB_NOT_CANCELLABLE", "JOB_ALREADY_RUNNING", "JOB_ACTIVE", "LIBRARY_NO_SPEC", "DEP_BUSY", "DEP_CANCELLED", "LLM_BUSY", "LLM_RENDER_BUSY", "LLM_CANCELLED", "LLM_MODEL_RUNNING", "REFMOD_EXISTS", "UPDATE_BUSY", "SERVE_BUSY", "SERVE_NOT_RUNNING", "SERVE_PORT_IN_USE", "SERVE_RENDER_BUSY"}:
         return 409
     if code in {"SERVE_LAN_DISABLED", "SERVE_LAN_CONFIRM", "ASSET_PATH_FORBIDDEN"}:
         return 403
@@ -2092,6 +2126,7 @@ def create_app(ctx: AppContext) -> FastAPI:
                 ffmpeg=_ffmpeg_for_thumbs(ctx),
                 allowed=allowed,
                 render_busy=ctx._render_busy(),
+                output_language=payload.outputLanguage,
             )
         )
 
@@ -3260,6 +3295,7 @@ def create_app(ctx: AppContext) -> FastAPI:
         patch = payload.patch if payload.patch is not None else payload.settings
         if not isinstance(patch, dict):
             raise HTTPException(status_code=400, detail="settings 必须是对象")
+        _guard_llm_model_switch(ctx, patch)
         data = await run_in_threadpool(ctx.settings.update, patch)
         # The model root may have just changed; doctor's verdict describes the
         # old one. Drop every root-dependent cache so the next read is honest.

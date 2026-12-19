@@ -216,6 +216,61 @@ def test_settings_patch_deep_merges(app_env) -> None:
     assert bootstrap["firstRun"] is False
 
 
+def test_switching_local_model_is_rejected_while_server_runs(app_env, monkeypatch) -> None:
+    client, ctx, _tmp = app_env
+    client.get("/")
+    ctx.settings.update({"promptAssistant": {"local": {"modelPath": "D:/llm/old.gguf"}}})
+    monkeypatch.setattr(ctx.llm, "status", lambda: {"state": "ready", "model": "D:/llm/old.gguf"})
+
+    response = client.put(
+        "/api/settings",
+        json={"patch": {"promptAssistant": {"local": {"modelPath": "D:/llm/new.gguf"}}}},
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "LLM_MODEL_RUNNING"
+    assert response.json()["error"]["detail"]
+    # The rejected request must not have written anything.
+    saved = ctx.settings.section("promptAssistant")["local"]["modelPath"]
+    assert saved == "D:/llm/old.gguf"
+
+
+def test_saving_the_same_local_model_while_running_is_allowed(app_env, monkeypatch) -> None:
+    client, ctx, _tmp = app_env
+    client.get("/")
+    ctx.settings.update({"promptAssistant": {"local": {"modelPath": "D:/llm/old.gguf"}}})
+    monkeypatch.setattr(ctx.llm, "status", lambda: {"state": "ready", "model": "D:/llm/old.gguf"})
+
+    response = client.put(
+        "/api/settings",
+        json={
+            "patch": {
+                "promptAssistant": {
+                    "local": {"modelPath": "D:/llm/old.gguf", "ctxSize": 16384}
+                }
+            }
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["settings"]["promptAssistant"]["local"]["ctxSize"] == 16384
+
+
+def test_switching_local_model_is_allowed_when_server_stopped(app_env, monkeypatch) -> None:
+    client, ctx, _tmp = app_env
+    client.get("/")
+    ctx.settings.update({"promptAssistant": {"local": {"modelPath": "D:/llm/old.gguf"}}})
+    monkeypatch.setattr(ctx.llm, "status", lambda: {"state": "stopped"})
+
+    response = client.put(
+        "/api/settings",
+        json={"patch": {"promptAssistant": {"local": {"modelPath": "D:/llm/new.gguf"}}}},
+    )
+    assert response.status_code == 200
+    assert (
+        response.json()["settings"]["promptAssistant"]["local"]["modelPath"]
+        == "D:/llm/new.gguf"
+    )
+
+
 def test_saving_paths_invalidates_the_cached_doctor(app_env) -> None:
     """Doctor answers about one model root; changing the root must drop it.
 

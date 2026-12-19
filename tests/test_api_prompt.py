@@ -102,6 +102,22 @@ def test_optimize_returns_h3_prompt(api) -> None:
     assert body["meta"]["provider"] == "cloud"
 
 
+def test_optimize_accepts_output_language(api) -> None:
+    client, _ctx, _tmp = api
+    response = client.post(
+        "/api/prompt/optimize",
+        json={
+            "spec": {"mode": "t2v", "output": {"frames": 121}},
+            "brief": "A cat on a windowsill",
+            "action": "draft",
+            "options": {"outputLanguage": "zh"},
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["meta"]["outputLanguage"] == "zh"
+
+
 def test_optimize_rejects_empty_brief(api) -> None:
     client, _ctx, _tmp = api
     response = client.post(

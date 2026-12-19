@@ -48,6 +48,25 @@ class LlmModel:
         }
 
 
+def same_path(left: str, right: str) -> bool:
+    """Windows-safe path comparison (case/absolute), used by settings guards."""
+    if not left or not right:
+        return False
+    try:
+        return os.path.normcase(os.path.abspath(left)) == os.path.normcase(
+            os.path.abspath(right)
+        )
+    except (OSError, ValueError):
+        return os.path.normcase(left) == os.path.normcase(right)
+
+
+def configured_mmproj(model_mmproj: object, config: dict[str, Any]) -> Path | None:
+    """Explicit ``local.mmprojPath`` wins over the auto-discovered sibling."""
+    explicit = str(config.get("mmprojPath") or "").strip()
+    raw = explicit or str(model_mmproj or "").strip()
+    return Path(raw) if raw else None
+
+
 def scan_llm_models(roots: list[Path]) -> list[LlmModel]:
     """List usable GGUF models under each ``<root>/llm`` directory.
 
@@ -162,19 +181,43 @@ class LlamaServer:
         selected_path = model_path or (
             str(model.path) if model else (models[0]["path"] if models else "")
         )
-        selected = next(
-            (item for item in models if item.get("path") == selected_path),
-            models[0] if models else None,
-        )
+        exact = next((item for item in models if item.get("path") == selected_path), None)
+        selected = exact or (models[0] if models else None)
+        # When a configured model is no longer on disk, still report the configured
+        # name (and an empty quant) instead of claiming the largest model.
+        chosen = exact if model_path else selected
         use_mmproj = bool(config.get("useMmproj"))
-        mmproj_available = bool(selected and selected.get("mmproj"))
+        mmproj_candidate = configured_mmproj(
+            chosen.get("mmproj") if chosen else "", config
+        )
+        mmproj_available = bool(
+            chosen and mmproj_candidate is not None and mmproj_candidate.is_file()
+        )
+        # The label must follow the *selected* model, not the one the running
+        # process was started with: switching models in settings otherwise kept
+        # showing the previous name until the server was restarted.
+        selected_label = (
+            str(chosen.get("name") or "")
+            if chosen
+            else (Path(selected_path).stem if selected_path else "")
+        )
+        running_path = str(model.path) if model else ""
+        running_label = model.name if model else ""
+        pending_restart = bool(
+            model
+            and selected_path
+            and not same_path(running_path, selected_path)
+        )
         return {
             "state": state,
             "installed": bool(models) and self._binary() is not None,
             "model": selected_path,
-            "modelLabel": model.name if model else (Path(models[0]["path"]).stem if models else ""),
-            "quant": model.quant if model else (models[0]["quant"] if models else ""),
-            "sizeBytes": model.size_bytes if model else (models[0]["sizeBytes"] if models else 0),
+            "modelLabel": selected_label or running_label,
+            "runningModel": running_path,
+            "runningModelLabel": running_label,
+            "modelPendingRestart": pending_restart,
+            "quant": str((chosen or {}).get("quant") or ""),
+            "sizeBytes": int((chosen or {}).get("sizeBytes") or 0),
             "models": models,
             "ctxSize": int(config.get("ctxSize") or 32768),
             "actualCtx": int(config.get("ctxSize") or 32768),
@@ -184,6 +227,7 @@ class LlamaServer:
             "logPath": str(self._log_path) if self._log_path else "",
             "visionReady": bool(state == "ready" and mmproj_loaded),
             "mmproj": str(mmproj_path) if mmproj_path else "",
+            "mmprojPath": str(mmproj_candidate) if mmproj_candidate else "",
             "useMmproj": use_mmproj,
             "mmprojAvailable": mmproj_available,
             "error": error,
@@ -465,12 +509,25 @@ class LlamaServer:
                 "--alias",
                 "tela-prompt",
             ]
-            if config.get("useMmproj") and model.mmproj:
-                argv.extend(["--mmproj", str(model.mmproj)])
+            mmproj: Path | None = None
+            if config.get("useMmproj"):
+                mmproj = configured_mmproj(model.mmproj, config)
+                if mmproj is None:
+                    raise LlmError(
+                        "LLM_MMPROJ_MISSING",
+                        "没有找到可用的 mmproj 模型文件",
+                        "请在设置 → 提示词助手 → 本地 llama.cpp 选择 mmproj 文件",
+                    )
+                if not mmproj.is_file():
+                    raise LlmError(
+                        "LLM_MMPROJ_MISSING",
+                        "指定的 mmproj 模型文件不存在",
+                        str(mmproj),
+                    )
+                argv.extend(["--mmproj", str(mmproj)])
             extra = config.get("extraArgs") or []
             if isinstance(extra, list):
                 argv.extend(str(item) for item in extra)
-            mmproj = model.mmproj if config.get("useMmproj") and model.mmproj else None
 
             env = os.environ.copy()
             env["PATH"] = os.pathsep.join(

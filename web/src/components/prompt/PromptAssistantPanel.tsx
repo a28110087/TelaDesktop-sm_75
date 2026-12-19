@@ -13,17 +13,23 @@ import {
 } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../../lib/api";
-import { useLlmStatus } from "../../lib/queries";
+import {
+  normalizePromptLanguage,
+  promptLanguageLabel,
+} from "../../lib/promptLanguage";
+import { useBootstrap, useLlmStatus } from "../../lib/queries";
 import type {
   H3Mode,
   PromptAction,
   PromptAssetBrief,
+  PromptLanguage,
   PromptOptimizeResult,
   Spec,
 } from "../../lib/types";
 import { toast } from "../../stores/toasts";
 import { AssetSlots } from "../workbench/AssetSlots";
 import { Badge, Button, InlineAlert, Spinner, Tooltip } from "../ui";
+import { PromptLanguageSelect } from "./PromptLanguageField";
 
 const TARGETS: H3Mode[] = ["T2VA", "I2VA", "FL2VA", "L2VA", "Ref2VA"];
 
@@ -185,11 +191,22 @@ export function PromptAssistantPanel({
 }) {
   const isDialog = variant === "dialog";
   const statusQuery = useLlmStatus();
+  const bootstrapQuery = useBootstrap();
   const initialTarget = targetForSpec(spec);
   const initialText = (spec?.prompt.text || "").trim();
   const initialFrames = spec?.output.frames ?? 121;
   const [target, setTarget] = useState<H3Mode>(initialTarget);
   const [action, setAction] = useState<PromptAction>("draft");
+  const [language, setLanguage] = useState<PromptLanguage>(() =>
+    normalizePromptLanguage(
+      bootstrapQuery.data?.settings.settings.promptAssistant.defaults.language,
+    ),
+  );
+  const [understandingLanguage, setUnderstandingLanguage] = useState<PromptLanguage>(() =>
+    normalizePromptLanguage(
+      bootstrapQuery.data?.settings.settings.promptAssistant.defaults.language,
+    ),
+  );
   // Opening the assistant from the workbench carries the current prompt into
   // the short-brief field, so the user can trim it instead of retyping.
   const [brief, setBrief] = useState(initialText);
@@ -300,6 +317,7 @@ export function PromptAssistantPanel({
         // replacing it with the metadata-only fallback.
         note: item.kind === "audio" ? understanding[key]?.text || "" : "",
         force,
+        outputLanguage: understandingLanguage,
       });
       if (!mountedRef.current) return;
       patchUnderstanding(key, {
@@ -356,6 +374,7 @@ export function PromptAssistantPanel({
           durationSeconds: duration,
           shots,
           existingPrompt: action === "draft" ? "" : existing,
+          outputLanguage: language,
           target,
           assetBriefs,
         },
@@ -437,6 +456,14 @@ export function PromptAssistantPanel({
   const renderStatus = () => (
     <div className="pa-status">
       <Badge tone={status?.canOptimize ? "success" : "warn"}>{providerLabel}</Badge>
+      {status?.provider === "local" && status.local.modelPendingRestart && (
+        <>
+          <Badge tone="warn">重启后生效</Badge>
+          <span className="muted small">
+            运行中：{status.local.runningModelLabel || "旧模型"}
+          </span>
+        </>
+      )}
       {status?.reason && <span className="muted small">{status.reason}</span>}
       <span className="spacer" />
       <Button variant="ghost" size="sm" icon={<Settings2 size={13} />} onClick={onOpenSettings}>
@@ -508,7 +535,7 @@ export function PromptAssistantPanel({
                 className={action === item.key ? "is-active" : ""}
                 onClick={() => setAction(item.key)}
               >
-                {item.label}
+                {item.key === "translate" && language === "zh" ? "英译中" : item.label}
               </button>
             ))}
           </div>
@@ -540,6 +567,7 @@ export function PromptAssistantPanel({
           />
         </label>
       </div>
+
     </>
   );
 
@@ -595,6 +623,13 @@ export function PromptAssistantPanel({
           />
           生成时使用
         </label>
+        <PromptLanguageSelect
+          value={understandingLanguage}
+          onChange={setUnderstandingLanguage}
+          disabled={understandingBusy}
+          label="素材理解输出语言"
+          title="素材理解的输出语言；切换后需重新理解已有素材"
+        />
         <Button
           variant="secondary"
           size="sm"
@@ -783,6 +818,10 @@ export function PromptAssistantPanel({
               字段 {Object.keys(result.prompt.sections).length}/
               {result.prompt.format === "ref2va" ? 6 : 3}
             </span>
+            <span>
+              输出语言{" "}
+              {promptLanguageLabel(normalizePromptLanguage(result.meta.outputLanguage))}
+            </span>
             {typeof result.meta.assetsUsed === "number" && result.meta.assetsUsed > 0 && (
               <span>素材理解 {result.meta.assetsUsed} 条</span>
             )}
@@ -844,6 +883,18 @@ export function PromptAssistantPanel({
     >
       {pending ? "生成中…" : "生成提示词"}
     </Button>
+  );
+
+  const renderGenerateControls = () => (
+    <div className="pa-generate-controls">
+      <PromptLanguageSelect
+        value={language}
+        onChange={setLanguage}
+        disabled={pending}
+        title="提示词输出语言；H3 字段名与参考标签保持英文，台词保留原文"
+      />
+      {renderGenerateButton()}
+    </div>
   );
 
   if (isDialog) {
@@ -933,7 +984,7 @@ export function PromptAssistantPanel({
                     去配置
                   </Button>
                 )}
-                {renderGenerateButton()}
+                {renderGenerateControls()}
               </div>
             </div>
           </section>
@@ -1018,8 +1069,8 @@ export function PromptAssistantPanel({
 
             {renderBrief()}
 
-            <div className="row gap-2">
-              {renderGenerateButton()}
+            <div className="row gap-2 wrap">
+              {renderGenerateControls()}
               {pending && (
                 <Button variant="secondary" onClick={() => void cancel()}>
                   取消

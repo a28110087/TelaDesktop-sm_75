@@ -127,6 +127,96 @@ def test_missing_field_triggers_one_repair(tmp_path: Path) -> None:
     assert len(cloud.calls) == 2
 
 
+def test_repair_is_triggered_by_structural_warnings(tmp_path: Path) -> None:
+    # All three fields are present, but the speaking description has no <d>
+    # dialogue tag: the prompt is still unusable and must be repaired.
+    broken = (
+        "integrated_multimodal_description: [Shot 1] A man says hello.\n\n"
+        "overall_soundscape: Rain.\n\n"
+        "non_diegetic_music: N/A"
+    )
+    fixed = (
+        "integrated_multimodal_description: [Shot 1] A man (S1) says: "
+        "<d>[English] Hello.</d>\n\n"
+        "overall_soundscape: Rain.\n\n"
+        "non_diegetic_music: N/A"
+    )
+    cloud = FakeCloud([broken, fixed])
+    result = _service(tmp_path, cloud).optimize(
+        {"mode": "t2v", "output": {"frames": 121}}, "A man speaks", "draft"
+    )
+    assert result["meta"]["repaired"] is True
+    assert len(cloud.calls) == 2
+    assert result["prompt"]["defects"] == []
+    repair_prompt = cloud.calls[1][-1]["content"]
+    assert "台词标签" in repair_prompt
+    assert "Return prompt text only." in repair_prompt
+
+
+def test_repair_keeps_best_attempt_and_respects_attempt_cap(tmp_path: Path) -> None:
+    only_description = "integrated_multimodal_description: [Shot 1] A cat.\n"
+    cloud = FakeCloud([only_description, only_description, BASE_TEXT])
+    result = _service(tmp_path, cloud).optimize(
+        {"mode": "t2v", "output": {"frames": 121}}, "A cat", "draft"
+    )
+    # Two repair passes max: the initial call plus MAX_REPAIR_ATTEMPTS.
+    assert len(cloud.calls) == 3
+    assert result["prompt"]["missing"] == []
+    assert result["meta"]["repaired"] is True
+
+
+class FakeLocal:
+    def __init__(self, contents: list[str]) -> None:
+        self.contents = contents
+        self.calls: list[list[dict]] = []
+
+    def status(self) -> dict:
+        return {
+            "state": "ready",
+            "installed": True,
+            "models": [{"path": "D:/llm/model.gguf"}],
+            "visionReady": False,
+            "useMmproj": False,
+            "mmprojAvailable": False,
+            "error": None,
+        }
+
+    def chat(self, messages, **_kwargs) -> ChatResult:
+        self.calls.append(messages)
+        return ChatResult(self.contents.pop(0), "local", "stop", 1, {})
+
+
+def _local_service(tmp_path: Path, local: FakeLocal) -> PromptService:
+    settings = SettingsStore(tmp_path / "settings.json")
+    settings.update(
+        {
+            "promptAssistant": {
+                "provider": "local",
+                "local": {"ctxSize": 32768},
+            }
+        }
+    )
+    return PromptService(
+        settings,
+        SecretStore(tmp_path / "secrets.json"),
+        EventBus(),
+        local=local,
+    )
+
+
+def test_local_model_falls_back_to_compact_contract(tmp_path: Path) -> None:
+    only_description = "integrated_multimodal_description: [Shot 1] A cat.\n"
+    local = FakeLocal([only_description, only_description, only_description, BASE_TEXT])
+    result = _local_service(tmp_path, local).optimize(
+        {"mode": "t2v", "output": {"frames": 121}}, "A cat", "draft"
+    )
+    # initial call + MAX_REPAIR_ATTEMPTS + one compact retry
+    assert len(local.calls) == 4
+    assert "integrated_multimodal_description" in local.calls[-1][0]["content"]
+    assert result["prompt"]["missing"] == []
+    assert result["meta"]["repaired"] is True
+
+
 def test_unsupported_mode(tmp_path: Path) -> None:
     cloud = FakeCloud([BASE_TEXT])
     with pytest.raises(LlmError) as excinfo:

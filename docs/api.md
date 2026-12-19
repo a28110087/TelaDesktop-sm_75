@@ -283,7 +283,7 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/llm` | provider、云端配置（不含 Key）、本地模型列表/状态、`renderBusy`、`canOptimize` |
+| GET | `/api/llm` | provider、云端配置（不含 Key）、本地模型列表/状态、`renderBusy`、`canOptimize`；本地状态含 `modelLabel`（跟随设置里选中的模型，不一定是正在运行的那个）、`runningModel` / `runningModelLabel`、`modelPendingRestart`（设置与运行中模型不一致时为 true，重启生效）、`mmprojPath`（当前生效的 mmproj，显式配置优先）与 `mmprojAvailable` |
 | POST | `/api/llm/start` | 启动本地 `llama-server`（异步，立即返回 `starting`） |
 | POST | `/api/llm/stop` | 停止本地 `llama-server` |
 | POST | `/api/llm/test` | 用 1 条短消息自检；返回 `{ ok, reply, model, elapsedMs }` |
@@ -291,11 +291,21 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | DELETE | `/api/llm/credentials` | 清除云端 API Key |
 | POST | `/api/prompt/optimize` | 生成提示词：`{ spec, brief, action, options }`；`spec.mode=dub` 时走 `--dub` 声音规范，返回 `format: "dub"` |
 | POST | `/api/prompt/optimize/cancel` | 取消当前生成：`{ requestId? }` |
-| POST | `/api/prompt/assets/understand` | 理解一项参考素材：`{ spec, label, note?, force? }`；返回 `{ asset }` |
+| POST | `/api/prompt/assets/understand` | 理解一项参考素材：`{ spec, label, note?, force?, outputLanguage? }`；返回 `{ asset }` |
 
 `action` 为 `draft` / `rewrite` / `polish` / `translate`。`options` 可含
-`durationSeconds`、`shots`、`language`、`fullGuide`、`existingPrompt`；工具页独立使用时
+`durationSeconds`、`shots`、`outputLanguage`（`zh` / `en`，也接受 `language` 旧字段；
+缺省取 `settings.promptAssistant.defaults.language`，再缺省为 `en`）、`fullGuide`、
+`existingPrompt`；工具页独立使用时
 可传 `target` 强制 `T2VA` / `I2VA` / `FL2VA` / `L2VA` / `Ref2VA`。
+`outputLanguage` 只影响描述正文；H3 字段名、参考标签与 `<d>[Language]` 台词标签保持原格式。
+响应 `meta.outputLanguage` 回显实际使用的语言（H3 / dub / inpaint 三条路径都带）。
+H3 路径会做一次解析归一化：接受中文/空格分隔的字段名（如 `综合多模态描述`、`overall soundscape`）、
+编号或 `【】` 包裹的小标题、`【镜头 1】` / `<图片 1>` 等本地化格式标记，以及 `在 00:03.5`
+时间戳；缺失的 `[Shot 1]` 会自动补上，中文输出时 `<d>` 内缺语言标签会补 `[Chinese]`。
+`prompt.defects` 是缺失字段 +「值得重试」的警告（台词标签缺失、镜头数超限、标签越界、
+语言不匹配等），后端最多重试 `MAX_REPAIR_ATTEMPTS`（2）次并保留缺陷最少的一版；
+本地 provider 仍失败时会再用 compact 契约重试一次，`meta.repaired` 表示是否发生过重试。
 `options.assetBriefs` 是已编辑好的素材理解条目
 （`[{ label, kind?, name?, text }]`），后端只接受当前 `spec` 实际存在的标签，
 最多 12 条 / 每条 1200 字符 / 合计 6000 字符，超出会截断并在 `meta.assetBriefsTruncated` 标出。
@@ -315,7 +325,7 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
              "sections": {"...": "..."}, "missing": [], "warnings": [], "charCount": 1234},
   "meta": {"provider": "cloud", "model": "m", "elapsedMs": 8200,
            "usage": {"promptTokens": 0, "completionTokens": 0},
-           "finishReason": "stop", "repaired": false,
+           "finishReason": "stop", "repaired": false, "outputLanguage": "en",
            "assetsUsed": 2, "assetBriefsTruncated": false}
 }
 ```
@@ -334,10 +344,14 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 ```
 
 音频不调用视觉模型：`text` 为元数据 + 手写备注，`warnings` 说明「音频无法自动理解」。
+`outputLanguage`（`zh` / `en`）控制描述正文语言，缺省取 `promptAssistant.defaults.language`；
+缓存键包含语言，切换语言不会复用语种不符的描述，`asset.meta.outputLanguage` 回显。
 路径只允许当前草稿引用、输出/模型/数据目录与任务产物；越界返回
 `403 ASSET_PATH_FORBIDDEN`。
 
 错误码：`LLM_DISABLED`、`LLM_NOT_CONFIGURED`、`LLM_NOT_INSTALLED`、`LLM_MODEL_MISSING`、
+`LLM_MMPROJ_MISSING`（开启了「加载 mmproj」但没有可用的 mmproj 文件，或显式指定的文件不存在）、
+`LLM_MODEL_RUNNING`（本地服务运行中切换模型会被设置接口拒绝，详见 §8）、
 `LLM_START_FAILED`、`LLM_LOAD_TIMEOUT`、`LLM_RENDER_BUSY`、`LLM_BUSY`、`LLM_OFFLINE`、
 `LLM_AUTH_FAILED`、`LLM_RATE_LIMITED`、`LLM_TIMEOUT`、`LLM_BAD_RESPONSE`、
 `LLM_CONTEXT_TOO_SMALL`、`LLM_ENV_KEY`、`LLM_CANCELLED`；
@@ -903,7 +917,7 @@ Windows 设备名或以点结尾。
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/settings` | 公开设置 + `resolved` 路径 + 注入引擎的环境变量 |
-| PUT | `/api/settings` | 深合并写入：`{ patch }` 或 `{ settings }` |
+| PUT | `/api/settings` | 深合并写入：`{ patch }` 或 `{ settings }`；本地模型运行（`starting` / `ready`）时修改 `promptAssistant.local.modelPath` 会被拒绝：`409 LLM_MODEL_RUNNING`（必须先停止 llama-server） |
 | POST | `/api/fs/pick` | 原生文件 / 目录选择框：`{ kind, title, initialDir, filters, defaultName }` |
 | POST | `/api/fs/probe` | 路径探测 `{ path }`：是否存在、是否可写、容量 |
 | POST | `/api/fs/reveal` | 在资源管理器中定位 |

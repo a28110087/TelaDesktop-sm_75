@@ -16,6 +16,118 @@
 
 ---
 
+## 0.13.1 模型网盘链接与 AI 优化输出语言（2026-12-19）
+
+> `0.13.0` → `0.13.1`：资产页「导入模型文件」区块增加两个夸克网盘链接；所有 AI 优化
+> （H3 提示词助手 / 配音 / FaceFix）增加中文 / English 输出语言与设置默认值。版本号在
+> `app/__init__.py` / `web/package.json` / `build.ps1` 默认值 / `installer/installer.nsi` 四处
+> 均为 `0.13.1`。
+
+### 交付
+
+| 文件 | 改动 |
+| --- | --- |
+| `app/prompt_language.py` | **新增**：`OUTPUT_LANGUAGES`（`en` / `zh`）、别名归一化（`zh-CN` / `中文` 等）、`language_name()` / `language_label()` |
+| `app/prompt_h3.py` | `build_messages` / `finalize` / `validate_prompt` 接收 `output_language`；系统提示与 `translate` 动作按目标语言改写；中文输出不再提示「中文占比偏高」 |
+| `app/prompt_dub.py` | `build_messages` / `finalize` / `validate` 接收 `output_language`；中文输出时系统提示明确写中文，英文输出保留「中文描述翻英文」规则 |
+| `app/prompt_facefix.py` | 系统提示改为模板（`SYSTEM` 保持英文默认值）；中文输出用中文句式约束（20–80 汉字），用户消息的 TARGET STYLE 同步切换 |
+| `app/prompts.py` | `_resolve_output_language()`：`options.outputLanguage`（兼容 `language`）→ `promptAssistant.defaults.language` → `en`；三条分支传递语言并在 `meta.outputLanguage` 回显 |
+| 前端 | `lib/promptLanguage.ts` + `components/prompt/PromptLanguageField.tsx`；`PromptAssistantPanel` / `DubPromptDialog` / `FaceFixPromptDialog` 增加输出语言选择；`PromptAssistantSettings` 增加默认语言保存；`PromptAssistantPanel` 的中译英动作在中文输出时显示「英译中」 |
+| `web/src/components/assets/ModelFiles.tsx` | 「导入模型文件」区块新增 tela 官方与 MiniMax H3 基础模型夸克网盘链接（`api.openExternal`），并补 `.model-import-links` 样式 |
+| 文档 | `docs/api.md` 补 `outputLanguage` / `meta.outputLanguage`；`docs/usage.md` 补提示词助手、配音、FaceFix 输出语言说明；`README.md` / `AGENTS.md` 同步 |
+| `tests/` | 新增 `tests/test_prompt_language.py`（8 条）与 API `meta.outputLanguage` 用例 1 条（累计 **1212 passed**） |
+
+### 验证
+
+- `pytest` **1212 passed**（`tests/test_prompt_language.py` 覆盖别名归一化、H3 / dub / FaceFix 系统提示与校验、设置默认值与请求覆盖、API 回显）。
+- `tsc --noEmit` 通过；Vite 生产构建成功（`index-okT5zLR4.js` 819,492 字节 / `index-CPjwX7aI.css` 96,671 字节）。
+- `build.ps1` 完整流水线通过：`dist\TelaDesktop` 47,733,954 字节；`dist\TelaDesktop-Setup-0.13.1.exe`
+  22,918,001 字节；SHA256 `D8537D41707A66B730667D375B14F46520CE1E9AA2CB661366CA9ED6B7DF21CC`；
+  冒烟健康检查通过；exe 与安装包 FileVersion/ProductVersion 均为 `0.13.1`；安装包同步到
+  `F:\TelaStudio-发布\TelaDesktop-Setup-0.13.1.exe`。未内置引擎。
+- 首次构建时 `installer.nsi` 因编辑丢失 UTF-8 BOM 导致 makensis 报 `Bad text encoding: installer.nsi:1`；
+  恢复 BOM 后重跑安装包阶段成功。`build.ps1` 与 `installer/installer.nsi` 的 BOM 已再次按字节确认。
+- 边界：本次输出语言只验证了请求拼装、校验与响应形状；未把中文提示词交给真实 H3 / dub / FaceFix
+  渲染模型评估效果。未创建 GitHub Release（`v0.13.1` 需发布并上传安装包后客户端自更新才能识别）。
+
+### 同版本重打包（四）（2026-12-19）：运行中禁止切换本地模型
+
+> 需求：本地模型服务运行中，保存新的模型选择应被拒绝并提示。
+
+| 文件 | 改动 |
+| --- | --- |
+| `app/server.py` | `PUT /api/settings` 在写盘前调用 `_guard_llm_model_switch()`：当 `promptAssistant.local.modelPath` 变化且 `ctx.llm.state` 为 `starting` / `ready` 时抛 `LlmError("LLM_MODEL_RUNNING")`（409），提示先停止服务；`LLM_MODEL_RUNNING` 加入 `_status_for()` 的 409 集合 |
+| `app/llm_local.py` | `_same_path` 公开为 `same_path()`，设置守卫与 `status()` 共用同一套 Windows 路径比较 |
+| 前端 | `PromptAssistantSettings` 在运行中且模型选择已改时提前显示红字「保存会被拒绝」；保存失败 toast 带上 `detail`；错误码与文案同步到 `docs/api.md` / `docs/usage.md` |
+| `tests/test_server.py` | 运行中改模型 → 409 且配置未写入；运行中保存同一模型 + 其他字段 → 200；已停止时改模型 → 200 |
+
+验证：`pytest` **1231 passed**；`tsc --noEmit` 通过；完整 `build.ps1` 通过（前端 bundle
+`index-C6Ye7SHD.js` 822,775 字节 / `index-bCFaZ3gg.css` 96,963 字节，`dist\TelaDesktop`
+47,746,469 字节，`TelaDesktop-Setup-0.13.1.exe` 22,918,145 字节，SHA256
+`69590C1616CDC5B141325DB42FD4CC050CF6F5E6258C3146926C3ED7BAD3E927`），冒烟通过，发布副本已同步。
+
+### 同版本重打包（三）（2026-12-19）：切换本地模型后名称不刷新
+
+> 现象：在设置里换成本地另一个模型后，助手页顶部的模型名还是旧的。
+
+根因有两层：① `/api/llm` 的 `modelLabel` 取的是**正在运行的进程**的模型（未运行时取最大模型），
+不是设置里选中的那个；② 前端 `useLlmStatus` 有 5 秒 `staleTime`，页面切换时可能直接吃缓存。
+
+| 文件 | 改动 |
+| --- | --- |
+| `app/llm_local.py` | `status()` 的 `model` / `modelLabel` / `quant` / `sizeBytes` / mmproj 全部跟随**选中的模型**；新增 `runningModel`、`runningModelLabel`、`modelPendingRestart`（运行中模型 ≠ 选中模型）；设置指向已不存在的文件时也按配置名显示，不再冒充最大模型；新增 `_same_path()` 做 Windows 大小写/绝对路径比较 |
+| `web/src/lib/queries.ts` | `useLlmStatus` 改 `staleTime: 0` + `refetchOnMount: "always"`，已有 3 秒轮询兜底 |
+| `web/src/lib/types.ts` | `LlmLocalStatus` 补 `runningModel` / `runningModelLabel` / `modelPendingRestart` |
+| 助手界面 | `PromptAssistantPanel`、`DubPromptDialog`、`FaceFixPromptDialog` 在徽标旁显示「重启后生效」与「运行中：旧模型」；设置页「模型」下方提示已选/运行中，端口行改成「运行中 …」 |
+
+验证：`pytest` **1228 passed**（新增选中模型 / 运行中模型 / pending 标记 2 条）；`tsc --noEmit` 通过；
+完整 `build.ps1` 通过：前端 bundle `index-D6AL8aRv.js` 822,425 字节 / `index-bCFaZ3gg.css` 96,963 字节，
+`dist\TelaDesktop` 47,745,051 字节，`TelaDesktop-Setup-0.13.1.exe` 22,919,841 字节
+（SHA256 `FD26FDCDA5850B049BE5457378ABB4A5AA284DDD7150E9D2789F29FF1294666A`），冒烟通过，发布副本已同步。
+未做真实 GUI 点击走查。
+
+### 同版本重打包（二）（2026-12-19）：本地模型中文成功率
+
+> 现象：本地 llama.cpp 生成中文提示词成功率很低——字段名被翻译、`[Shot 1]` 变成
+> `【镜头 1】`、标签变成 `<图片 1>`、台词缺 `[Chinese]`，解析后大量「缺字段」，一次重试
+> 也常常救不回来。
+
+| 层 | 改动 |
+| --- | --- |
+| 解析归一化 | `prompt_h3._normalize_model_text()`：`【镜头 N】`→`[Shot N]`、`<图片/视频/音频/主体 N>`→英文标签、`在 00:03.5`→`At 00:03.500`、中文输出时 `<d>` 缺语言标签补 `[Chinese]` |
+| 字段名容错 | `_FIELD_ALIASES` 接受 `综合多模态描述` / `整体声景` / `非叙事音乐` / `主体定义` / `摘要` / `保留度分析` / `详细描述` 等中文名，以及 `integrated multimodal description`、`soundscape` 等空格/简写变体；`_FIELD_BARE_RE` 接受 `【字段】` 与编号列表前缀；target 与字段错位（Ref2VA 用了 base 头）自动搬移 |
+| 结构自动补全 | 描述段落完全没有 `[Shot N]` 且无时间戳时自动补 `[Shot 1] `；语言标签自动补全 |
+| 重试策略 | `MAX_REPAIR_ATTEMPTS` 1 → 2；不再只看缺失字段，`prompt.defects` 包含属于「致命」的警告（台词标签、镜头数、时间戳、标签越界、语言不匹配）；每轮后保留缺陷最少的一版；本地 provider 仍失败时再用 compact 契约重试一次 |
+| 语言一致性 | 中文输出但正文几乎无中文（长度 ≥60 且 CJK <5%）判为语言不匹配并触发重试；英文输出且中文占比 >35% 同样判为不匹配（>20% 仅警告） |
+| 提示强度 | `OUTPUT LANGUAGE OVERRIDE` 增加一段中文 T2VA 示例（三字段、`[Shot 1]`、`At MM:SS.mmm`），并在重试消息里重申语言与「保留英文小标题」 |
+| 本地温度 | `LOCAL_TEMPERATURE = 0.4`（原先写死 0.6），格式遵循优先 |
+
+验证：`pytest` **1226 passed**（新增本地化字段名/格式标记/编号小标题/自动补 `[Shot 1]`/
+`defects`/修复上限与 compact 回退/语言不匹配重试共 11 条）；`tsc --noEmit` 通过；
+`build.ps1` 完整流水线通过：`dist\TelaDesktop` 47,743,309 字节，`TelaDesktop-Setup-0.13.1.exe`
+22,914,456 字节（SHA256 `51252A51EBA5E5888D38766AA88B983F2456122ADD4755CD16A57F7E39FC42A7`），
+冒烟健康检查通过，发布副本已同步。前端 bundle 未变（`index-BNeYrsoo.js` / `index-bCFaZ3gg.css`）。
+未接真实本地模型做端到端对比评测。
+
+### 同版本重打包（2026-12-19）
+
+四条体验修复，不另起版本：
+
+| 问题 | 改动 |
+| --- | --- |
+| 「本地 llama.cpp」表单底部多出一个「0」 | `PromptAssistantSettings` 的端口行原本是 `{llm?.local.port && …}`；端口为 0（未启动）时 JSX 直接把数字 0 渲染成文本。改为 `(llm?.local.port ?? 0) > 0 && llm` |
+| mmproj 可能加载错文件 | 勾选「加载 mmproj」后新增 **mmproj 模型文件** 输入 + 原生文件选择器（`local.mmprojPath`）。`app/llm_local.py` 新增 `configured_mmproj()`：显式路径优先于主模型同目录自动发现；路径不存在时启动直接失败（`LLM_MMPROJ_MISSING`），不再悄悄退回其他 mmproj。`/api/llm` 返回 `mmprojPath` |
+| 素材理解需要单独的语言 | `assetvision.build_understanding_messages` 与 `cache_key` 接收 `output_language`（`UNDERSTANDING_VERSION` 1 → 2）；`PromptService.understand_asset`、`PromptAssetPayload`、`asset.meta.outputLanguage` 全部接通；理解缓存按语言区分 |
+| 语言控件位置与形态 | `PromptLanguageField.tsx` 拆成 `PromptLanguageSelect`（图标 + 下拉，生成按钮旁）与 `PromptLanguageField`（设置页字段）；H3 助手 / 配音 / FaceFix 的语言选择移到「生成提示词」旁，素材理解「生成时使用」旁单独一个语言下拉 |
+
+验证：`pytest` **1217 passed**（新增 mmproj 显式路径 / 缺失报错 / 状态字段、素材理解语言与缓存隔离共 5 条）；
+`tsc --noEmit` 通过；Vite 构建 `index-BNeYrsoo.js` 821,323 字节 / `index-bCFaZ3gg.css` 96,963 字节；
+`build.ps1` 完整流水线通过，`dist\TelaDesktop` 47,737,400 字节，`TelaDesktop-Setup-0.13.1.exe`
+22,910,787 字节（SHA256 `FF651861E54D0F168828227EEC6D9593FA79C6AE73A240E1FD8AEF25D8784D62`），
+冒烟健康检查通过，发布副本已同步。未做真实 GUI 点击走查，也未接真实 llama-server 验证 mmproj 选择。
+
+---
+
 ## 0.13.0 局部重绘 / FaceFix（2026-12-18）
 
 > `0.12.2` → `0.13.0`：把此前只有 Spec / argv 的局部重绘做成可用工具。新增独立页
