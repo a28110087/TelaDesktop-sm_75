@@ -49,7 +49,7 @@
   - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 47,806,009 字节 / 804 个文件，exe 13,421,110 字节，FileVersion/ProductVersion 均为 `0.14.0`，SHA256 `934F37E6ABB5B95ED5E9E327FAF4E07EA18A9D43A3235F44DF63FDBA8BD42A6B`）。
   - `dist\TelaDesktop-Setup-0.14.0.exe` —— NSIS 安装包（22,936,470 字节，SHA256 `2B7834BBB1C1C10311535EA0BB08BA555760CCB67A2225269CDE619AC781D32E`）。
   - `F:\TelaStudio-发布\TelaDesktop-Setup-0.14.0.exe` —— 工作区外的发布副本（同一构建，SHA256 相同）。
-  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` / `0.12.0` / `0.12.1` / `0.12.2` / `0.13.0` / `0.13.1` / `0.13.2` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。**已发布 GitHub Release 仍是 `v0.13.2`**：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.13.2>。`0.14.0` 尚未发布到 GitHub。
+  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` / `0.12.0` / `0.12.1` / `0.12.2` / `0.13.0` / `0.13.1` / `0.13.2` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。**已发布 GitHub Release `v0.14.0`**：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.14.0>（annotated tag `v0.14.0` 指向 `16b023e`；只上传 `TelaDesktop-Setup-0.14.0.exe`，asset digest `sha256:2b7834bb…c781d32e` 与本地一致；release 非 draft / 非 prerelease，`/releases/latest` 已指向它）。`v0.13.2` 的 release 仍保留：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.13.2>。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 
