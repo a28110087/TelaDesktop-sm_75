@@ -274,7 +274,7 @@ export interface SettingsFile {
   };
   download: { mirror: string; proxy: string };
   serve: { port: number; allowLan: boolean };
-  ui: { theme: "dark" | "light"; language: string; onboarded?: boolean; startPage?: string; reduceMotion?: boolean; logFontSize?: number; checkOnStart?: boolean; checkAppUpdate?: boolean; preventSleep?: boolean; notify?: boolean; samplingPreview?: boolean; samplingPreviewQuality?: string; samplingPreviewTransport?: string };
+  ui: { theme: "dark" | "light" | "cyber"; language: string; onboarded?: boolean; startPage?: string; reduceMotion?: boolean; logFontSize?: number; checkOnStart?: boolean; checkAppUpdate?: boolean; preventSleep?: boolean; notify?: boolean; samplingPreview?: boolean; samplingPreviewQuality?: string; samplingPreviewTransport?: string };
   library: { sidecar: boolean };
 }
 

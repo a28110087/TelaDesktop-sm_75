@@ -49,6 +49,9 @@ export function MediaPreview({ item, compact = false }: { item: LibraryItem; com
         // unavailable (the endpoint then answers 415) so playback still works.
         poster={api.fileThumbUrl(item.path, 512)}
         controls={!compact}
+        // The work is already on disk; hide the native menu's 「下载」 so the
+        // player cannot quietly save a second copy through the WebView.
+        controlsList="nodownload"
         muted={compact}
         preload={compact ? "metadata" : "metadata"}
         onError={() => setBroken(true)}

@@ -1,9 +1,14 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { api, ApiError } from "./api";
-import { normalizeTheme, otherTheme, type Theme } from "./theme";
+import { normalizeTheme, nextTheme, type Theme } from "./theme";
 import { useUiStore } from "../stores/ui";
 import { toast } from "../stores/toasts";
+
+interface ThemeChange {
+  next: Theme;
+  prev: Theme;
+}
 
 /**
  * One mutation path for every theme control. The DOM and local cache change
@@ -18,16 +23,16 @@ export function useTheme() {
   const queryClient = useQueryClient();
 
   const save = useMutation({
-    mutationFn: (next: Theme) => api.saveSettings({ ui: { theme: next } }),
+    mutationFn: (change: ThemeChange) => api.saveSettings({ ui: { theme: change.next } }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["settings"] });
       void queryClient.invalidateQueries({ queryKey: ["bootstrap"] });
     },
-    onError: (error, attempted) => {
+    onError: (error, change) => {
       // All theme controls share themeSaving, so a late failure can never
       // undo a newer successful choice; the guard documents that invariant.
-      if (useUiStore.getState().theme === attempted) {
-        setStoredTheme(otherTheme(attempted));
+      if (useUiStore.getState().theme === change.next) {
+        setStoredTheme(change.prev);
       }
       toast.error("主题保存失败", error instanceof ApiError ? error.message : String(error));
     },
@@ -41,21 +46,22 @@ export function useTheme() {
       const normalized = normalizeTheme(next);
       const state = useUiStore.getState();
       if (state.themeSaving || state.theme === normalized) return;
+      const prev = state.theme;
       setStoredTheme(normalized);
       setThemeSaving(true);
-      save.mutate(normalized);
+      save.mutate({ next: normalized, prev });
     },
     [save, setStoredTheme, setThemeSaving],
   );
 
-  const toggleTheme = useCallback(() => {
-    setTheme(otherTheme(useUiStore.getState().theme));
+  const cycleTheme = useCallback(() => {
+    setTheme(nextTheme(useUiStore.getState().theme));
   }, [setTheme]);
 
   return {
     theme,
     setTheme,
-    toggleTheme,
+    cycleTheme,
     saving,
   };
 }

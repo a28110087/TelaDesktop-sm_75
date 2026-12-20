@@ -1,8 +1,9 @@
 import clsx from "clsx";
-import { Bell, Cpu, HardDrive, Moon, Settings2, Sparkles, Sun, Waypoints } from "lucide-react";
+import { Bell, Cpu, HardDrive, Moon, Settings2, Sparkles, Sun, Waypoints, Zap } from "lucide-react";
 import type { Bootstrap } from "../lib/types";
 import { gb, bytes } from "../lib/format";
 import { useAppUpdate } from "../lib/queries";
+import { nextTheme, themeName } from "../lib/theme";
 import { useTheme } from "../lib/useTheme";
 import { settingsHash } from "../lib/router";
 import { useLiveStore } from "../stores/live";
@@ -21,7 +22,9 @@ export function TopStatusBar({
   const update = bootstrap.engine.lastCheck;
   const appUpdate = useAppUpdate().data?.check;
   const openUpdateDialog = useUpdateStore((state) => state.openDialog);
-  const { theme, toggleTheme, saving: themeSaving } = useTheme();
+  const { theme, cycleTheme, saving: themeSaving } = useTheme();
+  const upcoming = nextTheme(theme);
+  const upcomingName = themeName(upcoming);
   const gpu = bootstrap.hardware.gpu;
   const engine = bootstrap.engine.active;
   const free = bootstrap.engine.disk.freeBytes;
@@ -89,16 +92,16 @@ export function TopStatusBar({
           </span>
         </Tooltip>
 
-        <Tooltip content={theme === "dark" ? "切换到浅色主题（晨曦）" : "切换到深色主题（夜幕）"}>
+        <Tooltip content={`切换到「${upcomingName}」主题`}>
           <button
             type="button"
             className="icon-btn theme-toggle"
-            aria-label={theme === "dark" ? "切换到浅色主题" : "切换到深色主题"}
+            aria-label={`切换到${upcomingName}主题`}
             aria-busy={themeSaving}
             disabled={themeSaving}
-            onClick={toggleTheme}
+            onClick={cycleTheme}
           >
-            {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
+            {upcoming === "light" ? <Sun size={17} /> : upcoming === "cyber" ? <Zap size={17} /> : <Moon size={17} />}
           </button>
         </Tooltip>
 

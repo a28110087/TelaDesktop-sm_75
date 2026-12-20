@@ -43,10 +43,10 @@
   - **模型网盘链接与 AI 优化输出语言（`0.13.1`）**：`web/src/components/assets/ModelFiles.tsx` 的「导入模型文件」区块增加 tela 官方（`https://pan.quark.cn/s/1fd797694789`）与 MiniMax H3 基础模型（`https://pan.quark.cn/s/e2067ef4d1fa`）链接（`api.openExternal`）；`app/prompt_language.py` 统一输出语言（`en` / `zh`），`options.outputLanguage`（兼容 `language`）→ `promptAssistant.defaults.language` → `en`；`app/prompt_h3.py` / `app/prompt_dub.py` / `app/prompt_facefix.py` 按语言改写系统提示与校验（英文输出才提示中文占比偏高），三条路径的 `meta.outputLanguage` 回显；`PromptService.optimize` 所有分支接通。前端 `PromptAssistantPanel` / `DubPromptDialog` / `FaceFixPromptDialog` 均加「输出语言」选择（默认取设置），设置 → 提示词助手 → 默认值可保存默认语言；`PromptLanguageField` 与 `lib/promptLanguage.ts` 复用。**同版本重打包（2026-12-19）**：① 本地 llama.cpp 表单底部的孤立「0」是 `{llm?.local.port && …}` 在端口为 0 时渲染出数字，改成 `(port ?? 0) > 0 && llm`；② 「加载 mmproj」勾选后新增 mmproj 文件选择器（`local.mmprojPath`，显式优先于同目录自动发现；文件缺失启动报 `LLM_MMPROJ_MISSING`），`/api/llm` 返回 `mmprojPath`；③ 素材理解「生成时使用」旁新增输出语言下拉，理解结果缓存键按语言区分、`asset.meta.outputLanguage` 回显；④ 所有提示词输出语言控件改为下拉并移到「生成提示词」按钮旁（设置默认值仍是普通字段）。**中文成功率加固（2026-12-19 第二次重打包）**：`prompt_h3` 归一化中文小标题 / `【镜头 N】` / `<图片 N>` / `在 00:03.5` / 缺 `[Chinese]` 的台词标签，字段名接受中文别名、空格变体、编号与 `【】` 前缀，描述缺 `[Shot 1]` 自动补；`MAX_REPAIR_ATTEMPTS` 升到 2，`prompt.defects`（缺失字段 + 致命警告）驱动重试并保留最佳一版，本地 provider 再加一次 compact 契约重试；中文/英文输出语言与正文不匹配会触发重试；本地生成温度固定 0.4。**模型名刷新（2026-12-19 第三次重打包）**：`llm_local.status()` 的 `modelLabel` 改为跟随设置中选中的模型（新增 `runningModel` / `runningModelLabel` / `modelPendingRestart`），前端 `useLlmStatus` 改 `staleTime: 0` + `refetchOnMount: "always"`，助手/配音/FaceFix 徽标旁显示「重启后生效」，设置页提示已选与运行中的差异。**运行中禁止切换模型（2026-12-19 第四次重打包）**：`PUT /api/settings` 写盘前由 `_guard_llm_model_switch()` 拦截——`local.modelPath` 变化且 `ctx.llm.state` 为 `starting` / `ready` 时返回 `409 LLM_MODEL_RUNNING`（提示先停止），设置页在运行中改模型会提前红字提示，保存失败 toast 带 `detail`。
   - **采样预览卡顿恢复（`0.13.2`）**：`web/src/components/queue/JobDetail.tsx` 的 `usePreviewCanvas` 改为单飞循环（single-flight pump）——新帧 `src` 只替换下一次请求，不再在 `src` 变化时 abort 正在进行的 `fetch`；慢机只跳过中间帧并自动恢复，超时/瞬时失败重试，只有卸载才 abort。`/api/jobs/{id}/preview` 改为把 PNG 读进内存后返回 `Response`，不再用 `FileResponse` 持有文件句柄（避免 Windows 上 `os.replace` 与预览读取抢锁丢帧）。`web/src/lib/useEvents.ts` 合并 `job.preview` 时按 `seq` 单调，轮询的旧帧不覆盖 SSE 新帧。`tsc --noEmit` 通过；`pytest` **1234 passed**；`build.ps1` 完整流水线通过。
   - 仍未做：模型离线 zip 导入、`tela quantize` 向导、serve 在线试调（backlog Task 6）、Ideogram 4.6 模型线（backlog Task 7）、独立示例工程。
-- 验证状态（最近一次，`0.13.2` 重打包，2026-12-20）：`pytest` **1234 passed**；`tsc --noEmit` 通过；`pnpm build` 通过；`build.ps1` 完整流水线通过（冒烟健康检查通过，exe 与安装包 FileVersion/ProductVersion 均为 `0.13.2`）。浅色主题「晨曦」经无头 Chrome（CDP）实拍验证：设置页双卡片、顶栏快捷按钮双向切换，`data-theme` / `color-scheme` / `body` 背景与 `/api/settings` 的 `ui.theme` 同步。
-- 产物（2026-12-20，**`0.13.2`**；`build.ps1` 完整流水线通过、冒烟健康检查通过；未内置引擎；前端 bundle `index-D7NzC8cU.js` 828,381 字节 / `index-D1VIJhqZ.css` 106,753 字节）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 47,764,065 字节 / 804 个文件，exe 13,411,572 字节，FileVersion/ProductVersion 均为 `0.13.2`，SHA256 `F5CBBB519270B20194DFD25B66B9B5B8C5D71EEE56E91A91C01A916F8B3889B6`）。
-  - `dist\TelaDesktop-Setup-0.13.2.exe` —— NSIS 安装包（22,921,704 字节，SHA256 `86986B99F570EAC674F3748B2290FC761CBA6EA5A4D27842E0EAD22F4CA7F04F`）。
+- 验证状态（最近一次，`0.13.2` 重打包，2026-12-20）：`pytest` **1234 passed**；`tsc --noEmit` 通过；`pnpm build` 通过；`build.ps1` 完整流水线通过（冒烟健康检查通过，exe 与安装包 FileVersion/ProductVersion 均为 `0.13.2`）。三套皮肤均经无头 Chrome（CDP）实拍验证：设置页三卡片、顶栏按钮按「夜幕 → 晨曦 → 霓虹」循环，`data-theme` / `color-scheme` / `body` 背景与 `/api/settings` 的 `ui.theme` 同步；霓虹皮肤另检查了工作台密集表单与总览的正文、次要文本、控件边界对比度。
+- 产物（2026-12-20，**`0.13.2`**；三套皮肤 + 播放器禁用原生下载，`build.ps1` 完整流水线通过、冒烟健康检查通过；未内置引擎；前端 bundle `index-9YeOd40P.js` 829,348 字节 / `index-CmqWJGnH.css` 111,985 字节）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 47,770,526 字节 / 804 个文件，exe 13,411,572 字节，FileVersion/ProductVersion 均为 `0.13.2`，SHA256 `CEFDFDB66D4609F4475E7D5FE7CC164A54549DC13F57A11DF0A268F89C063A19`）。
+  - `dist\TelaDesktop-Setup-0.13.2.exe` —— NSIS 安装包（22,925,132 字节，SHA256 `919532056075D5872FF29099BF0B6A00E409186A18ABED64BDF40CF274D441E5`）。
   - `F:\TelaStudio-发布\TelaDesktop-Setup-0.13.2.exe` —— 工作区外的发布副本（同一构建，SHA256 相同）。
   - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` / `0.12.0` / `0.12.1` / `0.12.2` / `0.13.0` / `0.13.1` 产物仍在 `dist\` 中，仅作历史对照；不要误当当前版本。**已发布 GitHub Release `v0.13.1`**：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.13.1>（tag `v0.13.1`；只上传 `TelaDesktop-Setup-0.13.1.exe`，asset digest `sha256:69590c16…3e927` 与本地一致；release 非 draft / 非 prerelease，`/releases/latest` 已指向它）。**`v0.13.2` 尚未创建 GitHub Release**。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
@@ -151,7 +151,7 @@ web/                     React + TypeScript 前端
   src/components/workbench/PresetMenu.tsx  工作台「配方」菜单：保存当前参数、加载 / 删除配方
   src/components/queue/  JobList、JobDetail、LogPanel（日志/诊断/产物/命令）
   src/lib/api.ts         fetch 封装与 ApiError
-  src/lib/theme.ts       深/浅主题令牌表、归一化、首屏缓存与 data-theme 应用
+  src/lib/theme.ts       三套主题令牌表（夜幕 / 晨曦 / 霓虹）、归一化与循环、首屏缓存与 data-theme 应用
   src/lib/useTheme.ts    换肤 hook：即时生效、写入 ui.theme、共享保存状态与失败回滚
   src/lib/queries.ts     TanStack Query hooks（含 useJobs / useJob / useJobLogs）
   src/lib/spec.ts        Spec 路径读写、六段式解析/序列化、帧数与尺寸吸附镜像
@@ -435,8 +435,8 @@ engines/tela/
 - **Spec 是工作台唯一事实来源**：所有控件只改 `Spec`，校验与命令一律走 `/api/validate`、`/api/command/preview`；不要在 `web/src/lib/spec.ts` 里复制校验规则（`nearestGrid` / `nearest32` 只用于输入时的预览提示，权威值来自后端）。
 - 后端自动吸附的结果要**整体采纳**（`setSpec`），不要在前端二次改写；采纳会标记草稿 dirty 并由自动保存落盘。
 - 素材预览必须走 `api.mediaUrl()`（`/api/media/preview`），不要直接把本地绝对路径塞进 `<img src>`；后端的白名单只放行允许根、原生选择框选过的路径和已保存草稿引用的路径。
-- 样式使用 `styles.css` 中的设计令牌/类名与 Tailwind v4；提供深色「夜幕」（电影感 + 琥珀强调）与浅色「晨曦」（暖纸底 + 深墨文字）两套皮肤。换肤只切 `<html data-theme="dark|light">` 与语义令牌，组件内不要写死颜色；新增颜色先落到两套令牌。正文密度按桌面工具（约 13px）而不是移动端 16px。
-- 主题运行时在 `web/src/lib/theme.ts`（令牌表、`normalizeTheme`、首屏缓存 `tela-theme`）与 `web/src/lib/useTheme.ts`（共享 `themeSaving`、保存失败回滚）；`web/public/theme-init.js` 在 `<head>` 里先设 `data-theme` 防闪烁。`settings.json` 的 `ui.theme` 是权威值，localStorage 只是缓存；不要绕过 `useTheme` 直接改 `data-theme`。
+- 样式使用 `styles.css` 中的设计令牌/类名与 Tailwind v4；提供三套皮肤——深色「夜幕」（电影感 + 琥珀）、浅色「晨曦」（暖纸底 + 深墨文字）、赛博「霓虹」（深空靛蓝 + 霓虹青强调）。换肤只切 `<html data-theme="dark|light|cyber">` 与语义令牌，组件内不要写死颜色；新增颜色先落到三套令牌。霓虹皮肤里发光只加在主按钮 / 活动导航 / 卡片图标 / 进度条 / logo，表单与正文保持平面；实心危险底上的文字用 `--danger-ink`，不要写死白色。正文密度按桌面工具（约 13px）而不是移动端 16px。
+- 主题运行时在 `web/src/lib/theme.ts`（三套令牌表、`normalizeTheme`、`nextTheme` 循环、首屏缓存 `tela-theme`、`themeColor`）与 `web/src/lib/useTheme.ts`（共享 `themeSaving`、保存失败回滚到切换前的主题）；`web/public/theme-init.js` 在 `<head>` 里先设 `data-theme` 防闪烁。`settings.json` 的 `ui.theme` 是权威值，localStorage 只是缓存；不要绕过 `useTheme` 直接改 `data-theme`。
 - 图标统一用 `lucide-react`；不要用 emoji 当结构图标；不要引入 MUI/AntD 等重型 UI 套件。
 - 可访问性：Radix 组件、`aria-*`、键盘焦点、Tooltip；新增交互不要只靠 hover。
 - TypeScript 开启 `strict`、`noUnusedLocals`、`noUnusedParameters`；`pnpm build` 必须通过。

@@ -354,59 +354,63 @@ export function AppearanceSettings() {
   const setCollapsed = useUiStore((state) => state.setSidebarCollapsed);
   const { theme, setTheme, saving: themeSaving } = useTheme();
   const palette = THEME_PALETTES[theme];
+  const current = THEME_OPTIONS.find((option) => option.id === theme);
 
   return (
     <div className="settings-section">
+      <Card>
+        <CardHeader
+          title="主题"
+          subtitle={themeSaving ? "正在保存…" : "切换后立即生效，并写入本机设置"}
+          icon={<Palette size={18} />}
+        />
+        <CardBody>
+          <div className="theme-picker" role="group" aria-label="主题">
+            {THEME_OPTIONS.map((option) => {
+              const active = theme === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  className={clsx("theme-option", active && "is-active")}
+                  aria-pressed={active}
+                  disabled={themeSaving}
+                  onClick={() => setTheme(option.id)}
+                >
+                  <span className={`theme-preview is-${option.id}`} aria-hidden="true">
+                    <span className="theme-preview-sidebar">
+                      <span />
+                      <span />
+                      <span />
+                      <span />
+                    </span>
+                    <span className="theme-preview-main">
+                      <span className="theme-preview-bar" />
+                      <span className="theme-preview-card" />
+                      <span className="theme-preview-card is-short" />
+                    </span>
+                  </span>
+                  <span className="theme-option-copy">
+                    <span className="theme-option-name">
+                      {option.subtitle}
+                      {active && <Check size={14} className="theme-option-check" aria-hidden="true" />}
+                    </span>
+                    <span className="theme-option-desc">{option.description}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="field-hint">
+            顶栏的主题按钮按「夜幕 → 晨曦 → 霓虹」循环。三套皮肤共用同一组语义令牌，正文、次要文本与控件边界都经过对比度校验。
+          </p>
+        </CardBody>
+      </Card>
+
       <div className="settings-grid">
         <Card>
-          <CardHeader title="显示" subtitle="界面偏好保存在本机" icon={<Palette size={18} />} />
+          <CardHeader title="显示" subtitle="界面偏好保存在本机" icon={<SlidersHorizontal size={18} />} />
           <CardBody>
-            <div className="form-block theme-block">
-              <div className="field-head">
-                <span className="field-label">主题</span>
-                <span className="field-hint">{themeSaving ? "正在保存…" : "立即生效"}</span>
-              </div>
-              <div className="theme-picker" role="group" aria-label="主题">
-                {THEME_OPTIONS.map((option) => {
-                  const active = theme === option.id;
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      className={clsx("theme-option", active && "is-active")}
-                      aria-pressed={active}
-                      disabled={themeSaving}
-                      onClick={() => setTheme(option.id)}
-                    >
-                      <span className={`theme-preview is-${option.id}`} aria-hidden="true">
-                        <span className="theme-preview-sidebar">
-                          <span />
-                          <span />
-                          <span />
-                          <span />
-                        </span>
-                        <span className="theme-preview-main">
-                          <span className="theme-preview-bar" />
-                          <span className="theme-preview-card" />
-                          <span className="theme-preview-card is-short" />
-                        </span>
-                      </span>
-                      <span className="theme-option-copy">
-                        <span className="theme-option-name">
-                          {option.subtitle}
-                          {active && <Check size={14} className="theme-option-check" aria-hidden="true" />}
-                        </span>
-                        <span className="theme-option-desc">{option.description}</span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-              <span className="field-hint">
-                切换后立即生效并写入本机设置；顶栏的太阳 / 月亮按钮可快速切换。浅色使用暖纸底与深墨文字，强调色加深以保证对比度。
-              </span>
-            </div>
-
             <div className="form-grid-2">
               <label className="field">
                 <span className="field-label">日志字号</span>
@@ -459,7 +463,7 @@ export function AppearanceSettings() {
         <Card>
           <CardHeader
             title="调色板"
-            subtitle={`${theme === "light" ? "浅色" : "深色"}主题令牌与实测对比度`}
+            subtitle={`${current?.name ?? "夜幕"}主题令牌与实测对比度`}
             icon={<Type size={18} />}
           />
           <CardBody>
@@ -470,11 +474,7 @@ export function AppearanceSettings() {
             </div>
           </CardBody>
           <CardFooter>
-            <span className="muted small">
-              {theme === "light"
-                ? "正文 15.5:1 · 次要 6.2:1 · 控件边界 3.7:1 · 焦点 6.6:1（WCAG AA/AAA）"
-                : "正文 16.4:1 · 次要 7.8:1 · 控件边界 3.1:1 · 焦点 8.1:1（WCAG AA/AAA）"}
-            </span>
+            <span className="muted small">{current?.contrast ?? ""}（WCAG AA/AAA）</span>
           </CardFooter>
         </Card>
       </div>

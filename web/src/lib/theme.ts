@@ -4,7 +4,7 @@
  * localStorage entry is only a first-paint cache so the window does not flash
  * the wrong skin before `/api/bootstrap` returns.
  */
-export type Theme = "dark" | "light";
+export type Theme = "dark" | "light" | "cyber";
 
 export const THEME_CACHE_KEY = "tela-theme";
 
@@ -13,6 +13,8 @@ export interface ThemeOption {
   name: string;
   subtitle: string;
   description: string;
+  /** Measured WCAG ratios shown under the palette card. */
+  contrast: string;
 }
 
 export const THEME_OPTIONS: readonly ThemeOption[] = [
@@ -21,12 +23,21 @@ export const THEME_OPTIONS: readonly ThemeOption[] = [
     name: "夜幕",
     subtitle: "深色 · 电影感工作台",
     description: "低亮度深蓝黑底与琥珀高光，适合夜间和沉浸式创作。",
+    contrast: "正文 16.4:1 · 次要 7.8:1 · 控件边界 3.1:1 · 焦点 8.1:1",
   },
   {
     id: "light",
     name: "晨曦",
     subtitle: "浅色 · 暖纸工作台",
     description: "暖纸白底与深墨文字，降低长时间编辑时的视觉压力。",
+    contrast: "正文 15.5:1 · 次要 6.2:1 · 控件边界 3.7:1 · 焦点 6.6:1",
+  },
+  {
+    id: "cyber",
+    name: "霓虹",
+    subtitle: "赛博 · 霓虹终端",
+    description: "深空靛蓝底与霓虹青高光，HUD 质感；正文保持冷白，霓虹只做强调。",
+    contrast: "正文 15.6:1 · 次要 5.9:1 · 控件边界 3.9:1 · 焦点 9.6:1",
   },
 ];
 
@@ -58,18 +69,40 @@ export const THEME_PALETTES: Record<Theme, readonly ThemePaletteEntry[]> = {
     { token: "focus", label: "焦点", value: "#1D4ED8" },
     { token: "muted", label: "次要文本", value: "#59616E" },
   ],
+  cyber: [
+    { token: "bg", label: "应用底色", value: "#070A14" },
+    { token: "surface-1", label: "面板", value: "#0C1322" },
+    { token: "surface-2", label: "卡片", value: "#111A2C" },
+    { token: "accent", label: "主操作", value: "#22D3EE" },
+    { token: "success", label: "成功", value: "#34D399" },
+    { token: "danger", label: "错误", value: "#FB7185" },
+    { token: "focus", label: "焦点", value: "#22D3EE" },
+    { token: "muted", label: "次要文本", value: "#7E99BC" },
+  ],
 };
 
+/** Cycle order used by the top-bar shortcut. */
+const THEME_ORDER: readonly Theme[] = ["dark", "light", "cyber"];
+
 export function normalizeTheme(value: unknown): Theme {
-  return String(value ?? "").trim().toLowerCase() === "light" ? "light" : "dark";
+  const next = String(value ?? "").trim().toLowerCase();
+  if (next === "light" || next === "cyber") return next;
+  return "dark";
 }
 
-export function otherTheme(theme: Theme): Theme {
-  return theme === "dark" ? "light" : "dark";
+export function nextTheme(theme: Theme): Theme {
+  const index = THEME_ORDER.indexOf(theme);
+  return THEME_ORDER[(index + 1) % THEME_ORDER.length] ?? "dark";
 }
 
 export function themeName(theme: Theme): string {
   return THEME_OPTIONS.find((option) => option.id === theme)?.name ?? "夜幕";
+}
+
+export function themeColor(theme: Theme): string {
+  if (theme === "light") return "#f3efe6";
+  if (theme === "cyber") return "#070a14";
+  return "#0b0e14";
 }
 
 export function readCachedTheme(): Theme {
@@ -92,9 +125,9 @@ export function cacheTheme(theme: Theme): void {
 export function applyTheme(theme: Theme): void {
   const root = document.documentElement;
   root.dataset.theme = theme;
-  root.style.colorScheme = theme;
-  document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", theme);
+  root.style.colorScheme = theme === "light" ? "light" : "dark";
   document
-    .querySelector('meta[name="theme-color"]')
-    ?.setAttribute("content", theme === "light" ? "#f3efe6" : "#0b0e14");
+    .querySelector('meta[name="color-scheme"]')
+    ?.setAttribute("content", theme === "light" ? "light" : "dark");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", themeColor(theme));
 }

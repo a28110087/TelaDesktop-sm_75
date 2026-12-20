@@ -104,6 +104,9 @@ export function InpaintCanvas({
             className="inpaint-canvas-video"
             src={api.mediaUrl(canvasPath)}
             controls
+            // Canvas videos are already local; the native menu's 「下载」 would
+            // only produce a duplicate through the WebView download bubble.
+            controlsList="nodownload"
             muted
             playsInline
             preload="metadata"

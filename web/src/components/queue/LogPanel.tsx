@@ -185,6 +185,12 @@ export function ArtifactList({
                   <video
                     src={api.mediaUrl(item.path)}
                     controls
+                    // The native Chromium menu's 「下载」 entry is hidden: the
+                    // artefact already lives on this machine, and the shell's
+                    // own actions (定位 / 打开) are the supported paths. The
+                    // browser download bubble would otherwise write a second
+                    // copy into the WebView download folder.
+                    controlsList="nodownload"
                     preload="metadata"
                     onError={() => setBroken((prev) => ({ ...prev, [item.path]: true }))}
                   >

@@ -50,6 +50,7 @@
   --danger: #f85149;
   --danger-deep: #a92f2a;
   --danger-text: #ff7b72;
+  --danger-ink: #1a0605;
   --danger-dim: rgba(248, 81, 73, 0.12);
   --danger-dim-hover: rgba(248, 81, 73, 0.2);
   --danger-border: rgba(248, 81, 73, 0.36);
@@ -201,6 +202,7 @@ html[data-theme="light"] {
   --danger: #c22a1e;
   --danger-deep: #9e1f15;
   --danger-text: #b42318;
+  --danger-ink: #ffffff;
   --danger-dim: rgba(194, 42, 30, 0.09);
   --danger-dim-hover: rgba(194, 42, 30, 0.16);
   --danger-border: rgba(194, 42, 30, 0.3);
@@ -276,6 +278,205 @@ html[data-theme="light"] {
   --shadow-1: 0 1px 2px rgba(31, 27, 22, 0.06);
   --shadow-2: 0 8px 24px rgba(31, 27, 22, 0.1);
   --shadow-3: 0 18px 48px rgba(31, 27, 22, 0.16);
+}
+
+/* "霓虹" cyber skin: deep-space indigo surfaces, HUD cyan accent, magenta only
+   as a distant glow. Body copy stays cool-white so the neon is decoration, not
+   the reading surface — the palette is tuned so every text token clears 4.5:1
+   on all three card surfaces and the control border clears 3:1. */
+html[data-theme="cyber"] {
+  color-scheme: dark;
+
+  --bg: #070a14;
+  --bg-deep: #04060c;
+  --bg-inset: #05080f;
+  --bg-raised: #0c1322;
+  --surface-1: #0c1322;
+  --surface-2: #111a2c;
+  --surface-3: #17233a;
+  --surface-hover: #141e33;
+  --input-bg: #080c16;
+  --border-subtle: #16223a;
+  --border-soft: #1b2740;
+  --border: #24324f;
+  --border-strong: #2f4368;
+  --border-control: #4a7aae;
+
+  --text: #e9f4ff;
+  --text-soft: #c6d9f2;
+  --muted: #7e99bc;
+  --text-muted: #7e99bc;
+  --text-dim: #738cac;
+  --text-faint: #7c93b3;
+
+  --accent: #22d3ee;
+  --accent-strong: #67e8f9;
+  --accent-hover: #7deffb;
+  --accent-press: #0ea5c9;
+  --accent-dim: rgba(34, 211, 238, 0.12);
+  --accent-dim-strong: rgba(34, 211, 238, 0.18);
+  --accent-border: rgba(34, 211, 238, 0.4);
+  --accent-border-soft: rgba(34, 211, 238, 0.18);
+  --accent-ink: #04121a;
+  --on-success: #03170f;
+
+  --success: #34d399;
+  --success-deep: #0f7a5a;
+  --success-dim: rgba(52, 211, 153, 0.12);
+  --success-border: rgba(52, 211, 153, 0.34);
+
+  --warn: #fbbf24;
+  --warn-deep: #a16207;
+  --warn-dim: rgba(251, 191, 36, 0.12);
+  --warn-border: rgba(251, 191, 36, 0.34);
+
+  --danger: #fb7185;
+  --danger-deep: #9f1239;
+  --danger-text: #fda4af;
+  --danger-ink: #2b0610;
+  --danger-dim: rgba(251, 113, 133, 0.12);
+  --danger-dim-hover: rgba(251, 113, 133, 0.2);
+  --danger-border: rgba(251, 113, 133, 0.36);
+
+  --info: #a5b4fc;
+  --info-dim: rgba(165, 180, 252, 0.12);
+  --info-border: rgba(165, 180, 252, 0.32);
+
+  --focus: #22d3ee;
+
+  --selection-bg: rgba(34, 211, 238, 0.28);
+  --selection-ink: #04121a;
+  --scrollbar-thumb: #1e3350;
+  --scrollbar-thumb-hover: #2a4a72;
+  --body-glow-accent: rgba(34, 211, 238, 0.08);
+  --body-glow-info: rgba(244, 114, 182, 0.06);
+  --sidebar-bg: linear-gradient(180deg, #0a1020 0%, #070a14 100%);
+  --topbar-bg: rgba(7, 10, 20, 0.86);
+  --nav-active-bg: linear-gradient(90deg, var(--accent-dim), rgba(34, 211, 238, 0.02));
+  --nav-active-border: var(--accent-border-soft);
+  --card-bg: linear-gradient(180deg, #0e1526, #0b1120);
+  --footer-bg: rgba(4, 6, 12, 0.35);
+  --empty-bg: rgba(4, 6, 12, 0.3);
+  --placeholder: #6a85a9;
+  --focus-glow: rgba(34, 211, 238, 0.18);
+  --switch-thumb: #d7edfb;
+  --switch-thumb-on: #04121a;
+  --switch-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --progress-track: rgba(4, 6, 12, 0.75);
+  --progress-border: rgba(36, 50, 79, 0.7);
+  --progress-accent-start: #0ea5c9;
+  --progress-success-start: #0f7a5a;
+  --progress-danger-start: #9f1239;
+  --readiness-bg: linear-gradient(120deg, #0e1526, #080d18);
+  --readiness-success-bg:
+    radial-gradient(520px 160px at 0% 0%, rgba(52, 211, 153, 0.1), transparent 70%),
+    var(--readiness-bg);
+  --readiness-warn-bg:
+    radial-gradient(520px 160px at 0% 0%, rgba(251, 191, 36, 0.1), transparent 70%),
+    var(--readiness-bg);
+  --status-ring: rgba(233, 244, 255, 0.05);
+  --divider-soft: rgba(36, 50, 79, 0.5);
+  --divider: rgba(36, 50, 79, 0.7);
+  --divider-strong: rgba(36, 50, 79, 0.9);
+  --row-hover: rgba(34, 211, 238, 0.035);
+  --row-hover-strong: rgba(34, 211, 238, 0.05);
+  --row-active-bg: rgba(34, 211, 238, 0.06);
+  --table-head-bg: rgba(4, 6, 12, 0.4);
+  --panel-bg: rgba(12, 19, 34, 0.6);
+  --panel-border: rgba(36, 50, 79, 0.72);
+  --panel-inset-bg: rgba(6, 9, 18, 0.6);
+  --panel-inset-border: rgba(36, 50, 79, 0.55);
+  --panel-soft-bg: rgba(6, 9, 18, 0.45);
+  --step-bg: rgba(12, 19, 34, 0.6);
+  --step-index-bg: rgba(36, 50, 79, 0.85);
+  --provider-active-shadow: rgba(34, 211, 238, 0.4);
+  --scrim: rgba(2, 4, 9, 0.78);
+  --tooltip-bg: #0b1524;
+  --tooltip-border: #2a4166;
+  --tooltip-ink: #e9f4ff;
+  --toast-bg: rgba(12, 19, 34, 0.98);
+  --boot-glow: rgba(34, 211, 238, 0.1);
+  --boot-logo-shadow: rgba(34, 211, 238, 0.28);
+  --media-bg: #03050a;
+  --media-overlay: rgba(2, 4, 9, 0.62);
+  --media-overlay-soft: rgba(2, 4, 9, 0.55);
+  --media-overlay-ink: #ffffff;
+  --btn-primary-border: #0ea5c9;
+  --btn-primary-hover-bg: linear-gradient(180deg, #67e8f9, #22d3ee);
+  --btn-primary-active-bg: #0ea5c9;
+  --btn-primary-inset: rgba(255, 255, 255, 0.22);
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-2: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-3: 0 18px 48px rgba(0, 0, 0, 0.6);
+}
+
+/* HUD accents for the cyber skin. Kept to a handful of glow/edge touches so the
+   neon never competes with body copy or dense form fields. */
+html[data-theme="cyber"] .app-shell::after {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 1px;
+  z-index: 70;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(34, 211, 238, 0.55),
+    rgba(244, 114, 182, 0.4),
+    transparent
+  );
+}
+
+html[data-theme="cyber"] .topbar {
+  box-shadow: 0 1px 0 rgba(34, 211, 238, 0.12), 0 8px 28px rgba(2, 4, 9, 0.5);
+}
+
+html[data-theme="cyber"] .sidebar {
+  border-right-color: rgba(34, 211, 238, 0.18);
+}
+
+html[data-theme="cyber"] .brand-sub {
+  color: var(--accent);
+  opacity: 0.72;
+  letter-spacing: 0.6px;
+}
+
+html[data-theme="cyber"] .logo-mark {
+  filter: drop-shadow(0 0 7px rgba(34, 211, 238, 0.45));
+}
+
+html[data-theme="cyber"] .nav-item.is-active {
+  box-shadow: 0 0 18px rgba(34, 211, 238, 0.1);
+}
+
+html[data-theme="cyber"] .nav-item.is-active::before {
+  box-shadow: 0 0 10px rgba(34, 211, 238, 0.85);
+}
+
+html[data-theme="cyber"] .btn-primary {
+  box-shadow: 0 1px 0 var(--btn-primary-inset) inset, 0 0 16px rgba(34, 211, 238, 0.28);
+}
+
+html[data-theme="cyber"] .btn-primary:hover:not(:disabled) {
+  box-shadow: 0 1px 0 var(--btn-primary-inset) inset, 0 0 22px rgba(34, 211, 238, 0.4);
+}
+
+html[data-theme="cyber"] .card {
+  border-color: rgba(36, 50, 79, 0.9);
+}
+
+html[data-theme="cyber"] .card-icon {
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.14);
+}
+
+html[data-theme="cyber"] .live-pill.is-on {
+  box-shadow: 0 0 12px rgba(52, 211, 153, 0.18);
+}
+
+html[data-theme="cyber"] .progress-fill {
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.4);
 }
 
 *,
@@ -3470,22 +3671,20 @@ button.checklist-item:focus-visible {
   gap: 9px;
 }
 
-/* Theme picker: two miniature shells show the palette before switching. */
-.theme-block {
-  margin-bottom: 14px;
-}
-
+/* Theme picker: one card per skin, each with a miniature shell preview.
+   The card is full width in Settings, so options sit side by side and wrap to
+   one column on narrow windows. */
 .theme-picker {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 10px;
 }
 
 .theme-option {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 9px;
+  flex-direction: row;
+  align-items: center;
+  gap: 11px;
   padding: 8px;
   border: 1px solid var(--border-control);
   border-radius: var(--radius);
@@ -3544,7 +3743,7 @@ button.checklist-item:focus-visible {
   flex: none;
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr);
-  width: 100%;
+  width: 128px;
   height: 76px;
   border-radius: 7px;
   border: 1px solid;
@@ -3572,6 +3771,18 @@ button.checklist-item:focus-visible {
   --pv-border: #b7ae9e;
   background: var(--pv-bg);
   border-color: var(--pv-border);
+}
+
+.theme-preview.is-cyber {
+  --pv-bg: #070a14;
+  --pv-panel: #0c1322;
+  --pv-card: #111a2c;
+  --pv-line: #24324f;
+  --pv-accent: #22d3ee;
+  --pv-border: #2f4368;
+  background: var(--pv-bg);
+  border-color: var(--pv-border);
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.16), 0 0 14px rgba(34, 211, 238, 0.18);
 }
 
 .theme-preview-sidebar {
@@ -6628,6 +6839,7 @@ html[data-reduce-motion="true"] *::after {
 
 .library-picker-flag.is-missing {
   background: var(--danger);
+  color: var(--danger-ink);
 }
 
 .library-picker-kind {
