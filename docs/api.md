@@ -96,6 +96,47 @@ Clash 之类 TUN 代理的 fake-ip 默认池）与 `169.254.0.0/16`（DHCP 失�
 `GET /api/system/access` 回显绑定地址、局域网地址与口令；`secret` 字段只对
 「本机来源」或「过了口令门」的请求返回，否则是 `null`。
 
+#### 访问状态契约（`GET /api/system/access`）
+
+「这台实例现在能被谁访问」只有一处定义：`app/auth.py` 的 `access_state()`
+（形状是 `AccessState` / `AccessSummary` 两个 `TypedDict`），端点只做序列化，
+前端（首启向导与设置页）消费的是同一份定义。字段变了一定要同步本表。
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `bindHost` | `string` | 本地 API 绑定的地址（`127.0.0.1` / `0.0.0.0` / 具体网卡地址） |
+| `port` | `number` | 实际监听的端口 |
+| `loopback` | `boolean` | `true` 表示只有本机能访问 |
+| `wildcard` | `boolean` | `true` 表示绑在 `0.0.0.0`（所有网卡） |
+| `lanUrls` | `string[]` | 局域网里别的设备能打开的地址（带结尾 `/`）；回环绑定时为空数组 |
+| `localUrl` | `string` | 本机自己能打开的地址；绑到具体网卡地址时为空串（那种绑定下 `127.0.0.1` 并不在监听范围内） |
+| `secretRequired` | `boolean` | 口令门是否开着（调用方必须出示口令才能过） |
+| `secretSet` | `boolean` | 是否已经配置了口令 |
+| `secretMandatory` | `boolean` | 该绑定下口令是否**强制**：非回环绑定为 `true`（没有口令就等于把整套 API 敞开给局域网，应用会自动生成并持久化一份）。本机来源不受这道门约束 |
+| `secretSource` | `string` | 口令来源：`none`（无）/ `env`（`TELA_SHARED_SECRET`）/ `store`（`config/secrets.json` 里的 `lanAccessSecret`，首次非回环启动自动生成的那份也属于此类）/ `manual`（既不来自环境变量也不来自本地持久化） |
+| `secretVisible` | `boolean` | **本次调用方**有没有权限看到口令明文（与口令是否已设置无关） |
+| `secret` | `string \| null` | 口令明文；只有「本机来源」或「过了口令门」的请求拿得到，否则为 `null` |
+
+```json
+{
+  "bindHost": "0.0.0.0",
+  "port": 8800,
+  "loopback": false,
+  "wildcard": true,
+  "lanUrls": ["http://192.168.1.6:8800/"],
+  "localUrl": "http://127.0.0.1:8800/",
+  "secretRequired": true,
+  "secretSet": true,
+  "secretMandatory": true,
+  "secretSource": "store",
+  "secretVisible": true,
+  "secret": "…"
+}
+```
+
+`/api/bootstrap` 额外带一份 `access` 摘要：字段同上但**没有 `secret`**（口令明文
+只走 `GET /api/system/access`）。首启向导因此不用在渲染时多打一次请求。
+
 每次猜错还会固定延迟 `TELA_ACCESS_DELAY` 秒（默认 0.35），把在线爆破从线路速度压到每秒几次。
 计数只在进程内，重启即清空；口令是那个模式下唯一的缓解手段，但仍不替代防火墙、TLS 与反向代理。
 锁定按 `request.client`（直连来源 IP）计，不读 `X-Forwarded-For`：放在反向代理后面时所有客户端
@@ -230,11 +271,11 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/health` | 存活检查（唯一免鉴权端点）：`ok`、`version`、`pid`、`port`、`uptimeS`、`dev` |
-| GET | `/api/bootstrap` | 首屏聚合：`app`、`hardware`、`engine`、`engineInstall`、`deps`、`depInstall`、`settings`、`doctor`、`firstRun`、`features` |
+| GET | `/api/bootstrap` | 首屏聚合：`app`、`hardware`、`engine`、`engineInstall`、`deps`、`depInstall`、`settings`、`doctor`、`firstRun`、`access`、`features`。`access` 是访问状态摘要（不含口令明文，见 §1.2） |
 | GET | `/api/system/hardware` | 硬件检测；`?refresh=1` 强制刷新 |
 | GET | `/api/system/doctor` | `tela doctor --json` 映射；`?refresh=1`。模型检查行以 `ModelCatalog` 为准覆盖 |
 | GET | `/api/system/ports?port=` | 端口占用探测：`{ port, free, inUse }` |
-| GET | `/api/system/access` | 绑定地址与访问口令：`{ bindHost, loopback, lanUrls, secretRequired, secretSet, secret }`。`secret` 只对本机来源或过了口令门的请求返回，否则为 `null` |
+| GET | `/api/system/access` | 访问状态：`{ bindHost, port, loopback, wildcard, lanUrls, localUrl, secretRequired, secretSet, secretMandatory, secretSource, secretVisible, secret }`。字段含义见 §1.2 的「访问状态契约」。`secret` 只对本机来源或过了口令门的请求返回，否则为 `null` |
 | POST | `/api/system/open-external` | 用默认浏览器打开 `{ url }`，仅允许 http(s) |
 | POST | `/api/system/diagnostics` | 生成诊断 zip：`{ includeSettings, includeLogs }`，返回 `path` / `sizeBytes` / `createdAt` |
 | GET | `/api/logs/tail?file=&lines=` | 应用日志尾部；`file` 必须位于 `logs/` 下 |
