@@ -98,6 +98,45 @@ def parse_progress(line: str) -> dict[str, Any] | None:
     return None
 
 
+def normalize_selflift_progress(
+    progress: dict[str, Any] | None, spec: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Put SelfLift's two local step counters onto the global step scale.
+
+    ``--latent-upscaler`` runs S1 steps at the base size and S2 at the target
+    size. tela reports each segment against its own denominator (``5/5`` then
+    ``5/8`` for the default 5+3 split), so the queue's progress text would
+    alternate between the two as the HUD and log lines interleave. This maps a
+    segment-local numerator onto the global ``sampling.steps`` denominator; a
+    line that already uses the global total is left alone.
+    """
+    if not progress or progress.get("phase") != "sampling":
+        return progress
+    up = (spec or {}).get("latentUpscale") or {}
+    if not up.get("enabled"):
+        return progress
+    try:
+        steps = int((spec or {}).get("sampling", {}).get("steps") or 0)
+        stage1 = int(up.get("stage1Steps") or 0)
+    except (TypeError, ValueError, OverflowError):
+        return progress
+    if steps <= 1 or stage1 <= 0 or stage1 >= steps:
+        return progress
+
+    step = progress.get("step")
+    total = progress.get("total")
+    if step is None or total is None:
+        return progress
+
+    if total == stage1:
+        mapped = min(int(step), steps)
+    elif total == steps - stage1:
+        mapped = stage1 + min(int(step), steps - stage1)
+    else:
+        return progress
+    return {**progress, "step": mapped, "total": steps, "pct": _pct(mapped, steps)}
+
+
 def classify_line(line: str) -> str:
     """Best-effort level for one log line: error / warn / debug / info."""
     text = str(line or "").lower()

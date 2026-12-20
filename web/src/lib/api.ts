@@ -26,6 +26,7 @@ import type {
   LibraryQuery,
   LibraryScan,
   LlmStatus,
+  MinimalProfileEnvelope,
   ModelCatalog,
   ModelDeleteResult,
   ModelImportResult,
@@ -236,6 +237,8 @@ export const api = {
   modes: () => request<{ version: number; modes: SpecModeMeta[] }>("/api/spec/modes"),
   defaults: (mode: string) =>
     request<{ spec: Spec }>(`/api/spec/defaults?mode=${encodeURIComponent(mode)}`),
+  minimalProfile: (mode: string) =>
+    request<MinimalProfileEnvelope>(`/api/minimal/profile?mode=${encodeURIComponent(mode)}`),
   batchJobs: (payload: BatchRequest) =>
     request<BatchResult>("/api/jobs/batch", { method: "POST", body: JSON.stringify(payload) }),
   exportQueue: (includeFinished = true) =>

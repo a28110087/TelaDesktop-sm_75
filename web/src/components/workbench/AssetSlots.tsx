@@ -79,6 +79,10 @@ export function AssetSlots({
   note,
   frames = ["firstFrame", "lastFrame"],
   promptRefs = false,
+  layout = "rows",
+  defaultSizeExpr = "",
+  showPromptOnly = true,
+  showSizeInput = true,
 }: {
   spec: Spec;
   onChange: (spec: Spec) => void;
@@ -115,6 +119,17 @@ export function AssetSlots({
   frames?: ("firstFrame" | "lastFrame")[];
   /** tela 0.5.20+: show the per-ref `:prompt` (prompt-encoder only) toggle. */
   promptRefs?: boolean;
+  /**
+   * `rows` is the workbench's compact list. `cards` is the 极简生成 layout:
+   * horizontal 3:2 cards without the prompt-only checkbox or size modifier.
+   */
+  layout?: "rows" | "cards";
+  /** Size modifier written to newly added image/video refs (e.g. `"max"`). */
+  defaultSizeExpr?: string;
+  /** Force-hide the per-ref prompt-only toggle (cards mode always hides it). */
+  showPromptOnly?: boolean;
+  /** Force-hide the per-ref size modifier input (cards mode always hides it). */
+  showSizeInput?: boolean;
 }) {
   const [probes, setProbes] = useState<Record<string, AssetProbe>>({});
   const [busy, setBusy] = useState(false);
@@ -123,6 +138,9 @@ export function AssetSlots({
     getLatestSpec ?? (() => useWorkbench.getState().spec ?? undefined);
 
   const refs = spec.refs ?? [];
+  const cards = layout === "cards";
+  const promptOnlyVisible = showPromptOnly && !cards;
+  const sizeInputVisible = showSizeInput && !cards;
   const showRefs = inputs === null || inputs.includes("refs");
   const showFirst = (inputs === null || inputs.includes("frames")) && frames.includes("firstFrame");
   const showLast = (inputs === null || inputs.includes("frames")) && frames.includes("lastFrame");
@@ -207,11 +225,14 @@ export function AssetSlots({
         const latest = getLatest() ?? spec;
         const nextRefs = [...latest.refs];
         for (const asset of usable) {
-          nextRefs.push({
+          const kind = asset.kind || kindOf(asset.path);
+          const ref: Spec["refs"][number] = {
             id: `r${nextRefs.length + 1}`,
-            kind: asset.kind || kindOf(asset.path),
+            kind,
             path: asset.path,
-          });
+          };
+          if (defaultSizeExpr && kind !== "audio") ref.sizeExpr = defaultSizeExpr;
+          nextRefs.push(ref);
         }
         onChange({ ...latest, refs: nextRefs.map((ref, index) => ({ ...ref, id: `r${index + 1}` })) });
       } catch (error) {
@@ -220,7 +241,7 @@ export function AssetSlots({
         setBusy(false);
       }
     },
-    [busy, getLatest, onChange, pickTitle, spec],
+    [busy, defaultSizeExpr, getLatest, onChange, pickTitle, spec],
   );
 
   const addFromLibrary = useCallback(
@@ -259,12 +280,14 @@ export function AssetSlots({
       });
       const nextRefs = [...latest.refs];
       for (const { item, kind } of additions) {
-        nextRefs.push({ id: `r${nextRefs.length + 1}`, kind, path: item.path });
+        const ref: Spec["refs"][number] = { id: `r${nextRefs.length + 1}`, kind, path: item.path };
+        if (defaultSizeExpr && kind !== "audio") ref.sizeExpr = defaultSizeExpr;
+        nextRefs.push(ref);
       }
       onChange({ ...latest, refs: nextRefs.map((ref, index) => ({ ...ref, id: `r${index + 1}` })) });
       toast.success(`已从作品库添加 ${additions.length} 项素材`, "顺序即参考编号顺序");
     },
-    [getLatest, onChange, spec],
+    [defaultSizeExpr, getLatest, onChange, spec],
   );
 
   const pickFrame = useCallback(
@@ -338,6 +361,40 @@ export function AssetSlots({
       <span className={clsx("asset-thumb is-icon", kind === "audio" && "is-audio")}>
         {kind === "video" ? <Film size={18} /> : kind === "audio" ? <FileAudio size={18} /> : <ImageIcon size={18} />}
       </span>
+    );
+  };
+
+  const slotLabelFor = (index: number, kind: string) => {
+    if (kind === "image") {
+      return `P${refs.slice(0, index + 1).filter((item) => item.kind === "image").length}`;
+    }
+    if (kind === "video") {
+      return `V${refs.slice(0, index + 1).filter((item) => item.kind === "video").length}`;
+    }
+    return "A";
+  };
+
+  const renderMeta = (path: string) => {
+    const probe = probes[path];
+    return (
+      <>
+        {probe ? (
+          <>
+            {probe.width && probe.height ? <span>{probe.width}×{probe.height}</span> : null}
+            {probe.sizeBytes > 0 ? <span>{bytes(probe.sizeBytes)}</span> : null}
+            {probe.durationS ? <span>{probe.durationS.toFixed(1)}s</span> : null}
+            {probe.error ? (
+              <Tooltip content={probe.error}>
+                <span className="warn-text row gap-1">
+                  <TriangleAlert size={11} /> {probe.error}
+                </span>
+              </Tooltip>
+            ) : null}
+          </>
+        ) : (
+          <span className="muted">读取中…</span>
+        )}
+      </>
     );
   };
 
@@ -420,7 +477,7 @@ export function AssetSlots({
       )}
 
       {showFrames && (spec.firstFrame || spec.lastFrame) && (
-        <div className="frame-row">
+        <div className={clsx("frame-row", cards && "is-cards")}>
           {(["firstFrame", "lastFrame"] as const).map((which) =>
             spec[which] && ((which === "firstFrame" && showFirst) || (which === "lastFrame" && showLast)) ? (
               <div key={which} className="frame-chip">
@@ -455,57 +512,66 @@ export function AssetSlots({
               <span className="muted small">{MODE_EMPTY_HINT[spec.mode]}</span>
             )}
           </div>
-        ) : (
-          <ol className="asset-list">
-            {refs.map((ref, index) => {
-              const probe = probes[ref.path];
-              const slotLabel =
-                ref.kind === "image"
-                  ? `P${refs.slice(0, index + 1).filter((item) => item.kind === "image").length}`
-                  : ref.kind === "video"
-                    ? `V${refs.slice(0, index + 1).filter((item) => item.kind === "video").length}`
-                    : "A";
-              return (
-                <li key={`${ref.path}-${index}`} className="asset-row" data-field={`refs.${index}`}>
-                  <span className="asset-slot-no">{slotLabel}</span>
-                  {renderThumb(ref.path, ref.kind)}
-                  <span className="asset-main">
-                    <span className="asset-name truncate">{ref.path.split(/[\\/]/).pop()}</span>
-                    <span className="asset-meta">
-                      <span className="badge badge-neutral">{ref.kind}</span>
-                      {probe ? (
-                        <>
-                          {probe.width && probe.height ? <span>{probe.width}×{probe.height}</span> : null}
-                          {probe.sizeBytes > 0 ? <span>{bytes(probe.sizeBytes)}</span> : null}
-                          {probe.durationS ? <span>{probe.durationS.toFixed(1)}s</span> : null}
-                          {probe.error ? (
-                            <Tooltip content={probe.error}>
-                              <span className="warn-text row gap-1">
-                                <TriangleAlert size={11} /> {probe.error}
-                              </span>
-                            </Tooltip>
-                          ) : null}
-                        </>
-                      ) : (
-                        <span className="muted">读取中…</span>
-                      )}
+        ) : cards ? (
+          <ul className="asset-card-grid">
+            {refs.map((ref, index) => (
+              <li key={`${ref.path}-${index}`} className="asset-card" data-field={`refs.${index}`}>
+                {renderThumb(ref.path, ref.kind)}
+                <span className="asset-card-overlay">
+                  <span className="asset-card-top">
+                    <span className="asset-card-slot">{slotLabelFor(index, ref.kind)}</span>
+                    <span className="asset-card-kind badge badge-neutral">{ref.kind}</span>
+                  </span>
+                  <span className="asset-card-bottom">
+                    <span className="asset-name truncate" title={ref.path}>
+                      {ref.path.split(/[\\/]/).pop()}
+                    </span>
+                    <span className="asset-meta">{renderMeta(ref.path)}</span>
+                    <span className="asset-card-actions">
+                      <IconButton label="上移" onClick={() => move(index, -1)} disabled={index === 0}>
+                        <ArrowUp size={13} />
+                      </IconButton>
+                      <IconButton label="下移" onClick={() => move(index, 1)} disabled={index === refs.length - 1}>
+                        <ArrowDown size={13} />
+                      </IconButton>
+                      <IconButton label="移除" tone="danger" onClick={() => removeRef(index)} disabled={disabled}>
+                        <Trash2 size={13} />
+                      </IconButton>
                     </span>
                   </span>
-                  {promptRefs && ref.kind !== "audio" && (
-                    <label
-                      className={clsx("asset-prompt-only", ref.promptOnly && "is-on")}
-                      title="只送进提示词编码器，跳过 VAE / DiT 参考行：省显存、防抄图，但模型看不到这张图的像素。"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={Boolean(ref.promptOnly)}
-                        onChange={(event) => setPromptOnly(index, event.target.checked)}
-                        disabled={disabled || ref.pinnedIndex !== undefined}
-                        aria-label="仅提示词参考"
-                      />
-                      仅提示词
-                    </label>
-                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <ol className="asset-list">
+            {refs.map((ref, index) => (
+              <li key={`${ref.path}-${index}`} className="asset-row" data-field={`refs.${index}`}>
+                <span className="asset-slot-no">{slotLabelFor(index, ref.kind)}</span>
+                {renderThumb(ref.path, ref.kind)}
+                <span className="asset-main">
+                  <span className="asset-name truncate">{ref.path.split(/[\\/]/).pop()}</span>
+                  <span className="asset-meta">
+                    <span className="badge badge-neutral">{ref.kind}</span>
+                    {renderMeta(ref.path)}
+                  </span>
+                </span>
+                {promptOnlyVisible && promptRefs && ref.kind !== "audio" && (
+                  <label
+                    className={clsx("asset-prompt-only", ref.promptOnly && "is-on")}
+                    title="只送进提示词编码器，跳过 VAE / DiT 参考行：省显存、防抄图，但模型看不到这张图的像素。"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(ref.promptOnly)}
+                      onChange={(event) => setPromptOnly(index, event.target.checked)}
+                      disabled={disabled || ref.pinnedIndex !== undefined}
+                      aria-label="仅提示词参考"
+                    />
+                    仅提示词
+                  </label>
+                )}
+                {sizeInputVisible && (
                   <Input
                     className="input compact asset-size-input"
                     placeholder="尺寸修饰"
@@ -514,20 +580,20 @@ export function AssetSlots({
                     disabled={disabled || ref.kind === "audio"}
                     aria-label="尺寸修饰"
                   />
-                  <span className="asset-actions">
-                    <IconButton label="上移" onClick={() => move(index, -1)} disabled={index === 0}>
-                      <ArrowUp size={13} />
-                    </IconButton>
-                    <IconButton label="下移" onClick={() => move(index, 1)} disabled={index === refs.length - 1}>
-                      <ArrowDown size={13} />
-                    </IconButton>
-                    <IconButton label="移除" tone="danger" onClick={() => removeRef(index)} disabled={disabled}>
-                      <Trash2 size={13} />
-                    </IconButton>
-                  </span>
-                </li>
-              );
-            })}
+                )}
+                <span className="asset-actions">
+                  <IconButton label="上移" onClick={() => move(index, -1)} disabled={index === 0}>
+                    <ArrowUp size={13} />
+                  </IconButton>
+                  <IconButton label="下移" onClick={() => move(index, 1)} disabled={index === refs.length - 1}>
+                    <ArrowDown size={13} />
+                  </IconButton>
+                  <IconButton label="移除" tone="danger" onClick={() => removeRef(index)} disabled={disabled}>
+                    <Trash2 size={13} />
+                  </IconButton>
+                </span>
+              </li>
+            ))}
           </ol>
         )
       )}

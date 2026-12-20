@@ -16,6 +16,7 @@ import { Logo } from "./components/Logo";
 import { Button, Card, CardBody, PageMetaProvider, Spinner, TooltipProvider } from "./components/ui";
 import { OverviewPage } from "./pages/Overview";
 import { GeneratePage } from "./pages/Generate";
+import { MinimalPage } from "./pages/Minimal";
 import { QueuePage } from "./pages/Queue";
 import { SettingsPage } from "./pages/Settings";
 import { ServePage } from "./pages/Serve";
@@ -211,6 +212,8 @@ export default function App() {
     switch (route.name) {
       case "generate":
         return <GeneratePage bootstrap={bootstrap} onNavigate={navigate} />;
+      case "minimal":
+        return <MinimalPage bootstrap={bootstrap} onNavigate={navigate} />;
       case "queue":
         return <QueuePage key={route.jobId} initialJobId={route.jobId} />;
       case "library":

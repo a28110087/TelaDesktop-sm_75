@@ -455,6 +455,7 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 | --- | --- | --- |
 | GET | `/api/spec/modes` | 生成模式元数据（`id` / `label` / `output` / `p0` / `requires`）与 `SPEC_VERSION` |
 | GET | `/api/spec/defaults?mode=` | 指定模式的默认 Spec（省略 `mode` 时用 `ref2va-multi`，即工作台的默认模式） |
+| GET | `/api/minimal/profile?mode=` | 极简生成固定配置：默认 Spec、`euler/8`、SelfLift `5+3/x2`、固定模型与依赖状态；`mode` 仅接受 `t2v` / `i2v` / `fl2va-keyframes` / `ref2va-multi` |
 | POST | `/api/spec/normalize` | 归一化 Spec，返回自动吸附产生的 `issues` 与 `summary` |
 | POST | `/api/validate` | 34 条硬约束校验（后端权威，含 SelfLift V33 / 局部重绘 V34），额外返回显存 / 耗时 `estimate` |
 | POST | `/api/command/preview` | 生成 argv、展示串、`.ps1` / `.bat` 片段；`{ engineExe }` 可覆盖可执行文件 |
@@ -487,6 +488,23 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 
 隐藏模式 `replay` / `dub` 也会出现在 `/api/spec/modes` 的 `modes` 列表中（`replay` 带
 `hidden: true`）；工作台不展示它们，分别由作品库「1:1 回放」与 `#/tools/dub` 创建。
+
+### 4.1 极简生成固定配置
+
+`GET /api/minimal/profile?mode=` 返回 `{ profile, spec }`，只读，不落盘：
+
+- `mode`：`t2v` / `i2v` / `fl2va-keyframes` / `ref2va-multi`，默认 `ref2va-multi`；
+  其他值返回 400。
+- `spec`：`default_spec(mode)` 叠加固定项后经 `prepare_spec` 归一化：
+  - checkpoint：`diffusion_models/` 里名称包含 `Singularity` 的第一个；
+  - LoRA：全能参考用 `pika_h3_flex_turbo_8step_hd_ref2va.safetensors`，其他模式用
+    `pika_h3_flex_turbo_8step_hd_fl2va.safetensors`，均为 `branch` / strength `1.0`；
+  - `sampler=euler`、`steps=8`、`latentUpscale={enabled:true, stage1Steps:5, scale:2}`；
+  - `quant.dit=int8`、`16:9`、`0.5 MP`、`5 s`。
+- `profile.dependencies`：`checkpoint` / `lora` / `latentUpscaler` / `textEncoder` /
+  `videoVae` / `audioVae` 六项，`state` 为 `ok` / `missing` / `unsupported` /
+  `unreachable` / `external`；音频 VAE 为必需（四个模式都默认 `audio=generate`）。
+- `profile.fixed`：页面展示用的固定参数和分辨率范围（`0.2–1.0 MP`，步长 `0.1`）。
 
 规则 22 的模型类阻断码（都在 `model.checkpoint` 字段上报，修复入口指向模型路径设置）：
 

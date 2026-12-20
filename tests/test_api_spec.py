@@ -60,6 +60,35 @@ def test_spec_defaults(client_env) -> None:
     assert body["spec"]["output"]["height"] == 4736
 
 
+def test_minimal_profile_endpoint(client_env) -> None:
+    client, _ctx, _tmp = client_env
+    response = client.get("/api/minimal/profile?mode=ref2va-multi")
+    assert response.status_code == 200
+    body = response.json()
+    profile = body["profile"]
+    assert profile["defaultMode"] == "ref2va-multi"
+    assert [mode["label"] for mode in profile["modes"]] == [
+        "文生视频",
+        "首帧生视频",
+        "首尾帧生视频",
+        "全能参考",
+    ]
+    assert profile["fixed"]["sampler"] == "euler"
+    assert profile["fixed"]["steps"] == 8
+    assert profile["fixed"]["stage1Steps"] == 5
+    assert profile["fixed"]["megapixels"] == 0.5
+    keys = {item["key"] for item in profile["dependencies"]}
+    assert {"checkpoint", "lora", "loraFl2va", "latentUpscaler", "textEncoder", "videoVae", "audioVae"} <= keys
+    assert body["spec"]["sampling"]["steps"] == 8
+    assert body["spec"]["output"]["megapixels"] == 0.5
+    assert body["spec"]["latentUpscale"]["enabled"] is True
+
+
+def test_minimal_profile_rejects_unknown_mode(client_env) -> None:
+    client, _ctx, _tmp = client_env
+    assert client.get("/api/minimal/profile?mode=storyboard").status_code == 400
+
+
 def test_validate_endpoint_returns_block(client_env) -> None:
     client, _ctx, _tmp = client_env
     response = client.post(

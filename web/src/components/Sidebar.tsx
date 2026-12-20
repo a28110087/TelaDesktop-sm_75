@@ -2,6 +2,7 @@ import clsx from "clsx";
 import {
   Bookmark,
   Boxes,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Cpu,
@@ -11,12 +12,13 @@ import {
   Server,
   Settings,
   Sparkles,
+  WandSparkles,
   Wrench,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Bootstrap } from "../lib/types";
 import type { Route } from "../lib/router";
-import { settingsHash } from "../lib/router";
+import { MINIMAL_HASH, WORKBENCH_HASH, settingsHash } from "../lib/router";
 import { gb } from "../lib/format";
 import { useUiStore } from "../stores/ui";
 import { BrandMark } from "./Logo";
@@ -28,10 +30,17 @@ interface NavEntry {
   icon: ReactNode;
   href: string;
   badge?: string;
+  /** Rendered as a second-level item under the 生成 group. */
+  sub?: boolean;
 }
 
+/** Second-level pages under the non-clickable 生成 group. */
+const generateChildren: NavEntry[] = [
+  { key: "minimal", label: "极简生成", icon: <WandSparkles size={15} />, href: MINIMAL_HASH, sub: true },
+  { key: "generate", label: "工作台", icon: <Sparkles size={15} />, href: WORKBENCH_HASH, sub: true },
+];
+
 const workspaceNav: NavEntry[] = [
-  { key: "generate", label: "生成", icon: <Sparkles size={17} />, href: "#/generate" },
   { key: "queue", label: "队列", icon: <ListVideo size={17} />, href: "#/queue" },
   { key: "library", label: "作品库", icon: <Images size={17} />, href: "#/library" },
   { key: "assets", label: "资产", icon: <Boxes size={17} />, href: "#/assets" },
@@ -55,8 +64,10 @@ export function Sidebar({
 }) {
   const collapsed = useUiStore((state) => state.sidebarCollapsed);
   const toggle = useUiStore((state) => state.toggleSidebar);
+  const [generateOpen, setGenerateOpen] = useState(true);
   const engine = bootstrap.engine.active;
   const readiness = bootstrap.hardware.readiness;
+  const generateActive = route.name === "generate" || route.name === "minimal";
 
   const renderItem = (item: NavEntry) => {
     // Workspace entries are either their own route name (generate / queue /
@@ -72,7 +83,12 @@ export function Sidebar({
       <button
         key={item.key}
         type="button"
-        className={clsx("nav-item", active && "is-active", collapsed && "is-icon-only")}
+        className={clsx(
+          "nav-item",
+          active && "is-active",
+          item.sub && "is-sub",
+          collapsed && "is-icon-only",
+        )}
         onClick={() => onNavigate(item.href)}
         aria-current={active ? "page" : undefined}
       >
@@ -119,6 +135,39 @@ export function Sidebar({
             {!collapsed && <span className="nav-label">总览</span>}
             {!collapsed && <span className="nav-badge is-dot" aria-hidden />}
           </button>
+
+          <div className={clsx("nav-parent-group", generateActive && "is-active-group")}>
+            <button
+              type="button"
+              className={clsx(
+                "nav-item nav-parent",
+                collapsed && "is-icon-only",
+                generateActive && "is-parent-active",
+              )}
+              onClick={() => {
+                if (collapsed) toggle();
+                else setGenerateOpen((value) => !value);
+              }}
+              aria-expanded={collapsed ? true : generateOpen}
+              aria-label="生成"
+            >
+              <span className="nav-icon">
+                <Sparkles size={17} />
+              </span>
+              {!collapsed && <span className="nav-label">生成</span>}
+              {!collapsed && (
+                <ChevronDown
+                  size={14}
+                  className={clsx("nav-chevron", !generateOpen && "is-closed")}
+                  aria-hidden
+                />
+              )}
+            </button>
+            {(generateOpen || collapsed) && (
+              <div className="nav-children">{generateChildren.map(renderItem)}</div>
+            )}
+          </div>
+
           {workspaceNav.map(renderItem)}
         </div>
         <div className="nav-group">

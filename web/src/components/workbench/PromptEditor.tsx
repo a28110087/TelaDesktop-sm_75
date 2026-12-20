@@ -34,6 +34,8 @@ export function PromptEditor({
   getLatestSpec,
   showOptimize = true,
   showToolbar = true,
+  showNegative = true,
+  showMeta = true,
   rows = 14,
   onOptimize,
 }: {
@@ -59,6 +61,10 @@ export function PromptEditor({
    * tool pages that only need a plain prompt box (e.g. localized inpainting).
    */
   showToolbar?: boolean;
+  /** Hide the negative-prompt block (极简生成 keeps only the positive box). */
+  showNegative?: boolean;
+  /** Hide the character/field statistics and dialogue warning. */
+  showMeta?: boolean;
   /** Initial visible height of the plain-text prompt box. */
   rows?: number;
   /**
@@ -69,7 +75,7 @@ export function PromptEditor({
   onOptimize?: () => void;
 }) {
   const [mode, setMode] = useState<Mode>("text");
-  const [showNegative, setShowNegative] = useState(false);
+  const [negativeExpanded, setNegativeExpanded] = useState(false);
   const [optimizeOpen, setOptimizeOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
 
@@ -331,6 +337,8 @@ export function PromptEditor({
           </>
         )}
 
+        {showMeta && (
+          <>
         <div className="prompt-meta">
           <span>{text.length} 字符</span>
           <span>{text.split(/\r?\n/).length} 行</span>
@@ -361,18 +369,21 @@ export function PromptEditor({
             描述中出现说话/唱歌，但没有 <code>&lt;d&gt;[English] …&lt;/d&gt;</code> 台词标签，音频可能生成乱码。
           </p>
         )}
+          </>
+        )}
 
+        {showNegative && (
         <div className="negative-block">
           <button
             type="button"
             className="negative-toggle"
-            aria-expanded={showNegative}
-            onClick={() => setShowNegative((value) => !value)}
+            aria-expanded={negativeExpanded}
+            onClick={() => setNegativeExpanded((value) => !value)}
           >
             负面提示词 {spec.prompt.negative ? "· 已填写" : "· 空"}
             <span className="muted small">{negativeDisabled ? "（cfg ≤ 1.0，不生效）" : ""}</span>
           </button>
-          {showNegative && (
+          {negativeExpanded && (
             <Tooltip content={negativeDisabled ? "cfg ≤ 1.0 时负面提示词不生效" : ""}>
               <textarea
                 className="input textarea"
@@ -390,6 +401,7 @@ export function PromptEditor({
             </Tooltip>
           )}
         </div>
+        )}
       </div>
       </section>
       {showToolbar && (

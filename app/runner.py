@@ -42,7 +42,7 @@ from .command import (
 from .diagnose import diagnose, engine_missing, engine_unavailable
 from .events import EventBus
 from .jobs import JobError, JobStore
-from .jobprobe import classify_line, parse_progress, stage_of
+from .jobprobe import classify_line, normalize_selflift_progress, parse_progress, stage_of
 from .preview import KittyPreviewDecoder, PreviewDecoder, strip_apc
 from .refmods import target_path as refmod_target_path
 from .spec import prepare_spec
@@ -726,6 +726,7 @@ class JobRunner:
             return
 
         job = self.store.get(job_id)
+        job_spec = job.get("spec") or {}
         # The stored argv starts with the *display* engine name ("tela.exe"), so
         # drop the first token and run it through the configured executable. A
         # fake engine in tests swaps in its own interpreter + script prefix.
@@ -953,6 +954,7 @@ class JobRunner:
                 preview_transport, preview_fps = "ansi", 0
             progress = parse_progress(line)
             if progress:
+                progress = normalize_selflift_progress(progress, job_spec)
                 now = time.time()
                 pct = progress.get("pct")
                 phase = str(progress.get("phase") or "running")

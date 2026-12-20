@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.jobprobe import classify_line, parse_progress
+from app.jobprobe import classify_line, normalize_selflift_progress, parse_progress
 
 
 def test_parses_step_fraction() -> None:
@@ -79,4 +79,44 @@ def test_real_loading_and_timing_lines_are_not_fake_progress() -> None:
     assert parse_progress("stages prompt_ms=9538.3 sample_ms=13827.3 decode_ms=523.3") is None
     assert parse_progress("render · render · 3.0 s at 0.10 MP · 7.9 s per output second") is None
     assert parse_progress("done 4/4   ████████████████████████    23.8 s") is None
+
+
+def _selflift_spec(steps: int = 8, stage1: int = 5) -> dict:
+    return {
+        "sampling": {"steps": steps},
+        "latentUpscale": {"enabled": True, "stage1Steps": stage1},
+    }
+
+
+def test_selflift_stage1_progress_uses_global_total() -> None:
+    """5/5 is stage 1's local counter; it must not flap against 5/8."""
+    progress = parse_progress("step 5/5")
+    normalized = normalize_selflift_progress(progress, _selflift_spec())
+    assert normalized is not None
+    assert normalized["step"] == 5
+    assert normalized["total"] == 8
+    assert normalized["pct"] == 62.5
+
+
+def test_selflift_global_progress_is_unchanged() -> None:
+    progress = parse_progress("step 5/8")
+    normalized = normalize_selflift_progress(progress, _selflift_spec())
+    assert normalized is not None
+    assert normalized["step"] == 5
+    assert normalized["total"] == 8
+    assert normalized["pct"] == 62.5
+
+
+def test_selflift_stage2_local_counter_maps_to_global() -> None:
+    progress = parse_progress("step 2/3")
+    normalized = normalize_selflift_progress(progress, _selflift_spec())
+    assert normalized is not None
+    assert normalized["step"] == 7
+    assert normalized["total"] == 8
+    assert normalized["pct"] == 87.5
+
+
+def test_selflift_normalization_is_disabled_without_the_split() -> None:
+    progress = parse_progress("step 2/3")
+    assert normalize_selflift_progress(progress, {"sampling": {"steps": 8}}) == progress
 

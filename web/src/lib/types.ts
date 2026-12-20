@@ -848,6 +848,84 @@ export interface SpecModeMeta {
   inputs: string[];
 }
 
+/* ------------------------------------------------------------------ */
+/* 极简生成 fixed profile                                              */
+/* ------------------------------------------------------------------ */
+
+export type MinimalDependencyState =
+  | "ok"
+  | "missing"
+  | "unsupported"
+  | "unreachable"
+  | "external";
+
+export interface MinimalDependency {
+  key: "checkpoint" | "lora" | "loraFl2va" | "latentUpscaler" | "textEncoder" | "videoVae" | "audioVae";
+  label: string;
+  role: string;
+  dir: string;
+  expected: string;
+  required: boolean;
+  state: MinimalDependencyState;
+  found: boolean;
+  name: string;
+  value: string;
+  relPath: string;
+  path: string;
+  sizeBytes: number;
+  precision: string;
+  ditLayout?: "pruned" | "unpruned" | "unsupported" | null;
+  note: string;
+}
+
+export interface MinimalModeMeta {
+  id: string;
+  label: string;
+  description: string;
+  inputs: string[];
+  frames?: ("firstFrame" | "lastFrame")[];
+}
+
+export interface MinimalFixed {
+  checkpointMatch: string;
+  checkpointExpected: string;
+  /** LoRA selected for the current mode. */
+  lora: string;
+  loraRef2va: string;
+  loraFl2va: string;
+  loraMode: string;
+  loraStrength: number;
+  latentUpscaler: string;
+  sampler: string;
+  steps: number;
+  stage1Steps: number;
+  stage2Steps: number;
+  scale: number;
+  quantDit: string;
+  refSizeExpr: string;
+  aspect: string;
+  megapixels: number;
+  megapixelsMin: number;
+  megapixelsMax: number;
+  megapixelsStep: number;
+  durationS: number;
+}
+
+export interface MinimalProfile {
+  version: number;
+  defaultMode: string;
+  modes: MinimalModeMeta[];
+  fixed: MinimalFixed;
+  modelsRoot: string;
+  dependencies: MinimalDependency[];
+}
+
+export interface MinimalProfileEnvelope {
+  profile: MinimalProfile;
+  spec: Spec;
+}
+
+
 export interface SpecEstimate {
   vramPeakMb: number;
   seconds: number;

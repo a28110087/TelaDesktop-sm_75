@@ -60,6 +60,11 @@ from .llm_cloud import CloudProvider
 from .llm_common import LlmError
 from .llm_local import LlamaServer, same_path
 from .media import MediaGuard, content_type, probe_asset
+from .minimal import (
+    DEFAULT_MODE as MINIMAL_DEFAULT_MODE,
+    MINIMAL_MODE_IDS,
+    build_minimal_profile,
+)
 from .modelplan import missing_for_spec
 from .models import DIT_LAYOUT_UNPRUNED, ModelCatalog
 from .modelfiles import (
@@ -2166,6 +2171,18 @@ def create_app(ctx: AppContext) -> FastAPI:
     @app.get("/api/spec/defaults")
     async def spec_defaults(mode: str = DEFAULT_MODE) -> dict[str, Any]:
         return {"spec": default_spec(mode)}
+
+    @app.get("/api/minimal/profile")
+    async def minimal_profile(mode: str = MINIMAL_DEFAULT_MODE) -> dict[str, Any]:
+        """Fixed-parameter profile for the 极简生成 page.
+
+        Read-only: it only scans the model roots and overlays the pinned
+        checkpoint / LoRA / sampler / SelfLift fields on the normal defaults.
+        """
+        if mode not in MINIMAL_MODE_IDS:
+            raise HTTPException(status_code=400, detail="不支持的极简生成模式")
+        catalog = await run_in_threadpool(ctx.models.scan)
+        return build_minimal_profile(mode, catalog)
 
     @app.post("/api/spec/normalize")
     async def spec_normalize(payload: SpecPayload) -> dict[str, Any]:

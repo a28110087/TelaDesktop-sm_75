@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 export type Route =
   | { name: "overview" }
   | { name: "generate" }
+  /** 极简生成: fixed 8-step profile, no workbench surface. */
+  | { name: "minimal" }
   | { name: "queue"; jobId: string }
   | { name: "library"; itemId: string }
   /** Assets page; `key === "downloads"` opens with the download centre focused. */
@@ -25,7 +27,13 @@ export function parseHash(hash: string): Route {
   const clean = hash.replace(/^#/, "") || "/";
   const parts = clean.split("/").filter(Boolean);
   if (parts.length === 0) return { name: "overview" };
-  if (parts[0] === "generate") return { name: "generate" };
+  if (parts[0] === "generate") {
+    // The workbench and 极简生成 are two second-level pages under the 生成
+    // group. `#/generate` and `#/generate/workbench` both open the workbench so
+    // old bookmarks keep working; the group header itself is not a route.
+    if (parts[1] === "minimal") return { name: "minimal" };
+    return { name: "generate" };
+  }
   if (parts[0] === "queue") return { name: "queue", jobId: parts[1] || "" };
   if (parts[0] === "library") return { name: "library", itemId: parts[1] || "" };
   if (parts[0] === "assets") return { name: "assets", key: parts[1] || "" };
@@ -50,6 +58,12 @@ export function parseHash(hash: string): Route {
 export function queueHash(jobId = ""): string {
   return jobId ? `#/queue/${jobId}` : "#/queue";
 }
+
+/** 极简生成 page (second-level under the 生成 group). */
+export const MINIMAL_HASH = "#/generate/minimal";
+
+/** Canonical workbench hash; `#/generate` remains a legacy alias. */
+export const WORKBENCH_HASH = "#/generate/workbench";
 
 /** Storyboard editor hash; `id` empty opens the most recent board. */
 export function storyboardHash(id = ""): string {
@@ -94,7 +108,7 @@ export const ASSETS_DOWNLOADS_HASH = "#/assets/downloads";
  */
 export const NUMBERED_PAGES: { key: string; label: string; hash: string }[] = [
   { key: "overview", label: "总览", hash: "#/" },
-  { key: "generate", label: "生成", hash: "#/generate" },
+  { key: "generate", label: "工作台", hash: WORKBENCH_HASH },
   { key: "queue", label: "队列", hash: "#/queue" },
   { key: "library", label: "作品库", hash: "#/library" },
   { key: "assets", label: "资产", hash: "#/assets" },
@@ -119,7 +133,9 @@ const LAST_PAGE_KEY = "tela.lastPage";
 export function rememberableHash(route: Route): string | null {
   switch (route.name) {
     case "generate":
-      return "#/generate";
+      return WORKBENCH_HASH;
+    case "minimal":
+      return MINIMAL_HASH;
     case "queue":
       return "#/queue";
     case "library":

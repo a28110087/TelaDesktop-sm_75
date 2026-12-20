@@ -27,6 +27,8 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解
 
 - **引擎**：发现、检查更新、断点续传下载、SHA256 校验、安全解压、`--version` 冒烟、原子落位，
   单备份回滚、外部只读链接与能力探测；有任务运行时安装/切换一律 409。
+- **极简生成**：`#/generate/minimal` 固定 checkpoint / LoRA / `euler` / 8 步 / SelfLift `5+3 / 2×`，
+  只保留模式、素材、提示词、宽高比、0.2–1.0 MP 分辨率与时长；「必读」列出依赖模型和目录结构。
 - **生成工作台**：16 种 Spec 模式中的 11 张卡片、素材槽（图片 / 视频 / 音频，顺序即 `<Picture N>`）、
   六段式提示词、参数面板、33 组 109 条硬约束校验、命令预览与 `.ps1` / `.bat` 导出、草稿自动保存。
 - **队列与作品库**：串行 GPU 独占队列、实时采样预览（TAEH3 / ANSI / Kitty）、日志流与 22 类失败诊断、
@@ -243,7 +245,8 @@ main.py                  PyInstaller 入口（窗口版异常落盘）
 | 路由 | 页面 |
 | --- | --- |
 | `#/` | 总览 |
-| `#/generate` | 生成工作台 |
+| `#/generate/minimal` | 极简生成（固定 8 步 / euler / SelfLift 2×） |
+| `#/generate/workbench`、`#/generate` | 生成工作台（旧 `#/generate` 兼容） |
 | `#/queue`、`#/queue/<jobId>` | 任务队列 |
 | `#/library`、`#/library/<itemId>` | 作品库 |
 | `#/assets`、`#/assets/downloads` | 模型资产（后者展开下载中心） |
