@@ -7,6 +7,8 @@ replaced with a tiny fake that reads a ``version`` marker from the fake
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import zipfile
 from pathlib import Path
 
@@ -17,6 +19,21 @@ from app.engine import EngineManager
 
 
 FAKE_ABI = 2
+
+# 会话 cookie 只发给回环来源（见 app/auth.py），所以测试客户端必须像
+# 「从本机发起的请求」。TestClient 的默认地址 "testclient" 不是回环地址，
+# 用它就拿不到会话凭据了。
+LOOPBACK_CLIENT = ("127.0.0.1", 50000)
+
+
+def session_cookie(token: str) -> str:
+    """The value the server puts into the ``tela_session`` cookie.
+
+    The cookie holds a derivation of the token, never the token itself
+    (see ``app/auth.py``), so tests that hand it to the client have to derive
+    it the same way.
+    """
+    return hmac.new(token.encode("utf-8"), b"tela-session", hashlib.sha256).hexdigest()
 
 
 def make_engine_zip(

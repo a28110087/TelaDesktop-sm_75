@@ -12,6 +12,7 @@ from app.events import EventBus
 from app.llm_common import ChatResult
 from app.server import AppContext, create_app
 from app.services import EngineService
+from tests.conftest import LOOPBACK_CLIENT, session_cookie
 
 TOKEN = "test-token"
 BASE_TEXT = (
@@ -61,8 +62,8 @@ def api(tmp_path: Path, monkeypatch, fake_probe):
     )
     ctx.secrets.set_llm_api_key("sk-test")
     ctx.prompts.cloud = FakeCloud()
-    with TestClient(create_app(ctx)) as client:
-        client.cookies.set("tela_session", TOKEN)
+    with TestClient(create_app(ctx), client=LOOPBACK_CLIENT) as client:
+        client.cookies.set("tela_session", session_cookie(TOKEN))
         yield client, ctx, tmp_path
 
 

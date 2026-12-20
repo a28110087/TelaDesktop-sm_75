@@ -71,7 +71,7 @@ python -m app.main --engine-dir "F:\Workspace\tela-windows-x86_64"
 ```powershell
 python -m app.main --browser        # 默认浏览器模式
 python -m app.main --no-window      # 只跑 API
-python -m app.main --no-window --host 0.0.0.0 --port 8800   # 局域网访问（仅可信内网）
+python -m app.main --no-window --host 0.0.0.0 --port 8800   # 局域网访问（仅可信内网，需要访问口令）
 python -m app.main --smoke-test     # 启动、健康检查、退出
 python -m app.main --smoke-test --smoke-out build\smoke.json
 ```
@@ -80,8 +80,11 @@ python -m app.main --smoke-test --smoke-out build\smoke.json
 此时还需用 `TELA_ALLOW_ORIGINS` 登记浏览器实际使用的来源（如 `http://192.168.1.6:8800`），
 否则写操作会被 CSRF 校验拒绝。`--host` 只能与 `--no-window` / `--browser` 搭配：窗口模式
 始终加载本机地址，在那里绑定内网地址会被拒绝并退出，避免「端口已对外开放但界面无提示」。
-**仅限可信内网**：接口不带 TLS，任何能连上该端口的设备
-访问首页即获得会话凭证；请用防火墙把来源限制在固定网段。详见 `docs/usage.md`。
+`--dev` 也不能和非回环地址同时使用（开发模式没有鉴权）。**非回环绑定必须有访问口令**：
+没设 `TELA_SHARED_SECRET` 时应用会生成一个、存进 `config/secrets.json`，并在控制台打印
+「局域网访问口令: …」；局域网里的设备要先用该口令打开一次首页。
+**仅限可信内网**：接口不带 TLS，会话 cookie 只发给本机来源或过了口令门的请求；
+请用防火墙把来源限制在固定网段。详见 `docs/usage.md`。
 
 源码模式的数据目录是仓库下的 `.devdata/`，可用 `TELA_DATA_DIR` 覆盖。
 
