@@ -15,6 +15,8 @@ from . import paths
 from .util import atomic_write_json, read_json
 
 ENV_KEY = "TELA_LLM_API_KEY"
+# 局域网访问口令：环境变量优先，其次是本文件里持久化的那份。
+ENV_ACCESS_SECRET = "TELA_SHARED_SECRET"
 
 
 class SecretStore:
@@ -48,5 +50,28 @@ class SecretStore:
         data.pop("llmApiKey", None)
         atomic_write_json(self.path, data)
 
+    # -- 局域网访问口令 --------------------------------------------------
+    def lan_access_secret(self) -> str:
+        """The persisted LAN access secret (empty when there is none)."""
+        return str(self._data().get("lanAccessSecret") or "").strip()
+
+    def set_lan_access_secret(self, value: str) -> None:
+        data = self._data()
+        value = (value or "").strip()
+        if value:
+            data["lanAccessSecret"] = value
+        else:
+            data.pop("lanAccessSecret", None)
+        atomic_write_json(self.path, data)
+
+    def clear_lan_access_secret(self) -> None:
+        data = self._data()
+        data.pop("lanAccessSecret", None)
+        atomic_write_json(self.path, data)
+
     def public(self) -> dict[str, bool]:
-        return {"llmApiKey": self.key_set(), "envKey": bool(self.env_key())}
+        return {
+            "llmApiKey": self.key_set(),
+            "envKey": bool(self.env_key()),
+            "lanAccessSecret": bool(self.lan_access_secret()),
+        }

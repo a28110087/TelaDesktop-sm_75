@@ -15,6 +15,7 @@ from app.engine import EngineManager
 from app.events import EventBus
 from app.server import AppContext, create_app
 from app.services import EngineService
+from tests.conftest import LOOPBACK_CLIENT, session_cookie
 
 TOKEN = "test-token"
 
@@ -63,8 +64,8 @@ def api(tmp_path: Path, monkeypatch, fake_probe):
         hardware_provider=lambda: {"driverCudaCeiling": "13.1"},
     )
     ctx.depservice = DependencyService(ctx.deps, bus)
-    with TestClient(create_app(ctx)) as client:
-        client.cookies.set("tela_session", TOKEN)
+    with TestClient(create_app(ctx), client=LOOPBACK_CLIENT) as client:
+        client.cookies.set("tela_session", session_cookie(TOKEN))
         yield client, ctx, tmp_path
 
 

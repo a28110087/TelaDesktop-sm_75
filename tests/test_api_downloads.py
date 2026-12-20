@@ -15,6 +15,7 @@ from app.engine import EngineManager
 from app.events import EventBus
 from app.server import AppContext, create_app
 from app.services import EngineService
+from tests.conftest import LOOPBACK_CLIENT
 from tests.hub_server import FakeHub
 from tests.test_server import TOKEN, fake_hardware
 
@@ -99,7 +100,7 @@ def env(tmp_path: Path, monkeypatch, fake_probe):
         jobs_root=tmp_path / "data" / "jobs",
         library_root=tmp_path / "data" / "library",
     )
-    with TestClient(create_app(ctx)) as client:
+    with TestClient(create_app(ctx), client=LOOPBACK_CLIENT) as client:
         client.get("/")
         yield client, ctx, tmp_path
 

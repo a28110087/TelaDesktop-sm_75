@@ -6,9 +6,6 @@ import asyncio
 import base64
 import binascii
 import copy
-import hashlib
-import hmac
-import html
 import json
 import logging
 import os
@@ -30,6 +27,20 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__, instance, notify, paths, renderspec, taskbar
+from .auth import (
+    ACCESS_COOKIE,
+    ACCESS_FAILURE_DELAY,
+    ACCESS_LOCKOUT_SECONDS,
+    ACCESS_MAX_FAILURES,
+    SESSION_COOKIE,
+    AccessGate,
+    AccessThrottle,
+    SessionAuth,
+    access_page_html,
+    is_loopback_request,
+    lan_urls,
+    resolve_access_secret,
+)
 from .batchplan import BatchPlanError, batch_title, expand_matrix
 from .command import (
     MAX_SHOT_PROMPT,
@@ -70,7 +81,7 @@ from .modelfiles import (
     import_models,
     move_model,
 )
-from .netutil import bind_origins, lan_addresses
+from .netutil import bind_origins, is_loopback, lan_addresses
 from .presets import PresetError, PresetStore
 from .preview import find_taeh3
 from .prompts import PromptService
@@ -126,7 +137,6 @@ from .window_util import focus as focus_window
 
 log = logging.getLogger(__name__)
 
-COOKIE_NAME = "tela_session"
 STARTED_AT = time.time()
 # TAEH3 keyframes arrive ~220 ms apart; 4 fps matches the engine's own HUD
 # animation without turning the SSE stream or the PNG writes into a firehose.
@@ -781,6 +791,8 @@ class AppContext:
         library_root: Path | None = None,
         bind_host: str = "127.0.0.1",
         updater: AppUpdater | None = None,
+        access_secret: str | None = None,
+        secrets_store: SecretStore | None = None,
     ) -> None:
         self.settings = settings
         self.engine = engine
@@ -807,7 +819,10 @@ class AppContext:
             hardware_provider=self.hardware.get,
         )
         self.depservice = DependencyService(self.deps, bus)
-        self.secrets = SecretStore()
+        self.secrets = secrets_store or SecretStore()
+        # 局域网访问口令：None 表示「按绑定地址现场解析」（见 app/auth.py），
+        # 空串表示「明确关闭口令门」。
+        self.access_secret = access_secret
         self.cloud = CloudProvider(settings, self.secrets)
         self.llm = LlamaServer(settings, self.deps, bus)
         self.prompts = PromptService(settings, self.secrets, bus, cloud=self.cloud, local=self.llm)
@@ -1198,13 +1213,6 @@ PAGE_CSP = (
     "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 )
 
-# 局域网口令是那个模式下唯一的缓解手段（端口无 TLS，能连上即等于完整控制权），
-# 所以猜错必须有代价：连续失败到阈值后短暂锁定，每次失败再加固定延迟。
-ACCESS_MAX_FAILURES = 5
-ACCESS_LOCKOUT_SECONDS = 60.0
-ACCESS_FAILURE_DELAY = 0.35
-
-
 def _env_number(name: str, default: float) -> float:
     raw = os.environ.get(name, "").strip()
     if not raw:
@@ -1236,64 +1244,6 @@ def _apply_security_headers(response: Response, path: str, *, html: bool = False
     elif path.startswith("/assets/"):
         response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
     return response
-
-
-class AccessThrottle:
-    """按来源记录口令失败次数：超限短暂锁定，每次失败再加固定延迟。
-
-    状态只放进程内：重启等于清空，锁定的目的也只是把在线爆破从「线路速度」
-    压到「每分钟几次」，不替代防火墙、TLS 或反向代理。
-    """
-
-    def __init__(
-        self,
-        max_failures: float = ACCESS_MAX_FAILURES,
-        lockout: float = ACCESS_LOCKOUT_SECONDS,
-        delay: float = ACCESS_FAILURE_DELAY,
-    ) -> None:
-        self.max_failures = max(1, int(max_failures))
-        self.lockout = max(0.0, lockout)
-        self.delay = max(0.0, delay)
-        # 来源 -> [连续失败次数, 锁定截止时间, 最后一次失败时间]
-        self._state: dict[str, list[float]] = {}
-
-    def locked_for(self, key: str) -> float:
-        """剩余锁定秒数；0 表示未锁定。"""
-        _failures, locked_until, _seen = self._state.get(key, [0.0, 0.0, 0.0])
-        remaining = locked_until - time.monotonic()
-        if remaining > 0:
-            return remaining
-        if locked_until:
-            self._state.pop(key, None)  # 锁已过期，计数归零
-        return 0.0
-
-    def record_failure(self, key: str) -> None:
-        failures, _locked_until, _seen = self._state.get(key, [0.0, 0.0, 0.0])
-        failures += 1
-        now = time.monotonic()
-        locked_until = 0.0
-        if failures >= self.max_failures:
-            locked_until = now + self.lockout
-            failures = 0.0  # 解锁后重新计数，避免一次手滑被永久惩罚
-        self._state[key] = [failures, locked_until, now]
-        self._prune()
-
-    def reset(self, key: str) -> None:
-        self._state.pop(key, None)
-
-    def _prune(self) -> None:
-        """回收过期与长期闲置的来源，避免按 IP 无限增长。
-
-        只清「锁定已过期」的条目是不够的：失败次数没到阈值、``locked_until``
-        一直是 0 的条目永远不会被回收，扫一遍 IP 段就能把字典撑大。
-        """
-        if len(self._state) <= 512:
-            return
-        now = time.monotonic()
-        idle_cutoff = now - max(self.lockout, 300.0)
-        for key, (_failures, until, seen) in list(self._state.items()):
-            if (until and until < now) or seen < idle_cutoff:
-                self._state.pop(key, None)
 
 
 def _read_storyboard_import(raw_path: str) -> list[dict[str, Any]]:
@@ -1386,16 +1336,22 @@ def create_app(ctx: AppContext) -> FastAPI:
             allowed_origins.add(_origin)
     suggested_origin = (bind_origin_list or [f"http://127.0.0.1:{ctx.port}"])[0]
 
-    # 局域网部署：可选的一层访问口令。设置后，未带口令的请求连首页都打不开，
-    # 避免“谁都能 GET / 就白拿会话 cookie”的问题。
-    shared_secret = os.environ.get("TELA_SHARED_SECRET", "").strip()
-    access_cookie = "tela_access"
-    access_digest = hashlib.sha256(shared_secret.encode("utf-8")).hexdigest() if shared_secret else ""
-    throttle = AccessThrottle(
-        max_failures=_env_number("TELA_ACCESS_MAX_FAILURES", ACCESS_MAX_FAILURES),
-        lockout=_env_number("TELA_ACCESS_LOCKOUT", ACCESS_LOCKOUT_SECONDS),
-        delay=_env_number("TELA_ACCESS_DELAY", ACCESS_FAILURE_DELAY),
+    # 局域网部署：一层访问口令。非回环绑定强制要求口令（没有就自动生成并
+    # 持久化），回环绑定默认不启用。判定细节都在 app/auth.py。
+    access_secret = (
+        ctx.access_secret
+        if ctx.access_secret is not None
+        else resolve_access_secret(bind_host=ctx.bind_host, store=ctx.secrets)
     )
+    gate = AccessGate(
+        secret=access_secret,
+        throttle=AccessThrottle(
+            max_failures=_env_number("TELA_ACCESS_MAX_FAILURES", ACCESS_MAX_FAILURES),
+            lockout=_env_number("TELA_ACCESS_LOCKOUT", ACCESS_LOCKOUT_SECONDS),
+            delay=_env_number("TELA_ACCESS_DELAY", ACCESS_FAILURE_DELAY),
+        ),
+    )
+    session = SessionAuth(ctx.token)
 
     @app.on_event("startup")
     async def _bind_event_loop() -> None:
@@ -1439,11 +1395,17 @@ def create_app(ctx: AppContext) -> FastAPI:
             return _apply_security_headers(Response(status_code=204), path)
 
         granted_by_query = False
-        if shared_secret:
+        gate_passed = False
+        # 回环来源在「局域网绑定」下不受口令门约束：能连到 127.0.0.1 的就是
+        # 这台机器，而它的操作者本来就能读到单实例文件里的会话令牌——口令门
+        # 是给局域网里别的设备设的。绑定回环时口令门照旧对所有来源生效
+        # （显式设了 TELA_SHARED_SECRET 就是要求本机也过一遍，与现状一致）。
+        local_trusted = is_loopback_request(request) and not is_loopback(ctx.bind_host)
+        if gate.enabled and not local_trusted:
             client_key = request.client.host if request.client else ""
             # 探活接口不参与锁定：它不校验口令，被同一个来源的失败尝试连坐会让
             # 外部监控误判「服务挂了」。
-            locked = throttle.locked_for(client_key) if path != "/api/health" else 0.0
+            locked = gate.throttle.locked_for(client_key) if path != "/api/health" else 0.0
             if locked > 0:
                 retry_after = str(int(locked) + 1)
                 return _apply_security_headers(
@@ -1464,19 +1426,16 @@ def create_app(ctx: AppContext) -> FastAPI:
             # 与其他客户端不一致的授权。脚本用 X-Tela-Access 头，浏览器用 cookie。
             given = "" if is_api else request.query_params.get("k", "")
             access_header = request.headers.get("x-tela-access", "") if is_api else ""
-            granted_by_query = bool(given) and hmac.compare_digest(
-                given.encode("utf-8"), shared_secret.encode("utf-8")
-            )
-            granted_by_header = bool(access_header) and hmac.compare_digest(
-                access_header.encode("utf-8"), shared_secret.encode("utf-8")
-            )
-            cookie_granted = request.cookies.get(access_cookie) == access_digest
-            if not (granted_by_query or granted_by_header or cookie_granted):
+            granted_by_query = gate.secret_matches(given)
+            granted_by_header = gate.secret_matches(access_header)
+            cookie_granted = gate.cookie_matches(request.cookies.get(ACCESS_COOKIE, ""))
+            gate_passed = granted_by_query or granted_by_header or cookie_granted
+            if not gate_passed:
                 # 只有真的递了口令才算一次尝试：空手打开页面不该计入失败。
                 if given or access_header:
-                    throttle.record_failure(client_key)
-                    if throttle.delay:
-                        await asyncio.sleep(throttle.delay)
+                    gate.throttle.record_failure(client_key)
+                    if gate.throttle.delay:
+                        await asyncio.sleep(gate.throttle.delay)
                 if is_api and path != "/api/health":
                     return _apply_security_headers(
                         JSONResponse(
@@ -1492,7 +1451,7 @@ def create_app(ctx: AppContext) -> FastAPI:
                 if not is_api:
                     return _apply_security_headers(
                         HTMLResponse(
-                            _access_page(
+                            access_page_html(
                                 request.headers.get("host", ""),
                                 request.headers.get("x-forwarded-proto", ""),
                             ),
@@ -1502,7 +1461,11 @@ def create_app(ctx: AppContext) -> FastAPI:
                         html=True,
                     )
             elif given or access_header:
-                throttle.reset(client_key)
+                gate.throttle.reset(client_key)
+        # 会话 cookie 只发给「本机」或「过了口令门」的请求：其余来源一旦拿到
+        # 会话凭据就等于拿到了整套 API（文件浏览、启动渲染、改设置）。
+        may_issue_session = is_loopback_request(request) or gate_passed
+        request.state.access_granted = gate_passed
 
         if origin and origin not in allowed_origins:
             if not (ctx.dev and origin.startswith("http://localhost:")):
@@ -1520,9 +1483,9 @@ def create_app(ctx: AppContext) -> FastAPI:
                 )
 
         if not ctx.dev and path.startswith("/api") and path != "/api/health":
-            cookie = request.cookies.get(COOKIE_NAME)
+            cookie = request.cookies.get(SESSION_COOKIE)
             header = request.headers.get("x-tela-token")
-            if cookie != ctx.token and header != ctx.token:
+            if not session.accepts(cookie, header or ""):
                 return _apply_security_headers(
                     JSONResponse(
                         _error_payload("AUTH_REQUIRED", "缺少会话凭证，请从应用内访问"),
@@ -1533,20 +1496,33 @@ def create_app(ctx: AppContext) -> FastAPI:
 
         response = await call_next(request)
 
-        if granted_by_query and shared_secret:
+        if granted_by_query and gate.enabled:
             # 首次带口令访问成功后立刻换成 cookie，并把地址栏里的 ?k= 去掉。
-            response.set_cookie(access_cookie, access_digest, httponly=True, samesite="lax", path="/")
+            response.set_cookie(
+                ACCESS_COOKIE, gate.cookie_value, httponly=True, samesite="lax", path="/"
+            )
             if path in {"/", "/index.html"}:
                 redirect = RedirectResponse(url="/", status_code=303)
-                redirect.set_cookie(access_cookie, access_digest, httponly=True, samesite="lax", path="/")
-                if not ctx.dev:
-                    redirect.set_cookie(COOKIE_NAME, ctx.token, httponly=True, samesite="strict", path="/")
+                redirect.set_cookie(
+                    ACCESS_COOKIE, gate.cookie_value, httponly=True, samesite="lax", path="/"
+                )
+                if not ctx.dev and may_issue_session:
+                    redirect.set_cookie(
+                        SESSION_COOKIE,
+                        session.cookie_value(),
+                        httponly=True,
+                        samesite="strict",
+                        path="/",
+                    )
                 return _apply_security_headers(redirect, path, html=True)
 
-        if not is_api or path in {"/", "/index.html"}:
+        if may_issue_session and (not is_api or path in {"/", "/index.html"}):
+            # cookie 里放的是会话令牌的派生值，不是令牌本身：令牌明文落盘在
+            # 单实例文件里，从 cookie 反推不出令牌；但 cookie 本身就是凭据，
+            # 泄露后果与泄露令牌等同。
             response.set_cookie(
-                COOKIE_NAME,
-                ctx.token,
+                SESSION_COOKIE,
+                session.cookie_value(),
                 httponly=True,
                 samesite="strict",
                 path="/",
@@ -1786,6 +1762,24 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def system_ports(port: int = 8765) -> dict[str, Any]:
         free = _port_free(port)
         return {"port": port, "free": free, "inUse": not free}
+
+    @app.get("/api/system/access")
+    async def system_access(request: Request) -> dict[str, Any]:
+        """绑定地址、局域网地址与访问口令。
+
+        口令只对「本机」或「过了口令门」的请求可见：远端未授权的客户端拿不到
+        这个端点（它和其它 ``/api/*`` 一样要会话凭据），过了门的人本来就知道口令。
+        """
+        granted = bool(getattr(request.state, "access_granted", False))
+        visible = is_loopback_request(request) or granted
+        return {
+            "bindHost": ctx.bind_host,
+            "loopback": is_loopback(ctx.bind_host),
+            "lanUrls": lan_urls(ctx.bind_host, ctx.port),
+            "secretRequired": gate.enabled,
+            "secretSet": bool(gate.secret),
+            "secret": gate.secret if visible else None,
+        }
 
     # ------------------------------------------------------------------
     # tela serve console
@@ -3781,124 +3775,6 @@ def _probe_path(raw: str) -> dict[str, Any]:
         "disk": disk,
         "name": path.name,
     }
-
-
-# 口令页是操作者被锁在门外时唯一能看到的页面，所以它自带样式：既不能依赖
-# web/dist 构建过，也不能依赖静态资源通过口令门（/assets/* 同样要过 guard）。
-# 但配色/圆角/字体沿用 web/src/styles.css 的设计令牌，布局里只引用同名变量，
-# 不写死颜色；tests/test_access_page.py 会比对这里的取值与 styles.css，
-# 两份调色板不可能悄悄漂移。
-_ACCESS_PAGE_TOKENS = {
-    "bg": "#0b0e14",
-    "surface-1": "#11151d",
-    "surface-2": "#161b24",
-    "border": "#2e3746",
-    "border-soft": "#232b37",
-    "text": "#e8edf5",
-    "text-soft": "#c3ccda",
-    "muted": "#9aa6b8",
-    "text-faint": "#6f7c90",
-    "accent": "#f0b45e",
-    "accent-dim": "rgba(240, 180, 94, 0.14)",
-    "accent-border": "rgba(240, 180, 94, 0.38)",
-    "radius-sm": "6px",
-    "radius": "9px",
-    "radius-lg": "12px",
-    "shadow-3": "0 18px 48px rgba(0, 0, 0, 0.5)",
-    "font-ui": (
-        '"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif'
-    ),
-    "font-display": (
-        '"Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif'
-    ),
-    "font-mono": (
-        '"Cascadia Code", "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace'
-    ),
-}
-
-# {{TOKENS}} / {{URL}} 由 _access_page() 填充，避免与 CSS 的大括号打架。
-_ACCESS_PAGE_HTML = """<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex">
-<title>Tela Desktop · 需要访问口令</title>
-<style>
-:root {
-  color-scheme: dark;
-{{TOKENS}}
-}
-*, *::before, *::after { box-sizing: border-box; }
-body {
-  margin: 0; min-height: 100vh; padding: 32px;
-  display: flex; align-items: center; justify-content: center;
-  background: var(--bg); color: var(--text);
-  font-family: var(--font-ui); font-size: 13px; line-height: 1.6;
-  -webkit-font-smoothing: antialiased;
-}
-main {
-  width: 100%; max-width: 560px; padding: 32px;
-  border: 1px solid var(--border); border-radius: var(--radius-lg);
-  background: var(--surface-1); box-shadow: var(--shadow-3);
-}
-.eyebrow {
-  display: inline-block; margin: 0 0 14px; padding: 3px 9px;
-  border: 1px solid var(--accent-border); border-radius: 999px;
-  background: var(--accent-dim); color: var(--accent);
-  font-size: 11px; letter-spacing: 0.06em;
-}
-h1 {
-  margin: 0 0 10px; font-family: var(--font-display);
-  font-size: 19px; font-weight: 600; letter-spacing: -0.01em;
-}
-p { margin: 0 0 16px; color: var(--muted); }
-p.lead { color: var(--text-soft); }
-ol { margin: 0; padding-left: 20px; color: var(--muted); }
-li { margin: 0 0 14px; }
-li:last-child { margin-bottom: 0; }
-li > span { display: block; margin-bottom: 8px; }
-code { font-family: var(--font-mono); font-size: 12px; }
-p code {
-  padding: 2px 6px; border: 1px solid var(--border-soft);
-  border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text);
-}
-pre {
-  margin: 0; padding: 12px 14px; overflow-x: auto;
-  border: 1px solid var(--border-soft); border-radius: var(--radius);
-  background: var(--surface-2);
-}
-pre code { color: var(--accent); }
-footer {
-  margin-top: 20px; padding-top: 14px;
-  border-top: 1px solid var(--border-soft);
-  color: var(--text-faint); font-size: 12px;
-}
-</style></head><body><main>
-<p class="eyebrow">局域网访问</p>
-<h1>需要访问口令</h1>
-<p class="lead">这个实例开启了访问口令（<code>TELA_SHARED_SECRET</code>），直接打开地址不会授权。</p>
-<ol>
-<li><span>用带口令的完整链接访问一次：</span><pre><code>{{URL}}</code></pre></li>
-<li>验证通过后会写入 <code>tela_access</code> cookie 并跳回干净地址，之后直接打开首页即可。</li>
-<li>口令不会留在地址栏历史里；换了浏览器或清了 cookie，需要重新走一次。</li>
-</ol>
-<footer>口令由部署者设置。忘记口令时，需重启实例并修改 <code>TELA_SHARED_SECRET</code>。</footer>
-</main></body></html>"""
-
-
-def _access_page(host_hint: str = "", scheme: str = "http") -> str:
-    """口令页；``host_hint`` / ``scheme`` 来自请求，只用来把示例地址写准。"""
-    host = (host_hint or "").strip()
-    # Host 头是请求方给的，写回页面前必须确认它长得像个地址：只允许字母、
-    # 数字、点、横线、方括号和冒号（IPv6 与 :port 都要过），并且转义。
-    if not host or len(host) > 80 or not re.fullmatch(r"[A-Za-z0-9.\-\[\]:]+", host):
-        host = "<主机>:<端口>"
-    # 挂在 HTTPS 反向代理后面时，示例写 http:// 会把人引到一个连不上的地址。
-    proto = (scheme or "").strip().lower()
-    if proto not in {"http", "https"}:
-        proto = "http"
-    url = html.escape(f"{proto}://{host}/?k=<口令>")
-    tokens = "\n".join(f"  --{name}: {value};" for name, value in _ACCESS_PAGE_TOKENS.items())
-    return _ACCESS_PAGE_HTML.replace("{{TOKENS}}", tokens).replace("{{URL}}", url)
 
 
 def _placeholder_html(dist: Path) -> str:
