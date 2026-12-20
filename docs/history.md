@@ -16,21 +16,23 @@
 
 ---
 
-## 0.14.0 极简生成（2026-12-20）
+## 0.14.0 极简生成（2026-12-21）
 
 > 需求：在「生成」下增加极简页，固定 checkpoint / LoRA / euler / 8 步 / SelfLift `5+3 / 2×`，
-> 只保留模式、素材、提示词、宽高比、分辨率（0.2–1.0 MP，步长 0.1，默认 0.5）和时长；
-> 「生成」提升为不可点击的一级分组，下含「极简生成」与「工作台」。
+> 只保留模式、素材、提示词、宽高比、分辨率（0.2–1.0 MP，步长 0.1，默认 0.5）、时长
+> （默认 5 秒）和音频模式；「生成」提升为不可点击的一级分组，下含「极简生成」与「工作台」。
 >
-> 实现：`app/minimal.py` + `GET /api/minimal/profile` 返回固定 Spec、六项依赖状态和模型根；
-> checkpoint 按 `diffusion_models/` 名称包含 `Singularity` 的第一个解析，LoRA 固定
-> `branch` / 1.0，Model 固定 `dit=int8`；四个模式复用现有 `MODE_META.inputs`，切换模式自动
-> 清空不兼容素材，页面每次打开重置。新增「必读」弹窗与音频 VAE 检查
-> （`vae/minimax_h3_audio_vae_fp32.safetensors`；全局规则 22 此前只查文本编码器与视频 VAE）。
-> `AssetSlots` 增加 cards 布局与 `defaultSizeExpr="max"`，`PromptEditor` 增加
-> `showNegative` / `showMeta`；旧 `#/generate` 兼容到 `#/generate/workbench`。
+> 实现：`app/minimal.py` + `GET /api/minimal/profile` 返回固定 Spec、七项依赖状态和模型根；
+> checkpoint 按 `diffusion_models/` 名称包含 `Singularity` 的第一个解析；LoRA 按模式切换
+> （全能参考用 Ref2VA 版，其他模式用 FL2VA 版），均 `branch` / 1.0；Model 固定 `dit=int8`；
+> 四个模式复用现有 `MODE_META.inputs`，切换模式自动清空不兼容素材，页面每次打开重置。
+> 新增「必读」弹窗与音频 VAE 检查（`vae/minimax_h3_audio_vae_fp32.safetensors`；全局规则 22
+> 此前只查文本编码器与视频 VAE）。`AssetSlots` 增加 cards 布局与 `defaultSizeExpr="max"`，
+> `PromptEditor` 增加 `showNegative` / `showMeta`；旧 `#/generate` 兼容到 `#/generate/workbench`。
+> **进度修复**：SelfLift 两段式首段 `n/5` 与第二段本地计数归一化到全局 `n/8`，不再出现
+> `5/5` 与 `5/8` 交替（`app/jobprobe.py` 的 `normalize_selflift_progress`）。
 >
-> 验证：`pytest` 1242 passed；`tsc --noEmit` 通过；Vite 生产构建通过；`build.ps1 -SkipWeb`
+> 验证：`pytest` 1247 passed；`tsc --noEmit` 通过；Vite 生产构建通过；`build.ps1 -SkipWeb`
 > 通过冒烟并生成 `0.14.0` 安装包。**未真机验证**：`:max` 是否被 tela 接受（不支持则改
 > `:match`）、带 `latent_upscale_models/` 前缀的 latent token 解析、真实 8 步出片质量与显存。
 
