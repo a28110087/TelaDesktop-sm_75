@@ -32,7 +32,7 @@ export function LanAccessCard() {
     <Card>
       <CardHeader
         title="局域网访问"
-        subtitle="本地 API 的绑定地址与访问口令"
+        subtitle="别的设备打开这套界面要用的地址与访问口令"
         icon={<Globe2 size={18} />}
         actions={
           <Button
@@ -78,7 +78,7 @@ export function LanAccessCard() {
                   <Badge tone="danger">未设置</Badge>
                 )
               ) : (
-                <Badge tone="neutral">无需口令</Badge>
+                <Badge tone="neutral">无需口令（仅本机）</Badge>
               )}
             </KeyValue>
 
@@ -113,7 +113,7 @@ export function LanAccessCard() {
                   </div>
                 ) : (
                   <span className="field-hint">
-                    口令已设置，但当前会话看不到它（远程且未通过口令校验）。在本机访问时会显示完整口令。
+                    当前这个会话看不到口令（远程且未通过口令校验）。在本机打开时会显示完整口令。
                   </span>
                 )}
               </div>
@@ -123,8 +123,10 @@ export function LanAccessCard() {
       </CardBody>
       <CardFooter>
         <span className="muted small">
-          <ShieldCheck size={12} /> 局域网访问必须带口令：远程打开时在地址后加 <span className="mono">?k=口令</span>，
-          或在启动前设置环境变量 <span className="mono">TELA_SHARED_SECRET</span>。
+          <ShieldCheck size={12} /> 非回环绑定时别的设备必须带访问口令才能进来：没设{" "}
+          <span className="mono">TELA_SHARED_SECRET</span> 时应用会自动生成一个并存进{" "}
+          <span className="mono">config/secrets.json</span>（下次启动还是同一个）；那些设备第一次打开时在地址后加{" "}
+          <span className="mono">?k=口令</span> 换成 cookie 即可。
         </span>
       </CardFooter>
     </Card>

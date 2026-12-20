@@ -75,6 +75,8 @@
 app/                     Python 后端
   main.py                入口：参数、单实例、启动 uvicorn、WebView2 窗口
   server.py              FastAPI 工厂、鉴权中间件、REST、SSE、SPA、诊断 zip
+  auth.py                本地 API 凭据：会话派生值（SessionAuth）、局域网口令门（AccessGate）、
+                         猜错限流（AccessThrottle）、口令页 HTML、口令来源解析（resolve_access_secret）
   spec.py                Spec 模式元数据、默认值、归一化与自动吸附
   models.py              模型根扫描、角色分组、精度推断、缺失文件检测
   manifest.py            下载清单（resources/models/manifest.json）解析、resolve URL、推荐包
@@ -113,7 +115,8 @@ app/                     Python 后端
   prompts.py             提示词助手单飞编排（云端/本地、修复、SSE；dub / inpaint 走独立分支）
   assetvision.py         参考素材理解：格式适配（图片转码 / 视频抽帧 / 音频元数据）、提示词与缓存
   promptlib.py           提示词库：config/prompts/<id>.json 用户片段 + 代码内只读模板
-  secrets.py             config/secrets.json（API Key，不进入设置/诊断）
+  secrets.py             config/secrets.json（LLM API Key + 局域网访问口令 lanAccessSecret；两者都不进
+                         /api/settings，但访问口令在非回环绑定时会被写进 app 日志，随诊断包日志一起外发）
   jobprobe.py            进度行解析（step/frame/百分比），解析不到就返回 None
   diagnose.py            退出码 / 日志特征 → 中文诊断
   engine.py              引擎发现/下载/校验/解压/落位/激活/回滚/删除/doctor
@@ -145,12 +148,14 @@ web/                     React + TypeScript 前端
   src/components/refmod/  RefModV05Dialogs（批量创建 / 导入外部 RefMod）
   src/components/storyboard/  ShotCard、ShotList、Timeline、StoryboardBar、ModelCard、AudioCard
   src/components/library/ 作品卡片、媒体预览（图片/视频/回退提示）
+  src/components/LanAccessCard.tsx 局域网访问卡片（绑定地址 / LAN 地址 / 访问口令；向导与设置页共用）
   src/components/        AppShell、Sidebar、TopBar、Toaster、AppUpdateDialog（客户端更新弹窗/关于卡片）、设置分区
   src/components/workbench/  模式选择器、素材槽、提示词编辑器、参数面板、IssueList、命令预览、草稿条
   src/components/workbench/BatchModal.tsx  批量弹窗：矩阵 / 命名 / 失败策略三个标签
   src/components/workbench/PresetMenu.tsx  工作台「配方」菜单：保存当前参数、加载 / 删除配方
   src/components/queue/  JobList、JobDetail、LogPanel（日志/诊断/产物/命令）
   src/lib/api.ts         fetch 封装与 ApiError
+  src/lib/access.ts      鉴权错误码集合、auth gate store、useAccessInfo（绑定地址 / LAN 地址 / 访问口令）
   src/lib/queries.ts     TanStack Query hooks（含 useJobs / useJob / useJobLogs）
   src/lib/spec.ts        Spec 路径读写、六段式解析/序列化、帧数与尺寸吸附镜像
   src/lib/mask.ts        局部重绘蒙版：画布坐标 ↔ 蒙版像素、蒙版编码与上传、前后对比工具
@@ -266,6 +271,25 @@ pnpm build
   `--no-window` / `--browser` 搭配：窗口模式始终加载 `http://127.0.0.1:<port>/`，在那里绑定
   内网地址会被拒绝（退出码 2）。不要让窗口模式静默地对外开放端口。
 - 除 `/api/health` 外，`/api` 请求必须经过 `tela_session` HttpOnly Cookie 或 `X-Tela-Token` 校验。
+  两者是同一份凭据的两种形式（cookie 装派生值、头装原始令牌），比较走 `hmac.compare_digest`；
+  失败一律返回 `403 AUTH_REQUIRED`，不要告诉调用方是哪一部分错了。
+- **cookie 装派生值 ≠ cookie 不值钱**：`tela_session` 装的是 `HMAC(会话令牌, "tela-session")`
+  （令牌明文在单实例文件里），所以「从 cookie 反推令牌」不成立；但 **cookie 本身就是凭据**，
+  拿到它就能以该会话的身份调用整套 API（改路径、删引擎、触发渲染、下载模型）——写文档、
+  写提示时不要写成「cookie 泄露无所谓」。`tela_access` 装的是 `HMAC(进程内随机密钥, "tela-access")`，
+  与口令无关：截获推不出口令，进程重启后失效。
+- 会话 cookie 只随「来源是回环」或「该请求过了口令门」的响应下发
+  （`app/server.py` 的 `may_issue_session`），远端 `GET /assets/*` 拿不到会话凭据。
+  不要为了「方便」把这条放宽。
+- **非回环绑定强制访问口令**（`app/auth.py` 的 `resolve_access_secret()`），来源按优先级：
+  `TELA_SHARED_SECRET` → `SecretStore.lanAccessSecret`（`config/secrets.json`）→ 自动生成并持久化。
+  回环绑定且没设 `TELA_SHARED_SECRET` 时口令门不启用；显式设了则回环也要过门。
+- **口令门不拦本机回环来源**（仅非回环绑定时，`app/server.py` 的 `local_trusted`）：
+  能连到 `127.0.0.1` 的就是这台机器，它的操作者本来就能读到单实例文件里的会话令牌。
+  口令门是给局域网里**别的设备**设的。写文档时要把这句写清楚，别写成「本机也要输口令」。
+- 三个错误码的 HTTP 状态：`ACCESS_DENIED` → 401、`ACCESS_LOCKED` → 429（在
+  `app/server.py` 的 `_status_for()` 里）；`AUTH_REQUIRED` 是 `guard` 里直接写的 403，
+  `_status_for()` 里没有这一条——改状态码时两处都要看。
 - `Origin` 只允许当前端口；开发模式额外允许 `http://localhost:*`。局域网模式下绑定地址自身的
   origin 由 `netutil.bind_origins()` 自动加入，其余来源必须显式登记在 `TELA_ALLOW_ORIGINS`
   （fail-closed）。不要改成「`Origin` 与 `Host` 相等就放行」——DNS rebinding 就是这么绕过去的；
@@ -282,6 +306,8 @@ pnpm build
   `X-Tela-Access` 头，别让口令进 URL、访问日志和 `Referer`。
 - 口令猜错必须有限速（`AccessThrottle` 的失败计数 + 固定延迟），不要只留一个 `compare_digest`。
 - 不要把会话 token 写进日志、诊断包或前端错误信息；诊断包通过 `_redact()` 脱敏。
+  **例外**：局域网访问口令是故意写进日志、标准输出和单实例文件的（`app/main.py`）——
+  非回环绑定下操作者必须能在控制台看到它；会话 token 不受这条例外。
 - 新增 API 时保持同源 SPA + Cookie 模型，不要另起端口或嵌入式 HTTP 服务。
 - 新增 HTML 页面时注意 CSP；当前只允许 `self`、`data:`、`blob:` 等有限来源。
 
