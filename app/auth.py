@@ -34,7 +34,7 @@ import os
 import re
 import secrets as _secrets
 import time
-from typing import Any
+from typing import Any, TypedDict
 
 from .netutil import LOOPBACK_HOSTS, is_loopback, is_wildcard, lan_addresses
 from .secrets import ENV_ACCESS_SECRET, SecretStore
@@ -234,6 +234,168 @@ def lan_urls(bind_host: str, port: int) -> list[str]:
     if is_wildcard(host):
         return [f"http://{ip}:{port}/" for ip in lan_addresses()]
     return [f"http://{host}:{port}/"]
+
+
+# --------------------------------------------------------------------------
+# 访问状态契约
+#
+# 「这台实例现在能被谁访问」只有一处定义：端点只负责序列化，前端（向导与
+# 设置页）消费的是同一份形状。字段分两半：
+#
+# * AccessSummary —— 不含口令明文，可以放进 /api/bootstrap；
+# * AccessState   —— 完整的形状，多一个 ``secret``。
+#
+# 形状变了一定要同步 docs/api.md。
+# --------------------------------------------------------------------------
+
+# 口令的来源标签：口令是部署者自己设的，还是应用替他生成并留在本地的，
+# 决定界面该怎么解释它（env 的口令每次启动都要重新设，store 的会留下来）。
+ACCESS_SECRET_SOURCE_NONE = "none"
+ACCESS_SECRET_SOURCE_ENV = "env"
+ACCESS_SECRET_SOURCE_STORE = "store"
+ACCESS_SECRET_SOURCE_MANUAL = "manual"
+
+
+class AccessSummary(TypedDict):
+    """访问状态里不含口令明文的那部分。
+
+    可以安全地放进 ``/api/bootstrap``：里面没有任何凭据。
+    """
+
+    bindHost: str
+    port: int
+    loopback: bool
+    wildcard: bool
+    lanUrls: list[str]
+    localUrl: str
+    secretRequired: bool
+    secretSet: bool
+    secretMandatory: bool
+    secretSource: str
+    secretVisible: bool
+
+
+class AccessState(AccessSummary):
+    """访问状态的完整形状（``GET /api/system/access``）。"""
+
+    secret: str | None
+
+
+def access_secret_source(
+    *,
+    secret: str = "",
+    store: SecretStore | None = None,
+) -> str:
+    """当前生效的口令来自哪里（无副作用，不生成也不落盘）。
+
+    * ``env``：环境变量 ``TELA_SHARED_SECRET``；
+    * ``store``：``config/secrets.json`` 里持久化的 ``lanAccessSecret``
+      （非回环绑定首次启动时自动生成的那一份也属于此类——它同样被持久化）；
+    * ``manual``：既不来自环境变量也不来自本地持久化（启动时显式注入）；
+    * ``none``：没有生效的口令。
+    """
+    effective = (secret or "").strip()
+    if not effective:
+        return ACCESS_SECRET_SOURCE_NONE
+    env = (os.environ.get(ENV_ACCESS_SECRET, "") or "").strip()
+    if env and hmac.compare_digest(env, effective):
+        return ACCESS_SECRET_SOURCE_ENV
+    stored = store.lan_access_secret() if store is not None else ""
+    if stored and hmac.compare_digest(stored, effective):
+        return ACCESS_SECRET_SOURCE_STORE
+    return ACCESS_SECRET_SOURCE_MANUAL
+
+
+def _local_url(host: str, port: int, loopback: bool) -> str:
+    """本机自己能打开的地址。
+
+    绑到某个具体网卡地址时 127.0.0.1 并不在监听范围内，所以那种绑定没有
+    「本机专属」地址——局域网地址列表里那一条本机同样能开。
+    """
+    if not port or (not loopback and not is_wildcard(host)):
+        return ""
+    return f"http://127.0.0.1:{port}/"
+
+
+def _access_fields(
+    *,
+    bind_host: str,
+    port: int,
+    gate: AccessGate,
+    store: SecretStore | None,
+    secret_visible: bool,
+) -> tuple[AccessSummary, str | None]:
+    host = (bind_host or "").strip()
+    port_value = int(port or 0)
+    secret = (gate.secret or "").strip()
+    loopback = is_loopback(host)
+    summary: AccessSummary = {
+        "bindHost": host,
+        "port": port_value,
+        "loopback": loopback,
+        "wildcard": is_wildcard(host),
+        "lanUrls": lan_urls(host, port_value),
+        "localUrl": _local_url(host, port_value, loopback),
+        # 口令门是否真的开着（调用方必须出示口令才能过）。
+        "secretRequired": bool(gate.enabled),
+        # 有没有配置口令。
+        "secretSet": bool(secret),
+        # 这个绑定下口令是不是强制的：非回环绑定没有口令就等于把整套 API
+        # 敞开给局域网，所以应用会强制要求（缺失时自动生成并持久化）。
+        # 本机来源不受这道门约束（见 server.py 的 guard 中间件）。
+        "secretMandatory": not loopback,
+        "secretSource": access_secret_source(secret=secret, store=store),
+        # 「有没有权限看到口令明文」，与口令是否已设置无关——两件事分开，
+        # 前端才不用靠猜。
+        "secretVisible": bool(secret_visible),
+    }
+    return summary, (secret if (secret_visible and secret) else None)
+
+
+def access_state(
+    *,
+    bind_host: str,
+    port: int,
+    gate: AccessGate,
+    store: SecretStore | None = None,
+    secret_visible: bool = False,
+) -> AccessState:
+    """这台实例当前的访问状态。
+
+    ``secret_visible`` 由调用方判定（请求来源是不是本机、是不是过了口令门）：
+    口令明文只对这两类调用方可见，其余一律是 ``None``。
+    """
+    summary, secret = _access_fields(
+        bind_host=bind_host,
+        port=port,
+        gate=gate,
+        store=store,
+        secret_visible=secret_visible,
+    )
+    return {**summary, "secret": secret}
+
+
+def access_summary(
+    *,
+    bind_host: str,
+    port: int,
+    gate: AccessGate,
+    store: SecretStore | None = None,
+    secret_visible: bool = False,
+) -> AccessSummary:
+    """访问状态里不含口令明文的那部分（bootstrap 用）。
+
+    这里**永远**不含 ``secret``：bootstrap 是首屏聚合，口令明文只走
+    ``GET /api/system/access``。
+    """
+    summary, _secret = _access_fields(
+        bind_host=bind_host,
+        port=port,
+        gate=gate,
+        store=store,
+        secret_visible=secret_visible,
+    )
+    return summary
 
 
 # 口令页是操作者被锁在门外时唯一能看到的页面，所以它自带样式：既不能依赖
