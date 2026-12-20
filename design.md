@@ -1329,7 +1329,7 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 - 状态永远"颜色 + 图标 + 文案"三重编码，不单靠颜色。
 - 大面积背景不使用高饱和色；日志中的错误行用左侧 2px 竖线 + 文本色，而非整行红底。
 - 渐变仅用于预览空态与引导页（`linear-gradient(180deg, #0B0E14, #11151D)`），工作区保持纯色以防干扰内容判断。
-- 浅色主题为 P2：以语义令牌映射，不在组件内写死颜色；浅色下 `--accent` 改为 `#9A5B00` 以满足对比度，`--focus` 改为 `#1D4ED8`。
+- **浅色主题「晨曦」已实现**：暖纸底 `#F3EFE6` / 面板 `#FFFDF8` / 深墨文字 `#1E232B`；以 `html[data-theme="light"]` 覆盖语义令牌，组件不写死颜色。浅色下 `--accent` 为 `#955700`、`--accent-strong` 为 `#743F00`、`--focus` 为 `#1D4ED8`，控件边界 `#857D6F`；正文 / 次要文本在全部浅色表面上均 ≥4.5:1，控件边界 3.7:1。深色「夜幕」保持原电影感配色。
 
 #### 7.2.2 字体与字号
 
@@ -1634,7 +1634,7 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 | 通用 | 语言（仅简体中文，英文 P2）、启动页（总览 / 上次）、启动时检查引擎更新、渲染期间阻止休眠、重跑向导、快捷键表 |
 | 路径 | 模型根、ComfyUI（只读复用）、缓存、输出、**网络代理**（`download.proxy`）、生效环境变量表、默认与检测 |
 | 引擎（核心） | 当前版本卡、备份卡、检查更新、更新面板、版本切换、回滚、导入 zip、校验、磁盘占用与可用空间、保留引擎包 |
-| 外观 | 主题（只有深色，浅色标 P2）、日志字号（11–14）、减弱动效开关、调色板与对比度展示 |
+| 外观 | 主题（深色「夜幕」/ 浅色「晨曦」双卡片即时切换，顶栏另有快捷按钮）、日志字号（11–14）、减弱动效开关、当前主题的调色板与对比度展示 |
 | 诊断 | 一键体检、doctor 原始输出（折叠）、导出诊断包、打开日志目录、复制支持信息 |
 | 关于 | 版本、上游链接、第三方许可、无遥测声明 |
 
@@ -1765,7 +1765,7 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 | 服务端实体 | TanStack Query | `lib/queries.ts`；`useBootstrap` / `useSettings` / `useJobs` / `useJob` / `useJobLogs` / `useValidation` / `useCommandPreview` 等 |
 | 实时事件 | Zustand `liveStore` | `useServerEvents()` 把 SSE 映射到 store 与 Query 失效；`job.progress` 用 `setQueryData` 局部 patch，不整树刷新 |
 | 工作台 Spec | Zustand `workbenchStore` | **草稿不放 localStorage**，而是 1.2s 防抖 `PUT /api/specs/<id>`（后端 `config/specs/<id>.json`）；`ui.startPage="last"` 才用 localStorage 记页面 hash |
-| UI 状态 | Zustand `uiStore`（`persist`，key `tela-ui`，version 1） | 侧边栏折叠、`reduceMotion`、日志字号、向导是否已关闭。**未持久化**：面板宽度、抽屉高度、主题（主题只有深色） |
+| UI 状态 | Zustand `uiStore`（`persist`，key `tela-ui`，version 1） | 侧边栏折叠、`reduceMotion`、日志字号、向导是否已关闭；主题状态由 `lib/theme.ts` 管理，`ui.theme` 写入设置、`tela-theme` 仅作首屏缓存。**未持久化**：面板宽度、抽屉高度 |
 | 表单校验 | 派生状态 | 防抖 **250ms** 后才打 `/api/validate`；不进入全局 store |
 | 选中项 | 路由参数 | 作品用 `#/library/<id>`，任务用 `#/queue/<jobId>`，可深链（不是 `?id=` 查询串） |
 

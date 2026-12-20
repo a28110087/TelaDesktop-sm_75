@@ -1,12 +1,17 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { applyTheme, cacheTheme, readCachedTheme, type Theme } from "../lib/theme";
 
 interface UiState {
+  theme: Theme;
+  themeSaving: boolean;
   sidebarCollapsed: boolean;
   reduceMotion: boolean;
   logFontSize: number;
   wizardDismissed: boolean;
   logPaused: boolean;
+  setTheme: (value: Theme) => void;
+  setThemeSaving: (value: boolean) => void;
   toggleSidebar: () => void;
   setSidebarCollapsed: (value: boolean) => void;
   setReduceMotion: (value: boolean) => void;
@@ -19,11 +24,21 @@ interface UiState {
 export const useUiStore = create<UiState>()(
   persist(
     (set) => ({
+      // Theme lives in its own cache key (read by theme-init.js) and in
+      // settings.json; it is deliberately not duplicated inside "tela-ui".
+      theme: readCachedTheme(),
+      themeSaving: false,
       sidebarCollapsed: false,
       reduceMotion: false,
       logFontSize: 12,
       wizardDismissed: false,
       logPaused: false,
+      setTheme: (value) => {
+        cacheTheme(value);
+        applyTheme(value);
+        set({ theme: value });
+      },
+      setThemeSaving: (value) => set({ themeSaving: value }),
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
       setSidebarCollapsed: (value) => set({ sidebarCollapsed: value }),
       setReduceMotion: (value) => set({ reduceMotion: value }),

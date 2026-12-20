@@ -4,6 +4,7 @@ import { api, ApiError } from "./lib/api";
 import { useBootstrap } from "./lib/queries";
 import type { AppUpdateEnvelope } from "./lib/types";
 import { NUMBERED_PAGES, NUMBERED_PAGE_MAX, lastPageHash, rememberLastPage, useRoute, settingsHash } from "./lib/router";
+import { applyTheme, normalizeTheme } from "./lib/theme";
 import { useServerEvents } from "./lib/useEvents";
 import { useUiStore } from "./stores/ui";
 import { toast } from "./stores/toasts";
@@ -34,8 +35,23 @@ export default function App() {
   const reduceMotion = useUiStore((state) => state.reduceMotion);
   const wizardDismissed = useUiStore((state) => state.wizardDismissed);
   const dismissWizard = useUiStore((state) => state.dismissWizard);
+  const theme = useUiStore((state) => state.theme);
+  const setTheme = useUiStore((state) => state.setTheme);
   const { route, navigate } = useRoute();
   useServerEvents();
+
+  // The server's ui.theme is canonical. The local cache only prevents a
+  // first-paint flash; once bootstrap arrives, reconcile the two.
+  const serverTheme = bootstrapQuery.data
+    ? normalizeTheme(bootstrapQuery.data.settings.settings.ui.theme)
+    : null;
+  useEffect(() => {
+    if (serverTheme && useUiStore.getState().theme !== serverTheme) setTheme(serverTheme);
+  }, [serverTheme, setTheme]);
+
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
 
   // "上次打开的页面" is only restored once per launch, and only when the window
   // opened without an explicit hash. The hash is recorded on navigation, so the

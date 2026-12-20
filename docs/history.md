@@ -16,6 +16,37 @@
 
 ---
 
+## 0.13.2 浅色皮肤「晨曦」与换肤（2026-12-20，同版本重打包）
+
+> 需求：设计一套浅色皮肤并交付换肤功能，版本号保持不变。
+>
+> 设计：浅色为暖纸底 `#F3EFE6` + 面板 `#FFFDF8` + 深墨文字 `#1E232B`，强调色由琥珀
+> `#F0B45E` 加深为 `#955700`，焦点环改 `#1D4ED8`；正文 15.5:1、次要 6.2:1、控件边界 3.7:1，
+> 全部 ≥4.5:1（控件 3:1）。深色「夜幕」保持原电影感配色，两套皮肤只差一组语义令牌。
+>
+> 实现：`web/src/styles.css` 抽出约 50 个语义令牌（`--input-bg` / `--border-control` /
+> `--panel-bg` / `--scrim` / `--tooltip-*` / `--media-*` / `--toast-bg` / `--topbar-bg` 等），
+> 组件里散落的 99 处深色硬编码颜色改为引用令牌；`html[data-theme="light"]` 只覆盖令牌值。
+> `web/src/lib/theme.ts` 负责主题表、`normalizeTheme`、`applyTheme` 与 `tela-theme` 缓存；
+> `web/src/lib/useTheme.ts` 提供唯一的切换入口（即时改 DOM、后台 `PUT /api/settings`、
+> 共享 `themeSaving` 防并发、失败回滚并 toast）；`stores/ui.ts` 加 `theme` / `themeSaving`。
+> `web/public/theme-init.js` 在 `<head>` 里先设 `data-theme`，避免浅色用户看到深色闪屏；
+> `App.tsx` 在 bootstrap 到达后以服务端 `ui.theme` 为准回填。设置 → 外观改为双卡片预览
+> 选择器（含选中勾与「立即生效 / 正在保存」提示），顶栏加太阳 / 月亮快捷按钮。
+>
+> 坑：① 主题令牌是**两处**消费方——`tests/test_access_page.py` 会断言 401 口令页的
+> `--text-faint` 与 `styles.css` 一致，改深色令牌必须同步 `app/access_page.py`；
+> ② `pnpm build` 在 DSH 沙箱内仍会 `spawn EPERM`（esbuild/Vite 要 spawn 并捕获管道），
+> 需完整权限环境；③ 本机跑 `build.ps1` 仍要绕过脚本执行拦截（`.tmp/build-body.ps1` 生成物）。
+>
+> 验证：`tsc --noEmit` 通过；`pnpm build` 通过（`index-D7NzC8cU.js` 828,381 字节 /
+> `index-D1VIJhqZ.css` 106,753 字节）；`pytest` **1234 passed**；无头 Chrome（CDP）实拍
+> 设置页与总览，深浅双向切换时 `data-theme` / `color-scheme` / `body` 背景与
+> `/api/settings.ui.theme` 同步；打包后 exe（`dist\TelaDesktop`）headless 实测
+> `/theme-init.js`、`/assets/index-D1VIJhqZ.css` 均 200，`_internal\web\dist` 含 `theme-init.js`。
+
+---
+
 ## 0.13.2 采样预览卡顿恢复（2026-12-19）
 
 > 现象：运行中的采样预览动画偶尔会因为卡顿只显示静帧，之后无法恢复。

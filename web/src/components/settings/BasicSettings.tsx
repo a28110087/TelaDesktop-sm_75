@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import clsx from "clsx";
 import {
   Accessibility,
   BadgeInfo,
+  Check,
   Download,
   ExternalLink,
   FileText,
@@ -17,7 +19,9 @@ import {
 import type { ReactNode } from "react";
 import { api, ApiError } from "../../lib/api";
 import { useDownloads } from "../../lib/queries";
+import { THEME_OPTIONS, THEME_PALETTES } from "../../lib/theme";
 import type { Bootstrap } from "../../lib/types";
+import { useTheme } from "../../lib/useTheme";
 import { useUiStore } from "../../stores/ui";
 import { toast } from "../../stores/toasts";
 import {
@@ -348,6 +352,8 @@ export function AppearanceSettings() {
   const setLogFontSize = useUiStore((state) => state.setLogFontSize);
   const collapsed = useUiStore((state) => state.sidebarCollapsed);
   const setCollapsed = useUiStore((state) => state.setSidebarCollapsed);
+  const { theme, setTheme, saving: themeSaving } = useTheme();
+  const palette = THEME_PALETTES[theme];
 
   return (
     <div className="settings-section">
@@ -355,14 +361,53 @@ export function AppearanceSettings() {
         <Card>
           <CardHeader title="显示" subtitle="界面偏好保存在本机" icon={<Palette size={18} />} />
           <CardBody>
-            <div className="form-grid-2">
-              <label className="field">
+            <div className="form-block theme-block">
+              <div className="field-head">
                 <span className="field-label">主题</span>
-                <Select value="dark" disabled>
-                  <option value="dark">深色（电影感工作台）</option>
-                </Select>
-                <span className="field-hint">浅色主题在 P2 提供，语义令牌已就绪。</span>
-              </label>
+                <span className="field-hint">{themeSaving ? "正在保存…" : "立即生效"}</span>
+              </div>
+              <div className="theme-picker" role="group" aria-label="主题">
+                {THEME_OPTIONS.map((option) => {
+                  const active = theme === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      className={clsx("theme-option", active && "is-active")}
+                      aria-pressed={active}
+                      disabled={themeSaving}
+                      onClick={() => setTheme(option.id)}
+                    >
+                      <span className={`theme-preview is-${option.id}`} aria-hidden="true">
+                        <span className="theme-preview-sidebar">
+                          <span />
+                          <span />
+                          <span />
+                          <span />
+                        </span>
+                        <span className="theme-preview-main">
+                          <span className="theme-preview-bar" />
+                          <span className="theme-preview-card" />
+                          <span className="theme-preview-card is-short" />
+                        </span>
+                      </span>
+                      <span className="theme-option-copy">
+                        <span className="theme-option-name">
+                          {option.subtitle}
+                          {active && <Check size={14} className="theme-option-check" aria-hidden="true" />}
+                        </span>
+                        <span className="theme-option-desc">{option.description}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="field-hint">
+                切换后立即生效并写入本机设置；顶栏的太阳 / 月亮按钮可快速切换。浅色使用暖纸底与深墨文字，强调色加深以保证对比度。
+              </span>
+            </div>
+
+            <div className="form-grid-2">
               <label className="field">
                 <span className="field-label">日志字号</span>
                 <div className="segmented">
@@ -412,21 +457,24 @@ export function AppearanceSettings() {
         </Card>
 
         <Card>
-          <CardHeader title="调色板" subtitle="深色主题令牌与实测对比度" icon={<Type size={18} />} />
+          <CardHeader
+            title="调色板"
+            subtitle={`${theme === "light" ? "浅色" : "深色"}主题令牌与实测对比度`}
+            icon={<Type size={18} />}
+          />
           <CardBody>
             <div className="token-swatches">
-              <TokenSwatch color="#0B0E14" name="bg" label="应用底色" dark />
-              <TokenSwatch color="#11151D" name="surface-1" label="面板" dark />
-              <TokenSwatch color="#161B24" name="surface-2" label="卡片" dark />
-              <TokenSwatch color="#F0B45E" name="accent" label="主操作" />
-              <TokenSwatch color="#3FB950" name="success" label="成功" />
-              <TokenSwatch color="#F85149" name="danger" label="错误" />
-              <TokenSwatch color="#7FA6FF" name="focus" label="焦点" />
-              <TokenSwatch color="#9AA6B8" name="muted" label="次要文本" />
+              {palette.map((entry) => (
+                <TokenSwatch key={entry.token} token={entry.token} label={entry.label} value={entry.value} />
+              ))}
             </div>
           </CardBody>
           <CardFooter>
-            <span className="muted small">正文 16.4:1 · 次要 7.8:1 · 控件边界 3.1:1 · 焦点 8.1:1（WCAG AA/AAA）</span>
+            <span className="muted small">
+              {theme === "light"
+                ? "正文 15.5:1 · 次要 6.2:1 · 控件边界 3.7:1 · 焦点 6.6:1（WCAG AA/AAA）"
+                : "正文 16.4:1 · 次要 7.8:1 · 控件边界 3.1:1 · 焦点 8.1:1（WCAG AA/AAA）"}
+            </span>
           </CardFooter>
         </Card>
       </div>
@@ -453,13 +501,13 @@ export function AppearanceSettings() {
   );
 }
 
-function TokenSwatch({ color, name, label, dark = false }: { color: string; name: string; label: string; dark?: boolean }) {
+function TokenSwatch({ token, label, value }: { token: string; label: string; value: string }) {
   return (
     <div className="token-swatch">
-      <span className="token-color" style={{ background: color, border: dark ? "1px solid var(--border)" : undefined }} />
-      <span className="token-name mono">{name}</span>
+      <span className="token-color" style={{ background: `var(--${token})`, border: "1px solid var(--border)" }} />
+      <span className="token-name mono">{token}</span>
       <span className="token-label">{label}</span>
-      <span className="token-value mono">{color}</span>
+      <span className="token-value mono">{value}</span>
     </div>
   );
 }
