@@ -365,6 +365,8 @@ export interface Bootstrap {
     models?: DoctorModels;
   };
   firstRun: boolean;
+  /** LAN access summary — never carries the secret plaintext. */
+  access: AccessSummary;
   features: Record<string, boolean>;
 }
 
@@ -549,17 +551,46 @@ export interface ProbeResult {
 export interface AccessInfo {
   /** Bound host of the local API (`127.0.0.1` for the default loopback bind). */
   bindHost: string;
+  /** Port the local API listens on. */
+  port: number;
   /** True when the API is only reachable from this machine. */
   loopback: boolean;
+  /** True when bound to `0.0.0.0` (every interface). */
+  wildcard: boolean;
   /** Reachable LAN URLs; empty for a loopback bind. */
   lanUrls: string[];
+  /** URL reachable from this machine; empty when bound to a specific interface. */
+  localUrl: string;
   /** True when a LAN access secret is enforced. */
   secretRequired: boolean;
   /** True when a secret is configured (env var or persisted secret store). */
   secretSet: boolean;
+  /** True when the bind makes a secret mandatory (any non-loopback bind). */
+  secretMandatory: boolean;
+  /** Where the effective secret comes from. */
+  secretSource: AccessSecretSource;
+  /** True when this caller may see the secret plaintext. */
+  secretVisible: boolean;
   /** The access secret itself, or `null` when this caller may not see it. */
   secret: string | null;
 }
+
+/**
+ * Where the effective LAN access secret comes from.
+ *
+ * - `env`: `TELA_SHARED_SECRET`
+ * - `store`: persisted `lanAccessSecret` in `config/secrets.json`
+ *   (the one auto-generated on first non-loopback start counts as this too)
+ * - `manual`: injected at startup, neither env nor persisted
+ * - `none`: no secret in effect
+ */
+export type AccessSecretSource = "none" | "env" | "store" | "manual";
+
+/**
+ * The access summary carried by `GET /api/bootstrap` — same fields as
+ * {@link AccessInfo} minus `secret`, which never appears in bootstrap.
+ */
+export type AccessSummary = Omit<AccessInfo, "secret">;
 
 export interface ApiErrorBody {
   error: { code: string; message: string; detail?: string; actions?: { label: string; route: string }[] };
