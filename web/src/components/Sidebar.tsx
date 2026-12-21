@@ -76,7 +76,11 @@ export function Sidebar({
     // `settings` is matched separately because its key lives in `systemNav`.
     const active =
       route.name === item.key ||
-      (item.key === "tools" && (route.name === "tools" || route.name === "storyboard")) ||
+      (item.key === "tools" &&
+        (route.name === "tools" ||
+          route.name === "storyboard" ||
+          route.name === "storyboard-home" ||
+          route.name === "storyboard-recent")) ||
       (item.key === "settings" && route.name === "settings") ||
       (item.key === "overview" && route.name === "overview");
     const content = (

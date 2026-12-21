@@ -10,7 +10,7 @@ import {
   useStoryboardPreflight,
   useStoryboards,
 } from "../lib/queries";
-import { storyboardHash } from "../lib/router";
+import { STORYBOARD_HOME_HASH, storyboardHash } from "../lib/router";
 import { applyFix, formatFrames, isFrameGridValid, mergeServerFixes } from "../lib/spec";
 import { bytes } from "../lib/format";
 import type { Spec, SpecIssue, Storyboard, StoryboardShot } from "../lib/types";
@@ -695,8 +695,8 @@ export function StoryboardPage({
                   <Button variant="secondary" onClick={() => void boardQuery.refetch()}>
                     重试
                   </Button>
-                  <Button variant="ghost" onClick={() => onNavigate("#/tools")}>
-                    返回工具页
+                  <Button variant="ghost" onClick={() => onNavigate(STORYBOARD_HOME_HASH)}>
+                    返回故事板
                   </Button>
                 </>
               }
@@ -713,7 +713,7 @@ export function StoryboardPage({
         <CardBody>
           <div className="workbench-head">
             <span className="row gap-2">
-              <IconButton label="返回工具页" onClick={() => onNavigate("#/tools")}>
+              <IconButton label="返回故事板" onClick={() => onNavigate(STORYBOARD_HOME_HASH)}>
                 <ArrowLeft size={15} />
               </IconButton>
               <Input

@@ -35,6 +35,8 @@ import { ToolsPage } from "./pages/Tools";
 import { RefModPage } from "./pages/RefMod";
 import { DubPage } from "./pages/Dub";
 import { InpaintPage } from "./pages/Inpaint";
+import { StoryboardHomePage } from "./pages/StoryboardHome";
+import { StoryboardRecentPage } from "./pages/StoryboardRecent";
 import { StoryboardPage } from "./pages/Storyboard";
 import { PromptAssistantPage } from "./pages/PromptAssistant";
 
@@ -253,6 +255,10 @@ export default function App() {
         return <DubPage onNavigate={navigate} />;
       case "inpaint":
         return <InpaintPage onNavigate={navigate} />;
+      case "storyboard-home":
+        return <StoryboardHomePage onNavigate={navigate} />;
+      case "storyboard-recent":
+        return <StoryboardRecentPage onNavigate={navigate} />;
       case "storyboard":
         return <StoryboardPage key={route.id} initialId={route.id} onNavigate={navigate} />;
       case "prompt-assistant":

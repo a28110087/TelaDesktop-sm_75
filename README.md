@@ -272,7 +272,9 @@ main.py                  PyInstaller 入口（窗口版异常落盘）
 | `#/assets`、`#/assets/downloads` | 模型资产（后者展开下载中心） |
 | `#/presets` | 配方库 |
 | `#/tools` | 工具页（故事板、提示词助手、RefMod、配音、局部重绘均可用） |
-| `#/tools/storyboard`、`#/tools/storyboard/<id>` | 故事板编辑器（新建 / 打开指定故事板） |
+| `#/tools/storyboard` | 故事板工具入口（新建 / 最近的故事板） |
+| `#/tools/storyboard/new`、`#/tools/storyboard/recent` | 新建故事板 / 最近的故事板列表 |
+| `#/tools/storyboard/<id>` | 故事板编辑器（打开指定故事板） |
 | `#/tools/refmod` | RefMod 构建向导（三步 + 已有列表 + 批量 / 导入） |
 | `#/tools/prompt` | 提示词助手全页 |
 | `#/tools/dub` | 配音页（单视频 + 提示词，只重生成音频） |

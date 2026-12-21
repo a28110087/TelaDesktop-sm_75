@@ -17,6 +17,10 @@ export type Route =
   | { name: "refmod" }
   | { name: "dub" }
   | { name: "inpaint" }
+  /** 故事板工具入口（二级页面）：新建 / 最近两个入口。 */
+  | { name: "storyboard-home" }
+  /** 最近的故事板列表（二级页面）。 */
+  | { name: "storyboard-recent" }
   | { name: "storyboard"; id: string }
   | { name: "prompt-assistant" }
   /** 本地服务控制台（tela serve）。 */
@@ -39,7 +43,15 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "assets") return { name: "assets", key: parts[1] || "" };
   if (parts[0] === "presets") return { name: "presets" };
   if (parts[0] === "tools") {
-    if (parts[1] === "storyboard") return { name: "storyboard", id: parts[2] || "" };
+    if (parts[1] === "storyboard") {
+      // `new` and `recent` are the two second-level pages under the storyboard
+      // tool. Any other third segment is a board id.
+      const page = parts[2] || "";
+      if (page === "new") return { name: "storyboard", id: "" };
+      if (page === "recent") return { name: "storyboard-recent" };
+      if (page) return { name: "storyboard", id: page };
+      return { name: "storyboard-home" };
+    }
     if (parts[1] === "prompt") return { name: "prompt-assistant" };
     if (parts[1] === "refmod") return { name: "refmod" };
     if (parts[1] === "dub") return { name: "dub" };
@@ -65,9 +77,15 @@ export const MINIMAL_HASH = "#/generate/minimal";
 /** Canonical workbench hash; `#/generate` remains a legacy alias. */
 export const WORKBENCH_HASH = "#/generate/workbench";
 
-/** Storyboard editor hash; `id` empty opens the most recent board. */
+/** Storyboard tool entry (second-level hub page under 工具). */
+export const STORYBOARD_HOME_HASH = "#/tools/storyboard";
+
+/** Recent storyboards list (second-level page under the storyboard tool). */
+export const STORYBOARD_RECENT_HASH = "#/tools/storyboard/recent";
+
+/** Storyboard editor hash; `id` empty opens a brand-new board. */
 export function storyboardHash(id = ""): string {
-  return id ? `#/tools/storyboard/${id}` : "#/tools/storyboard";
+  return id ? `#/tools/storyboard/${id}` : "#/tools/storyboard/new";
 }
 
 /** Localized inpaint / FaceFix tool. */

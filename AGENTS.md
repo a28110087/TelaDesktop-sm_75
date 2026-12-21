@@ -46,9 +46,9 @@
   - **本地 API 鉴权重构与局域网访问 UI（`0.14.0` 同版本重打包）**：合入 PR #8 / #9。后端把鉴权下沉到 `app/auth.py`（`SessionAuth` / `AccessGate` / `AccessThrottle`），`tela_session` 改为令牌派生值（`HMAC(token, "tela-session")`）且只发给回环来源或已过口令门的请求；`tela_access` 改为进程内随机 key 的 HMAC；非回环绑定强制口令（自动生成并持久化）；`--dev` 与非回环绑定互斥；新增 `GET /api/system/access`。合入时补：口令只写日志指纹（完整口令只到控制台、配置文件与该端点）、带 `X-Forwarded-*` 的请求不享受本机豁免。前端新增「设置 → 通用 → 局域网访问」卡片（绑定地址 / LAN URL / 掩码口令）与 401/403 整页 gate（每 4 秒探测自动恢复）；429 只弹一次锁定提示、不再整页替换。同版本重打包时收尾 P3：口令掩码固定长度、`AuthErrorInfo` 去掉未用字段、`docs/usage.md` 补设置页与整页 gate 说明。详见 `docs/history.md`。
   - 仍未做：模型离线 zip 导入、`tela quantize` 向导、serve 在线试调（backlog Task 6）、Ideogram 4.6 模型线（backlog Task 7）、独立示例工程。
 - 验证状态（最近一次，`0.14.0` 同版本重打包，2026-12-21）：`pytest` **1304 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过（1780 modules）；`build.ps1` 完整流水线通过，冒烟 `version 0.14.0`（HTTP 健康检查通过、RTX 5090 / 驱动 621.47、引擎 installable）。
-- 产物（2026-12-21，**`0.14.0`** 同版本重打包，含 #8–#13；`build.ps1` 完整流水线通过、冒烟健康检查通过；未内置引擎；前端 bundle `index-B6fOew88.js` 857,936 字节 / `index-i8gRw_lH.css` 117,833 字节）：
-  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 47,825,835 字节 / 804 个文件，exe 13,432,445 字节，FileVersion/ProductVersion 均为 `0.14.0`，SHA256 `C2A6782EFE38A6DF4AEB252A7A3B42C016634C0FBB6EF50147D644F2ED3BE155`）。
-  - `dist\TelaDesktop-Setup-0.14.0.exe` —— NSIS 安装包（22,945,805 字节，SHA256 `4B468555FC41534AF9FFE0031E341137975F5AD6AAD53CFAE94BAC10F1EE13CD`）。**同版本重打包，与已发布 `v0.14.0` 的 asset（`2B7834BB…C781D32E`）不是同一份字节**；已发布资产的本地备份在 `.tmp\published-0.14.0\`，GitHub Release 未改动。同版本重打包不会触发客户端更新，正式发布需 bump 版本。
+- 产物（2026-12-21 晚，**`0.14.0`** 同版本重打包（工具页故事板卡片只保留工具入口，新建故事板 / 最近的故事板改为故事板工具下的二级页面）；`build.ps1` 完整流水线通过、冒烟健康检查通过；未内置引擎；前端 bundle `index-5nYmZzSJ.js` 860,256 字节 / `index-i8gRw_lH.css` 117,833 字节）：
+  - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 47,828,155 字节 / 804 个文件，exe 13,432,445 字节，FileVersion/ProductVersion 均为 `0.14.0`，SHA256 `E16B524DC1937359DE6C396FC93B634D9D41CE28AAB6931D86F9C366895B7900`）。
+  - `dist\TelaDesktop-Setup-0.14.0.exe` —— NSIS 安装包（22,949,098 字节，SHA256 `666A09F970BB3FA3F583CC6280F9AAA6D2613319270A038B11A31B4BBADDDCED`）。**同版本重打包，与已发布 `v0.14.0` 的 asset（`2B7834BB…C781D32E`）不是同一份字节**；已发布资产的本地备份在 `.tmp\published-0.14.0\`，GitHub Release 未改动。同版本重打包不会触发客户端更新，正式发布需 bump 版本。
   - `F:\TelaStudio-发布\TelaDesktop-Setup-0.14.0.exe` —— 工作区外的发布副本（SHA256 与本次构建相同）。
   - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` / `0.12.0` / `0.12.1` / `0.12.2` / `0.13.0` / `0.13.1` / `0.13.2` 产物仍在 `dist\` 中，仅作历史对照；**已发布 GitHub Release 仍是 `v0.14.0`**：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.14.0>。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
@@ -140,7 +140,9 @@ web/                     React + TypeScript 前端
   src/App.tsx            QueryClient、首屏 bootstrap、主题与服务端 ui.theme 对齐、路由分发、Onboarding
   src/pages/             Overview / Generate（工作台）/ Queue（队列）/ Library（作品库）/ Assets（模型资产）/ Presets（配方库）/ Tools（工具页）/ Storyboard（故事板编辑器）/ RefMod（构建向导）/ Inpaint（局部重绘）/ Serve（tela serve 控制台）/ Settings
   src/pages/Presets.tsx  配方库页：内置示例 + 用户配方列表，加载 / 删除
-  src/pages/Tools.tsx    工具页：故事板 / 提示词助手 / RefMod / 局部重绘·FaceFix 卡片（均已启用）+ 最近故事板列表
+  src/pages/Tools.tsx    工具页：故事板 / 提示词助手 / RefMod / 配音 / 局部重绘·FaceFix 卡片（仅工具入口）
+  src/pages/StoryboardHome.tsx  故事板工具入口（`#/tools/storyboard`）：新建 / 最近的故事板两个二级入口
+  src/pages/StoryboardRecent.tsx  最近的故事板列表（`#/tools/storyboard/recent`）：打开 / 删除
   src/pages/Storyboard.tsx  故事板编辑器：镜头列表 + 时间轴 + 模型卡 + 全局参考，防抖预检与自动保存
   src/pages/RefMod.tsx  RefMod 三步向导 + 已有列表 + 预检/命令预览 + F05 批量创建 / 外部导入弹窗
   src/pages/Dub.tsx   配音页（#/tools/dub）：单视频 + 提示词，只重生成音频；提示词区有「AI 优化」入口
@@ -192,9 +194,11 @@ README.md                用户向说明、开发/测试/打包、目录与数�
 - `#/assets` → 模型资产（按角色分组的扫描结果、缺失提示、定位文件）
 - `#/assets/downloads` → 同一个模型资产页，打开时展开下载中心
 - `#/presets` → 配方库（内置示例 + 用户配方）
-- `#/tools` → 工具页：故事板卡片（可进入）+ 最近故事板列表；提示词助手、RefMod 构建器、配音入口与**局部重绘·FaceFix**（真实入口）
+- `#/tools` → 工具页：故事板、提示词助手、RefMod 构建器、配音与**局部重绘·FaceFix** 卡片（均只有工具入口）
 - `#/tools/inpaint` → 局部重绘 / FaceFix（画布 / 蒙版 / FaceFix / 去噪 / 前后对比；未选择画布时显示空态）
-- `#/tools/storyboard` 或 `#/tools/storyboard/<id>` → 故事板编辑器（不带 id 时打开最近编辑的故事板或新建）
+- `#/tools/storyboard` → 故事板工具入口（新建 / 最近的故事板两个二级入口）
+- `#/tools/storyboard/new`、`#/tools/storyboard/recent` → 新建故事板 / 最近的故事板列表
+- `#/tools/storyboard/<id>` → 故事板编辑器（打开指定故事板）
 - `#/tools/refmod` → RefMod 构建向导（三步 + 已有列表 + 预检）
 - `#/tools/dub` → 配音页（单视频 + 提示词；只重生成音频，mp4 保留画面）
 - `#/tools/prompt` → 提示词助手全页（T2VA / I2VA / FL2VA / L2VA / Ref2VA）

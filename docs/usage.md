@@ -80,8 +80,10 @@ RefMod 有独立的三步构建器（见下方「RefMod」）；局部重绘 / F
 ## 故事板
 
 「工具」页（`#/tools`）是真实页面：卡片列表里**故事板**、**提示词助手**、
-**RefMod 构建**与**局部重绘 · FaceFix**都可用。
-点「新建故事板」或最近列表里的条目进入编辑器（`#/tools/storyboard`、`#/tools/storyboard/<id>`）。
+**RefMod 构建**、**配音**与**局部重绘 · FaceFix**都可用。点故事板卡片的「打开工具」进入
+故事板入口页（`#/tools/storyboard`），在这里选择「新建故事板」（`#/tools/storyboard/new`）
+或「最近的故事板」（`#/tools/storyboard/recent`）；最近列表里的条目进入编辑器
+（`#/tools/storyboard/<id>`）。
 旧的 `#/soon/tools` 会重定向到 `#/tools`，老链接不会落到 404。`Ctrl+7` 也指向这一页。
 
 - **加镜头**：点「添加镜头」得到一张卡片。每镜只有 `prompt` 是必填的，另外可填 `seed` 与
