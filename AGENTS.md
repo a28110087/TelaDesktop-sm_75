@@ -76,6 +76,8 @@
 app/                     Python 后端
   main.py                入口：参数、单实例、启动 uvicorn、WebView2 窗口
   server.py              FastAPI 工厂、鉴权中间件、REST、SSE、SPA、诊断 zip
+  auth.py                本地 API 凭据：会话派生值（SessionAuth）、局域网口令门（AccessGate）、
+                         猜错限流（AccessThrottle）、口令页 HTML、口令来源解析（resolve_access_secret）
   spec.py                Spec 模式元数据、默认值、归一化与自动吸附
   models.py              模型根扫描、角色分组、精度推断、缺失文件检测
   manifest.py            下载清单（resources/models/manifest.json）解析、resolve URL、推荐包
@@ -114,7 +116,9 @@ app/                     Python 后端
   prompts.py             提示词助手单飞编排（云端/本地、修复、SSE；dub / inpaint 走独立分支）
   assetvision.py         参考素材理解：格式适配（图片转码 / 视频抽帧 / 音频元数据）、提示词与缓存
   promptlib.py           提示词库：config/prompts/<id>.json 用户片段 + 代码内只读模板
-  secrets.py             config/secrets.json（API Key，不进入设置/诊断）
+  secrets.py             config/secrets.json（LLM API Key + 局域网访问口令 lanAccessSecret；都不进
+                         /api/settings。口令明文只在控制台、该文件、instance.json 与
+                         /api/system/access；应用日志里只有指纹）
   jobprobe.py            进度行解析（step/frame/百分比），解析不到就返回 None
   diagnose.py            退出码 / 日志特征 → 中文诊断
   engine.py              引擎发现/下载/校验/解压/落位/激活/回滚/删除/doctor
@@ -147,6 +151,7 @@ web/                     React + TypeScript 前端
   src/components/refmod/  RefModV05Dialogs（批量创建 / 导入外部 RefMod）
   src/components/storyboard/  ShotCard、ShotList、Timeline、StoryboardBar、ModelCard、AudioCard
   src/components/library/ 作品卡片、媒体预览（图片/视频/回退提示）
+  src/components/LanAccessCard.tsx 局域网访问卡片（绑定地址 / LAN 地址 / 访问口令；向导与设置页共用）
   src/components/        AppShell、Sidebar、TopBar、Toaster、AppUpdateDialog（客户端更新弹窗/关于卡片）、设置分区
   src/components/workbench/  模式选择器、素材槽、提示词编辑器、参数面板、IssueList、命令预览、草稿条
   src/components/workbench/BatchModal.tsx  批量弹窗：矩阵 / 命名 / 失败策略三个标签
@@ -155,6 +160,7 @@ web/                     React + TypeScript 前端
   src/lib/api.ts         fetch 封装与 ApiError
   src/lib/theme.ts       三套主题令牌表（夜幕 / 晨曦 / 霓虹）、归一化与循环、首屏缓存与 data-theme 应用
   src/lib/useTheme.ts    换肤 hook：即时生效、写入 ui.theme、共享保存状态与失败回滚
+  src/lib/access.ts      鉴权错误码集合、auth gate store、useAccessInfo（绑定地址 / LAN 地址 / 访问口令）
   src/lib/queries.ts     TanStack Query hooks（含 useJobs / useJob / useJobLogs）
   src/lib/spec.ts        Spec 路径读写、六段式解析/序列化、帧数与尺寸吸附镜像
   src/lib/mask.ts        局部重绘蒙版：画布坐标 ↔ 蒙版像素、蒙版编码与上传、前后对比工具
@@ -289,15 +295,24 @@ pnpm build
 - 不要把会话 token 写进日志、诊断包或前端错误信息；诊断包通过 `_redact()` 脱敏。
 - **会话 cookie 装的是派生值**：`HMAC(token, "tela-session")`，不是令牌本身；且只在「来源是回环
   且不带转发头」或「请求已过口令门」时下发（否则远端 `GET /assets/*` 就能白拿整套 API 凭据）。
+- **cookie 装派生值不等于 cookie 不值钱**：`tela_session` 里是 `HMAC(会话令牌, "tela-session")`，
+  「从 cookie 反推令牌」不成立；但 **cookie 本身就是凭据**——拿到它就能以该会话身份调用整套
+  API（改路径、删引擎、触发渲染、下载模型），泄露后果与令牌泄露等同。
 - **非回环绑定强制口令**：`TELA_SHARED_SECRET` → `config/secrets.json` 的 `lanAccessSecret` →
   自动生成并持久化；`--dev` 与非回环绑定互斥（退出码 2）；`tela_access` 是进程内随机 key 的
   HMAC，重启即失效。
+- **回环绑定 + 显式 `TELA_SHARED_SECRET` 也要过门**：`local_trusted` 只在非回环绑定下成立，
+  所以绑 `127.0.0.1` 且设了环境变量时，本机打开首页同样要先过一次口令门。
+- **口令门不拦本机回环来源**（仅非回环绑定，`app/server.py` 的 `local_trusted`）：能连到
+  `127.0.0.1` 的就是这台机器；口令门是给局域网里**别的设备**设的。别写成「本机也要输口令」。
 - **完整口令只出现在控制台、`config/secrets.json`、单实例文件与 `GET /api/system/access`**；
   日志里只写指纹（`app/auth.py` 的 `secret_fingerprint()`）。诊断包会原样带走日志，不要把口令
   写进 `log.info`。
 - **反向代理只在带转发头时失败关闭**：`is_loopback_request()` 会把带 `X-Forwarded-For` /
   `X-Forwarded-Proto` / `X-Forwarded-Host` / `Forwarded` 的请求排除在本机豁免之外；同机反代必须
   转发 `X-Forwarded-For`，也不要放宽 `FORWARDED_ALLOW_IPS`。
+- **三个错误码的 HTTP 状态**：`ACCESS_DENIED` → 401、`ACCESS_LOCKED` → 429（在 `_status_for()`）；
+  `AUTH_REQUIRED` 是 `guard` 里直接写的 403，`_status_for()` 没有这一条——改状态码时两处都要看。
 - 新增 API 时保持同源 SPA + Cookie 模型，不要另起端口或嵌入式 HTTP 服务。
 - 新增 HTML 页面时注意 CSP；当前只允许 `self`、`data:`、`blob:` 等有限来源。
 

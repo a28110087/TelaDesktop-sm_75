@@ -109,6 +109,21 @@ CSRF 校验拒绝。`--host` 只能与 `--no-window` / `--browser` 搭配：窗�
 限制在固定网段。需要远程访问请走反向代理 + HTTPS + 访问控制，并让代理转发 `X-Forwarded-For`
 （带转发头的请求不会被当成本机）。详见 [`docs/usage.md`](docs/usage.md)。
 
+访问凭据有两层，缺哪层报哪个错：
+
+- `tela_session` cookie 装的是会话令牌的 HMAC 派生值（不是令牌本身；`X-Tela-Token` 头仍接受
+  原始令牌，脚本照旧用），只发给本机来源或过了口令门的请求。派生值只保证「从 cookie 反推
+  令牌」不成立——**cookie 本身就是凭据**，拿到它就能以该会话的身份调用整套 API，泄露后果
+  与泄露令牌相同。
+- `tela_access` cookie 是口令门的通过凭证：值由进程内随机密钥算出，与口令无关，截获推不出口令，
+  进程重启后失效。
+
+| 情况 | 响应 |
+| --- | --- |
+| 没带访问口令 | `401 ACCESS_DENIED`（页面路径返回口令页） |
+| 过了口令门但没有会话凭据 | `403 AUTH_REQUIRED` |
+| 同一来源连续猜错口令 5 次 | `429 ACCESS_LOCKED`（带 `Retry-After`，60 秒后解锁） |
+
 源码模式的数据目录是仓库下的 `.devdata/`，可用 `TELA_DATA_DIR` 覆盖。
 
 ## 测试

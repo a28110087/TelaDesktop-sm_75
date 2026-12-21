@@ -244,7 +244,10 @@ export function Onboarding({
               </span>
               <div>
                 <h3>局域网访问</h3>
-                <p className="muted">本地 API 已对局域网开放。下面的地址与口令供其他设备访问时使用。</p>
+                <p className="muted">
+                  本地 API 已绑在内网地址上，局域网里的其他设备可以打开同一套界面。它们第一次打开时
+                  要先用带口令的链接打开一次，之后凭 cookie 访问；下面的地址与口令就是给那些设备用的。
+                </p>
               </div>
             </div>
             <LanAccessCard />
@@ -282,8 +285,8 @@ export function Onboarding({
                     ? "读取失败"
                     : access.data
                       ? access.data.loopback
-                        ? "仅本机"
-                        : "局域网可访问"
+                        ? "仅本机（局域网里的设备打不开）"
+                        : "局域网可访问，需访问口令"
                       : "读取中…"
                 }
                 ok={
@@ -314,7 +317,7 @@ export function Onboarding({
           <Sparkles size={18} /> 欢迎使用 Tela Desktop
         </span>
       }
-      description="按步骤完成环境确认。之后可随时在设置中重新运行。"
+      description="按步骤确认硬件、依赖、引擎、路径与访问方式。之后可随时在设置中重新运行。"
       size="lg"
       preventClose
       footer={
