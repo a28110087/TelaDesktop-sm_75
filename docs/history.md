@@ -47,8 +47,15 @@
 >
 > 产物：已发布的 `dist\TelaDesktop-Setup-0.14.0.exe`（22,936,470 字节，
 > SHA256 `2B7834BB…C781D32E`）与 `F:\TelaStudio-发布\` 副本保持原样；
-> `dist\TelaDesktop` 与 `dist\TelaDesktop-Setup-0.14.1.exe` 已删除，下次构建重新生成。
+> `dist\TelaDesktop` 与 `dist\TelaDesktop-Setup-0.14.1.exe` 已删除；合入 #10 后已重新构建（见下）。
 
+>
+> **再次重打包（2026-12-21，合入 #10 后）**：向导复用局域网访问卡片（按 key 导航、加载期禁用
+> 「下一步」、数据晚到自动补跳「访问」），并恢复 `useAccessInfo(enabled)`；卡片移动到
+> `web/src/components/`，保留 P3 内容。版本仍是 `0.14.0`，重新构建了免安装版与安装包
+> （exe SHA256 `AE6F56C0…B2DE5B`，安装包 `0DFD5547…4F7343`）。这与已发布 `v0.14.0` 的
+> asset（`2B7834BB…C781D32E`）不是同一份字节：同版本重打包不会触发客户端更新，正式发布需
+> bump 版本；已发布资产的本地副本备份在 `.tmp\published-0.14.0\`。
 ---
 
 ## 本地 API 鉴权重构（合入 main；0.14.0 同版本重打包，2026-12-21）
