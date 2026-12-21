@@ -16,7 +16,42 @@
 
 ---
 
-## 本地 API 鉴权重构（合入 main，未单独发版；2026-12-21）
+## 0.14.0 同版本重打包：本地 API 鉴权重构与局域网访问 UI（2026-12-21）
+
+> 版本：仍为 `0.14.0`。最初把这次改动升到 `0.14.1` 并完整构建（PyInstaller + 冒烟 + NSIS，
+> 冒烟 `version 0.14.1`），随后按要求回退到 `0.14.0` 且不重新发版——已发布的 `v0.14.0`
+> Release 与安装包保持不变，`0.14.1` 的构建产物已删除。
+>
+> 内容：合入 PR #8（后端鉴权重构）与 PR #9（前端局域网访问 UI），连同合入时的复核修复。
+> 后端逐条细节见下一节「本地 API 鉴权重构」。
+>
+> PR #9 的内容：`GET /api/system/access` 的前端封装与 `AccessInfo` 类型；设置 → 通用 新增
+> 「局域网访问」卡片（绑定地址 / 可达范围 / LAN URL 复制 / 口令掩码与显示、复制）；
+> 401 `ACCESS_DENIED` / 403 `AUTH_REQUIRED` 改为整页 gate（`QueryCache` / `MutationCache`
+> 的 `onError`），给出错误码、原因与「重试 / 重新载入界面」。
+>
+> 合入 #9 时按评审修的 P2：① 429 `ACCESS_LOCKED` 不再整页替换——它是按来源的限速、会自愈，
+> 改为每个锁定窗口一条 warn toast（`ApiError` 新增 `retryAfter`，读取 `Retry-After`），
+> 页面保持可用；② 删除 gate 的「忽略并返回」，改为每 4 秒用裸 `fetch` 探测
+> `/api/system/access`，成功后自动清除并刷新；③ 认证错误不再让 React Query 重试。
+>
+> 收尾 P3：整页 gate 只在 401/403 出现（429 已在 P2 拆出）；口令掩码改为固定长度、
+> 不再泄露口令长度，显示按钮补 `aria-pressed`，并提示复制后清理剪贴板；
+> `AuthErrorInfo` 去掉未用字段、`useAccessInfo()` 去掉未用参数；`docs/usage.md` 的
+> 「局域网访问（可选）」改为「局域网访问」，补设置页卡片与整页 gate / 自动恢复说明。
+>
+> 验证：`pytest` **1279 passed**；`tsc --noEmit` **0 error**；`pnpm build` 通过（1780 modules）。
+> 0.14.1 构建时的流水线验证：PyInstaller + 冒烟 `version 0.14.1`（RTX 5090 / 驱动 621.47、
+> 引擎 `installable=true`）+ NSIS 均通过；回退版本后没有重新打包，避免覆盖已发布的
+> `v0.14.0` 安装包。
+>
+> 产物：已发布的 `dist\TelaDesktop-Setup-0.14.0.exe`（22,936,470 字节，
+> SHA256 `2B7834BB…C781D32E`）与 `F:\TelaStudio-发布\` 副本保持原样；
+> `dist\TelaDesktop` 与 `dist\TelaDesktop-Setup-0.14.1.exe` 已删除，下次构建重新生成。
+
+---
+
+## 本地 API 鉴权重构（合入 main；0.14.0 同版本重打包，2026-12-21）
 
 > 来源：PR #8（分支 `feat/auth-hardening`，作者 `q696632-star`）。合入前 main 已经发到
 > `0.14.0`，README 被重写过，所以这次是 rebase 式合并 + 手工解决 README 冲突；版本号不动，

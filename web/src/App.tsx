@@ -326,7 +326,7 @@ function AuthGateScreen({ error }: { error: AuthErrorInfo }) {
   const queryClient = useQueryClient();
   const { title, hint } = describeAuthError(error.code);
   const detail = [
-    `错误码：${error.code}`,
+    `错误码：${error.code}${error.status ? `（HTTP ${error.status}）` : ""}`,
     error.message,
     error.detail,
   ]

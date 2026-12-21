@@ -33,7 +33,6 @@ export interface AuthErrorInfo {
   message: string;
   detail: string;
   status: number;
-  at: number;
 }
 
 interface AuthGateState {
@@ -105,7 +104,6 @@ export function reportAuthError(error: unknown): void {
     message: message || "请求被本地服务拒绝",
     detail,
     status,
-    at: Date.now(),
   });
 }
 
@@ -150,12 +148,11 @@ export async function probeAccess(): Promise<boolean> {
 }
 
 /** LAN access state of the local API. */
-export function useAccessInfo(enabled = true) {
+export function useAccessInfo() {
   return useQuery({
     queryKey: ["access"],
     queryFn: api.accessInfo,
     staleTime: 5_000,
-    enabled,
   });
 }
 

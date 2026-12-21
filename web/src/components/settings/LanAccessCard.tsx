@@ -98,20 +98,27 @@ export function LanAccessCard() {
               <div className="field">
                 <span className="field-label">访问口令</span>
                 {secret ? (
-                  <div className="row gap-2" style={{ justifyContent: "space-between" }}>
-                    <span className="mono small">{revealed ? secret : "•".repeat(Math.min(secret.length, 24))}</span>
-                    <div className="row gap-2">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon={revealed ? <EyeOff size={13} /> : <Eye size={13} />}
-                        onClick={() => setRevealed((current) => !current)}
-                        aria-label={revealed ? "隐藏口令" : "显示口令"}
-                      />
-                      <CopyButton value={secret} label="复制口令" size="sm" />
+                  <>
+                    <div className="row gap-2" style={{ justifyContent: "space-between" }}>
+                      {/* Fixed-length mask: the bullet count must not leak the password length. */}
+                      <span className="mono small">{revealed ? secret : "•".repeat(12)}</span>
+                      <div className="row gap-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={revealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                          onClick={() => setRevealed((current) => !current)}
+                          aria-label={revealed ? "隐藏口令" : "显示口令"}
+                          aria-pressed={revealed}
+                        />
+                        <CopyButton value={secret} label="复制口令" size="sm" />
+                      </div>
                     </div>
-                  </div>
+                    <span className="field-hint">口令等同管理员权限：复制后请及时清理剪贴板。</span>
+                  </>
                 ) : (
+                  // 防御性分支：正常部署里到不了这里——远端没过口令门打不开 SPA，
+                  // 本机或已过门的请求都能拿到 secret。保留它以防契约变化后界面崩溃。
                   <span className="field-hint">
                     口令已设置，但当前会话看不到它（远程且未通过口令校验）。在本机访问时会显示完整口令。
                   </span>
