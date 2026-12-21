@@ -29,49 +29,18 @@ from app.events import EventBus
 from app.secrets import SecretStore
 from app.server import AppContext, create_app
 from app.services import EngineService
+from tests.conftest import LOOPBACK_CLIENT, make_app_context, make_client
 
 TOKEN = "test-token"
 SECRET = "let-me-in"
-LOOPBACK = ("127.0.0.1", 50000)
+LOOPBACK = LOOPBACK_CLIENT
 REMOTE = ("192.168.1.6", 50000)
 
 
-def _context(
-    tmp_path: Path,
-    *,
-    bind_host: str = "127.0.0.1",
-    secret: str | None = "",
-) -> AppContext:
-    settings = SettingsStore(tmp_path / "config" / "settings.json")
-    engine = EngineManager(root=tmp_path / "engines" / "tela")
-    bus = EventBus()
-    return AppContext(
-        settings=settings,
-        engine=engine,
-        bus=bus,
-        service=EngineService(engine, bus),
-        token=TOKEN,
-        port=8800,
-        jobs_root=tmp_path / "data" / "jobs",
-        library_root=tmp_path / "data" / "library",
-        bind_host=bind_host,
-        access_secret=secret,
-        secrets_store=SecretStore(tmp_path / "config" / "secrets.json"),
-    )
-
-
-def _client(
-    tmp_path: Path,
-    *,
-    bind_host: str = "127.0.0.1",
-    secret: str | None = "",
-    address: tuple[str, int] = LOOPBACK,
-) -> TestClient:
-    return TestClient(
-        create_app(_context(tmp_path, bind_host=bind_host, secret=secret)),
-        client=address,
-    )
-
+# Shared helpers live in conftest so these tests and test_onboarding_access.py
+# cannot drift apart (a non-loopback bind with an empty secret is rejected there).
+_context = make_app_context
+_client = make_client
 
 # --- 1. 会话 cookie 不是令牌本身 ---------------------------------------
 

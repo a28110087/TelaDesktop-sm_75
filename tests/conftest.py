@@ -14,8 +14,16 @@ from pathlib import Path
 
 import pytest
 
+from fastapi.testclient import TestClient
+
 from app import engine as engine_module
+from app.config import SettingsStore
 from app.engine import EngineManager
+from app.events import EventBus
+from app.netutil import is_loopback
+from app.secrets import SecretStore
+from app.server import AppContext, create_app
+from app.services import EngineService
 
 
 FAKE_ABI = 2
@@ -108,3 +116,80 @@ def fake_probe(monkeypatch):
 @pytest.fixture()
 def manager(tmp_path: Path, fake_probe) -> EngineManager:
     return EngineManager(root=tmp_path / "engines" / "tela")
+
+
+def make_app_context(
+    tmp_path: Path,
+    *,
+    bind_host: str = "127.0.0.1",
+    secret: str | None = "",
+    token: str = "test-token",
+    port: int = 8800,
+    allow_unreachable: bool = False,
+) -> AppContext:
+    """Build an ``AppContext`` for the auth / onboarding tests.
+
+    ``secret=\"\"`` keeps the gate closed (the "no secret" cases); ``secret=None``
+    lets ``create_app`` resolve one, including the generated + persisted path a
+    non-loopback bind uses.
+
+    A non-loopback bind with ``secret=\"\"`` cannot happen in production - main()
+    always resolves or generates a secret - so it is rejected unless a test opts
+    in explicitly (the contract-flags test that separates mandatory from required).
+    """
+    if not is_loopback(bind_host) and secret == "" and not allow_unreachable:
+        raise AssertionError(
+            "non-loopback bind with secret='' is unreachable in production; "
+            "pass secret=None to exercise generation, or allow_unreachable=True "
+            "when the test is about the contract flags."
+        )
+    settings = SettingsStore(tmp_path / "config" / "settings.json")
+    engine = EngineManager(root=tmp_path / "engines" / "tela")
+    bus = EventBus()
+    return AppContext(
+        settings=settings,
+        engine=engine,
+        bus=bus,
+        service=EngineService(engine, bus),
+        token=token,
+        port=port,
+        jobs_root=tmp_path / "data" / "jobs",
+        library_root=tmp_path / "data" / "library",
+        bind_host=bind_host,
+        access_secret=secret,
+        secrets_store=SecretStore(tmp_path / "config" / "secrets.json"),
+    )
+
+
+def make_client(
+    tmp_path: Path,
+    *,
+    bind_host: str = "127.0.0.1",
+    secret: str | None = "",
+    address: tuple[str, int] = LOOPBACK_CLIENT,
+    token: str = "test-token",
+    port: int = 8800,
+    allow_unreachable: bool = False,
+) -> TestClient:
+    return TestClient(
+        create_app(
+            make_app_context(
+                tmp_path,
+                bind_host=bind_host,
+                secret=secret,
+                token=token,
+                port=port,
+                allow_unreachable=allow_unreachable,
+            )
+        ),
+        client=address,
+    )
+
+
+def bootstrap_payload(
+    client: TestClient, token: str = "test-token"
+) -> dict:
+    """Fetch ``/api/bootstrap`` with the script-style session header."""
+    response = client.get("/api/bootstrap", headers={"X-Tela-Token": token})
+    assert response.status_code == 200
+    return response.json()

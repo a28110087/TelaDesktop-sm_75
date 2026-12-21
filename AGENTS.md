@@ -45,7 +45,7 @@
   - **极简生成（`0.14.0`）**：新增 `#/generate/minimal` 与 `app/minimal.py` / `GET /api/minimal/profile`。固定 checkpoint（`diffusion_models/` 名称含 `Singularity` 的第一个）、LoRA 按模式切换（全能参考用 `pika_h3_flex_turbo_8step_hd_ref2va.safetensors`，其他模式用 `pika_h3_flex_turbo_8step_hd_fl2va.safetensors`，均 `branch` / 1.0）、`euler` / 8 步、SelfLift `5+3 / 2×`、`dit=int8`、`16:9` / 0.5 MP / 5 秒；只允许改模式、素材、提示词、宽高比、0.2–1.0 MP 分辨率与时长。四个模式的素材槽按 `inputs` 显隐，切换模式自动清空不兼容素材；页面每次打开重置，不写草稿。新增「必读」弹窗（固定参数、七项依赖、模型目录树）与音频 VAE 检查（`vae/minimax_h3_audio_vae_fp32.safetensors`，现有全局校验未覆盖）。侧边栏「生成」改为不可点击的一级分组，下含「极简生成」和「工作台」（`#/generate/workbench`，旧 `#/generate` 兼容）。`AssetSlots` 新增 `layout="cards"` / `defaultSizeExpr`，`PromptEditor` 新增 `showNegative` / `showMeta`。
   - **本地 API 鉴权重构与局域网访问 UI（`0.14.0` 同版本重打包）**：合入 PR #8 / #9。后端把鉴权下沉到 `app/auth.py`（`SessionAuth` / `AccessGate` / `AccessThrottle`），`tela_session` 改为令牌派生值（`HMAC(token, "tela-session")`）且只发给回环来源或已过口令门的请求；`tela_access` 改为进程内随机 key 的 HMAC；非回环绑定强制口令（自动生成并持久化）；`--dev` 与非回环绑定互斥；新增 `GET /api/system/access`。合入时补：口令只写日志指纹（完整口令只到控制台、配置文件与该端点）、带 `X-Forwarded-*` 的请求不享受本机豁免。前端新增「设置 → 通用 → 局域网访问」卡片（绑定地址 / LAN URL / 掩码口令）与 401/403 整页 gate（每 4 秒探测自动恢复）；429 只弹一次锁定提示、不再整页替换。同版本重打包时收尾 P3：口令掩码固定长度、`AuthErrorInfo` 去掉未用字段、`docs/usage.md` 补设置页与整页 gate 说明。详见 `docs/history.md`。
   - 仍未做：模型离线 zip 导入、`tela quantize` 向导、serve 在线试调（backlog Task 6）、Ideogram 4.6 模型线（backlog Task 7）、独立示例工程。
-- 验证状态（最近一次，`0.14.0` 同版本重打包，2026-12-21）：`pytest` **1279 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过（1780 modules）；`build.ps1` 完整流水线通过，冒烟 `version 0.14.0`（HTTP 健康检查通过、RTX 5090 / 驱动 621.47、引擎 installable）。
+- 验证状态（最近一次，`0.14.0` 同版本重打包，2026-12-21）：`pytest` **1304 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过（1780 modules）；`build.ps1` 完整流水线通过，冒烟 `version 0.14.0`（HTTP 健康检查通过、RTX 5090 / 驱动 621.47、引擎 installable）。
 - 产物（2026-12-21，**`0.14.0`** 同版本重打包，含 #8–#10；`build.ps1` 完整流水线通过、冒烟健康检查通过；未内置引擎；前端 bundle `index-D7suYcAo.js` 857,471 字节 / `index-i8gRw_lH.css` 117,833 字节）：
   - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 47,822,610 字节 / 804 个文件，exe 13,429,685 字节，FileVersion/ProductVersion 均为 `0.14.0`，SHA256 `AE6F56C050D2E46BE1D3A82FFC8F624B7FE26D4E916F4F0DF1E10EA406B2DE5B`）。
   - `dist\TelaDesktop-Setup-0.14.0.exe` —— NSIS 安装包（22,945,279 字节，SHA256 `0DFD554798921C7CAD6E4C1156C600F938DEB325332D683B6558BF88054F7343`）。**同版本重打包，与已发布 `v0.14.0` 的 asset（`2B7834BB…C781D32E`）不是同一份字节**；已发布资产的本地备份在 `.tmp\published-0.14.0\`，GitHub Release 未改动。同版本重打包不会触发客户端更新，正式发布需 bump 版本。
@@ -311,8 +311,8 @@ pnpm build
 - **反向代理只在带转发头时失败关闭**：`is_loopback_request()` 会把带 `X-Forwarded-For` /
   `X-Forwarded-Proto` / `X-Forwarded-Host` / `Forwarded` 的请求排除在本机豁免之外；同机反代必须
   转发 `X-Forwarded-For`，也不要放宽 `FORWARDED_ALLOW_IPS`。
-- **三个错误码的 HTTP 状态**：`ACCESS_DENIED` → 401、`ACCESS_LOCKED` → 429（在 `_status_for()`）；
-  `AUTH_REQUIRED` 是 `guard` 里直接写的 403，`_status_for()` 没有这一条——改状态码时两处都要看。
+- **三个错误码的 HTTP 状态**：`ACCESS_DENIED` → 401、`ACCESS_LOCKED` → 429、`AUTH_REQUIRED` → 403，
+  统一由 `_status_for()` 给出；`guard` 也用它取状态码，别在别处再写死。
 - 新增 API 时保持同源 SPA + Cookie 模型，不要另起端口或嵌入式 HTTP 服务。
 - 新增 HTML 页面时注意 CSP；当前只允许 `self`、`data:`、`blob:` 等有限来源。
 

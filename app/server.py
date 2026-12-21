@@ -429,7 +429,7 @@ def _guard_llm_model_switch(ctx: Any, patch: dict[str, Any]) -> None:
 def _status_for(code: str) -> int:
     if code in {"ENGINE_BUSY", "JOB_NOT_CANCELLABLE", "JOB_ALREADY_RUNNING", "JOB_ACTIVE", "LIBRARY_NO_SPEC", "DEP_BUSY", "DEP_CANCELLED", "LLM_BUSY", "LLM_RENDER_BUSY", "LLM_CANCELLED", "LLM_MODEL_RUNNING", "REFMOD_EXISTS", "UPDATE_BUSY", "SERVE_BUSY", "SERVE_NOT_RUNNING", "SERVE_PORT_IN_USE", "SERVE_RENDER_BUSY"}:
         return 409
-    if code in {"SERVE_LAN_DISABLED", "SERVE_LAN_CONFIRM", "ASSET_PATH_FORBIDDEN"}:
+    if code in {"SERVE_LAN_DISABLED", "SERVE_LAN_CONFIRM", "ASSET_PATH_FORBIDDEN", "AUTH_REQUIRED"}:
         return 403
     if code in {"SERVE_NO_ENGINE", "SERVE_UNSUPPORTED", "SERVE_INVALID"}:
         return 400
@@ -1495,7 +1495,7 @@ def create_app(ctx: AppContext) -> FastAPI:
                 return _apply_security_headers(
                     JSONResponse(
                         _error_payload("AUTH_REQUIRED", "缺少会话凭证，请从应用内访问"),
-                        status_code=403,
+                        status_code=_status_for("AUTH_REQUIRED"),
                     ),
                     path,
                 )

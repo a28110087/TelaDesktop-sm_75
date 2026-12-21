@@ -32,7 +32,12 @@ from app.events import EventBus
 from app.secrets import SecretStore
 from app.server import AppContext, create_app
 from app.services import EngineService
-from tests.conftest import LOOPBACK_CLIENT
+from tests.conftest import (
+    LOOPBACK_CLIENT,
+    bootstrap_payload,
+    make_app_context,
+    make_client,
+)
 
 TOKEN = "test-token"
 SECRET = "let-me-in"
@@ -63,49 +68,10 @@ SUMMARY_KEYS = {
 }
 
 
-def _context(
-    tmp_path: Path,
-    *,
-    bind_host: str = "127.0.0.1",
-    secret: str | None = "",
-) -> AppContext:
-    settings = SettingsStore(tmp_path / "config" / "settings.json")
-    engine = EngineManager(root=tmp_path / "engines" / "tela")
-    bus = EventBus()
-    return AppContext(
-        settings=settings,
-        engine=engine,
-        bus=bus,
-        service=EngineService(engine, bus),
-        token=TOKEN,
-        port=8800,
-        jobs_root=tmp_path / "data" / "jobs",
-        library_root=tmp_path / "data" / "library",
-        bind_host=bind_host,
-        access_secret=secret,
-        secrets_store=SecretStore(tmp_path / "config" / "secrets.json"),
-    )
-
-
-def _client(
-    tmp_path: Path,
-    *,
-    bind_host: str = "127.0.0.1",
-    secret: str | None = "",
-    address: tuple[str, int] = LOOPBACK_CLIENT,
-) -> TestClient:
-    return TestClient(
-        create_app(_context(tmp_path, bind_host=bind_host, secret=secret)),
-        client=address,
-    )
-
-
-def _bootstrap(client: TestClient) -> dict:
-    """取 bootstrap 载荷：会话凭据用请求头，脚本侧也走这条路。"""
-    response = client.get("/api/bootstrap", headers={"X-Tela-Token": TOKEN})
-    assert response.status_code == 200
-    return response.json()
-
+# Helpers live in conftest (shared with test_auth.py).
+_context = make_app_context
+_client = make_client
+_bootstrap = bootstrap_payload
 
 # --- 1. 访问状态契约的形状 ----------------------------------------------
 
@@ -357,7 +323,7 @@ def test_access_state_separates_mandatory_from_required(tmp_path) -> None:
     assert state["secretSet"] is False
 
     # 同一个实例的接口形状也一致（请求走会话令牌，门没开就不需要口令）
-    with _client(tmp_path, bind_host="0.0.0.0") as client:
+    with _client(tmp_path, bind_host="0.0.0.0", allow_unreachable=True) as client:
         body = client.get("/api/system/access", headers={"X-Tela-Token": TOKEN}).json()
     assert body["wildcard"] is True
     assert body["loopback"] is False
@@ -431,12 +397,13 @@ def test_access_locked_is_429(tmp_path, monkeypatch) -> None:
 def test_gate_codes_map_to_their_status() -> None:
     """门禁类错误码到状态码的映射钉死：前端按状态码分流。
 
-    ``AUTH_REQUIRED`` 不走 ``_status_for``：它在 guard 里直接写 403
-    （AGENTS.md §5.2），由上面的 HTTP 层测试守着。
+    三个码都由 ``_status_for()`` 给出，``guard`` 也从这里取状态码，
+    不再在别处写死。
     """
     from app.server import _status_for
 
     assert _status_for("ACCESS_DENIED") == 401
+    assert _status_for("AUTH_REQUIRED") == 403
     assert _status_for("ACCESS_LOCKED") == 429
 
 
