@@ -1,4 +1,5 @@
 import type {
+  AccessInfo,
   ApiErrorBody,
   AppUpdateEnvelope,
   AssetProbe,
@@ -107,6 +108,7 @@ export const api = {
   bootstrap: () => request<Bootstrap>("/api/bootstrap"),
   hardware: (refresh = false) => request<Hardware>(`/api/system/hardware${refresh ? "?refresh=1" : ""}`),
   doctor: (refresh = false) => request<DoctorResult>(`/api/system/doctor${refresh ? "?refresh=1" : ""}`),
+  accessInfo: () => request<AccessInfo>("/api/system/access"),
   engine: () => request<EngineEnvelope>("/api/engine"),
   appUpdate: () => request<AppUpdateEnvelope>("/api/app/update"),
   checkAppUpdate: (force = true) =>

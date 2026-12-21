@@ -40,6 +40,7 @@ import {
 } from "../ui";
 import { Logo } from "../Logo";
 import { AppUpdateCard } from "../AppUpdateDialog";
+import { LanAccessCard } from "./LanAccessCard";
 import { useState } from "react";
 
 const APP_LINKS = [
@@ -275,6 +276,8 @@ export function GeneralSettings({ bootstrap }: { bootstrap: Bootstrap }) {
         </CardBody>
       </Card>
 
+      <LanAccessCard />
+
       <div className="settings-grid">
         <Card>
           <CardHeader title="运行时" subtitle="本地服务信息" icon={<MonitorCheck size={18} />} />
@@ -294,7 +297,9 @@ export function GeneralSettings({ bootstrap }: { bootstrap: Bootstrap }) {
             </KeyValue>
           </CardBody>
           <CardFooter>
-            <span className="muted small">本地 API 仅监听 127.0.0.1，并使用会话令牌与来源校验。</span>
+            <span className="muted small">
+              本地 API 默认只监听 127.0.0.1；对局域网开放时必须设置访问口令（见「局域网访问」卡片）。
+            </span>
           </CardFooter>
         </Card>
 

@@ -536,6 +536,31 @@ export interface ProbeResult {
   name: string;
 }
 
+/* ------------------------------------------------------------------ */
+/* local API access (LAN)                                              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * `GET /api/system/access` — how the local API is reachable right now.
+ *
+ * `secret` is only filled in for loopback callers or callers that already
+ * passed the LAN access gate; an unauthorized remote caller gets `null`.
+ */
+export interface AccessInfo {
+  /** Bound host of the local API (`127.0.0.1` for the default loopback bind). */
+  bindHost: string;
+  /** True when the API is only reachable from this machine. */
+  loopback: boolean;
+  /** Reachable LAN URLs; empty for a loopback bind. */
+  lanUrls: string[];
+  /** True when a LAN access secret is enforced. */
+  secretRequired: boolean;
+  /** True when a secret is configured (env var or persisted secret store). */
+  secretSet: boolean;
+  /** The access secret itself, or `null` when this caller may not see it. */
+  secret: string | null;
+}
+
 export interface ApiErrorBody {
   error: { code: string; message: string; detail?: string; actions?: { label: string; route: string }[] };
 }

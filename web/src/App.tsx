@@ -1,6 +1,14 @@
 import { useEffect, useRef } from "react";
-import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import {
+  MutationCache,
+  QueryCache,
+  QueryClient,
+  QueryClientProvider,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { api, ApiError } from "./lib/api";
+import { describeAuthError, reportAuthError, useAuthGate } from "./lib/access";
+import type { AuthErrorInfo } from "./lib/access";
 import { useBootstrap } from "./lib/queries";
 import type { AppUpdateEnvelope } from "./lib/types";
 import { NUMBERED_PAGES, NUMBERED_PAGE_MAX, lastPageHash, rememberLastPage, useRoute, settingsHash } from "./lib/router";
@@ -39,6 +47,7 @@ export default function App() {
   const theme = useUiStore((state) => state.theme);
   const setTheme = useUiStore((state) => state.setTheme);
   const { route, navigate } = useRoute();
+  const authError = useAuthGate((state) => state.error);
   useServerEvents();
 
   // The server's ui.theme is canonical. The local cache only prevents a
@@ -165,6 +174,20 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [navigate, queryClient]);
 
+  if (authError) {
+    return (
+      <AuthGateScreen
+        error={authError}
+        onRetry={() => {
+          useAuthGate.getState().clear();
+          void bootstrapQuery.refetch();
+          void queryClient.invalidateQueries();
+        }}
+        onDismiss={() => useAuthGate.getState().clear()}
+      />
+    );
+  }
+
   if (bootstrapQuery.isLoading) {
     return (
       <div className="boot-screen">
@@ -278,6 +301,10 @@ export default function App() {
 }
 
 const queryClient = new QueryClient({
+  // Auth rejections are not a toast: they replace the page with an actionable
+  // screen, so the reason stays visible instead of scrolling away.
+  queryCache: new QueryCache({ onError: (error) => reportAuthError(error) }),
+  mutationCache: new MutationCache({ onError: (error) => reportAuthError(error) }),
   defaultOptions: {
     queries: {
       staleTime: 15_000,
@@ -292,5 +319,53 @@ export function Root() {
     <QueryClientProvider client={queryClient}>
       <App />
     </QueryClientProvider>
+  );
+}
+
+/**
+ * Full-page stand-in for an auth rejection (ACCESS_DENIED / AUTH_REQUIRED /
+ * ACCESS_LOCKED). It replaces the app instead of raising a toast, because the
+ * reason ("your session died", "the LAN secret is missing") is the one thing
+ * the user has to act on.
+ */
+function AuthGateScreen({
+  error,
+  onRetry,
+  onDismiss,
+}: {
+  error: AuthErrorInfo;
+  onRetry: () => void;
+  onDismiss: () => void;
+}) {
+  const { title, hint } = describeAuthError(error.code);
+  const detail = [
+    `错误码：${error.code}`,
+    error.message,
+    error.detail,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  return (
+    <div className="boot-screen">
+      <Card className="boot-error">
+        <CardBody>
+          <h1>{title}</h1>
+          <p className="muted">{hint}</p>
+          <pre className="boot-error-detail">{detail}</pre>
+          <div className="row gap-2">
+            <Button variant="primary" onClick={onRetry}>
+              重试
+            </Button>
+            <Button variant="ghost" onClick={() => window.location.reload()}>
+              重新载入界面
+            </Button>
+            <Button variant="ghost" onClick={onDismiss}>
+              忽略并返回
+            </Button>
+          </div>
+        </CardBody>
+      </Card>
+    </div>
   );
 }
