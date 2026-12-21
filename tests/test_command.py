@@ -59,7 +59,7 @@ def test_ref2va_golden_argv() -> None:
         "--ref",
         "D:/assets/dama.png:0.92mp",
         "--ref",
-        "D:/assets/crush.mp4:0.28mp",
+        "D:/assets/crush.mp4",
         "--ref",
         "D:/assets/crush.wav",
         "--prompt",
@@ -252,9 +252,23 @@ def test_dub_argv_omits_geometry_and_frames() -> None:
 
 
 def test_format_ref_prompt_only_modifier() -> None:
-    assert format_ref({"path": "a.png", "promptOnly": True}) == "a.png:prompt"
-    assert format_ref({"path": "a.png", "sizeExpr": "0.92mp", "promptOnly": True}) == "a.png:0.92mp:prompt"
-    assert format_ref({"path": "a.png", "sizeExpr": "0.92mp"}) == "a.png:0.92mp"
+    assert format_ref({"kind": "image", "path": "a.png", "promptOnly": True}) == "a.png:prompt"
+    assert (
+        format_ref({"kind": "image", "path": "a.png", "sizeExpr": "0.92mp", "promptOnly": True})
+        == "a.png:0.92mp:prompt"
+    )
+    assert format_ref({"kind": "image", "path": "a.png", "sizeExpr": "0.92mp"}) == "a.png:0.92mp"
+
+
+def test_format_ref_size_suffix_only_for_images() -> None:
+    # tela rejects :match / :max on video and audio refs.
+    assert format_ref({"kind": "video", "path": "v.mp4", "sizeExpr": "max"}) == "v.mp4"
+    assert format_ref({"kind": "audio", "path": "a.wav", "sizeExpr": "0.92mp"}) == "a.wav"
+    assert (
+        format_ref({"kind": "video", "path": "v.mp4", "sizeExpr": "max", "promptOnly": True})
+        == "v.mp4:prompt"
+    )
+
 
 
 def test_format_refmod_invalid_copies_falls_back() -> None:

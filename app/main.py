@@ -22,6 +22,7 @@ from .config import SettingsStore, ensure_user_dirs
 from .deps import DependencyManager
 from .engine import EngineError, EngineManager
 from .events import EventBus
+from .native_drop import NativeDropBridge
 from .netutil import (
     connect_host,
     is_ipv6,
@@ -420,6 +421,7 @@ def _run_window(url: str, args: argparse.Namespace, ctx: AppContext | None = Non
         # exit. Closing the window is the graceful path: it lets the normal
         # shutdown (runner, LLM, API server) finish before the install starts.
         ctx.exit_callback = window.destroy
+        NativeDropBridge(window, ctx).attach()
 
     def after_start() -> None:
         threading.Thread(target=apply_theme, args=(paths.APP_TITLE,), daemon=True).start()

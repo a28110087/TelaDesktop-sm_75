@@ -859,7 +859,9 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
             "path": path,
         }
         size_expr = _as_str(item.get("sizeExpr"), "").strip()
-        if size_expr:
+        # ``:match`` / ``:max`` only apply to image refs; drop stale suffixes on
+        # video / audio so old drafts cannot produce an invalid --ref token.
+        if size_expr and kind == "image":
             ref["sizeExpr"] = size_expr
         if item.get("pinnedIndex") is not None:
             ref["pinnedIndex"] = _as_int(item.get("pinnedIndex"), 0)

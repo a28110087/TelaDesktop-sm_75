@@ -8,7 +8,6 @@ import {
   SECTION_LABELS,
   SIX_SECTIONS,
   countDialogueTags,
-  countPictureRefs,
   detectFormat,
   hasDialogueIntent,
   joinBeats,
@@ -19,9 +18,11 @@ import {
   type H3Format,
   type H3Section,
 } from "../../lib/spec";
+import { countPromptTags, findDanglingRefTags, refKindClass } from "../../lib/assetRefs";
 import { Badge, Button, Tooltip } from "../ui";
 import { PromptOptimizeDialog } from "../prompt/PromptOptimizeDialog";
 import { PromptLibraryDialog } from "../prompt/PromptLibraryDialog";
+import { MentionTextarea } from "./MentionTextarea";
 import { useWorkbench } from "../../stores/workbench";
 
 type Mode = "text" | "sections" | "beats";
@@ -93,7 +94,8 @@ export function PromptEditor({
     () => fields.filter((field) => Boolean(parsed.sections[field]?.trim())),
     [fields, parsed],
   );
-  const pictures = countPictureRefs(text);
+  const tags = countPromptTags(text);
+  const dangling = findDanglingRefTags(text, spec);
   const dialogueTags = countDialogueTags(text);
   const wantsDialogue = hasDialogueIntent(text);
   const negativeDisabled = !(spec.sampling.cfg > 1.0);
@@ -114,8 +116,16 @@ export function PromptEditor({
   };
 
   const setSection = (section: H3Section, value: string) => {
-    const next = { ...parsed.sections, [section]: value };
-    setText(joinH3Prompt(parsed.preamble, next, format));
+    const base = latestSpec();
+    const current = splitH3Prompt(base.prompt.text);
+    const next = { ...current.sections, [section]: value };
+    onChange({
+      ...base,
+      prompt: {
+        ...base.prompt,
+        text: joinH3Prompt(current.preamble, next, format),
+      },
+    });
   };
 
   const insertSkeleton = () => {
@@ -229,11 +239,13 @@ export function PromptEditor({
           </p>
         )}
         {activeMode === "text" ? (
-          <textarea
+          <MentionTextarea
+            spec={spec}
+            value={text}
+            onChangeText={(next) => setText(next)}
+            targetLabel="纯文本提示词"
             className="input textarea prompt-textarea mono"
             data-field="prompt.text"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
             placeholder="描述镜头、主体、动作、镜头语言与声音…"
             spellCheck={false}
             rows={rows}
@@ -274,14 +286,16 @@ export function PromptEditor({
                       </button>
                     )}
                   </div>
-                  <textarea
-                    className="input textarea section-textarea"
+                  <MentionTextarea
+                    spec={spec}
                     value={beat}
-                    onChange={(event) => {
-                      const next = [...beats];
-                      next[index] = event.target.value;
-                      writeBeats(next);
+                    onChangeText={(next) => {
+                      const copy = [...beats];
+                      copy[index] = next;
+                      writeBeats(copy);
                     }}
+                    targetLabel={`窗口 ${index + 1}`}
+                    className="input textarea section-textarea"
                     placeholder={
                       isWindow
                         ? `窗口 ${index + 1} 发生什么（约 ${((windowPlan?.windowFrames ?? 0) / 24).toFixed(2)} 秒内容）…`
@@ -322,11 +336,13 @@ export function PromptEditor({
                     <span className="muted small">{labelForSection(section)}</span>
                     {present.includes(section) ? <Badge tone="success">已写</Badge> : <Badge tone="warn">缺失</Badge>}
                   </label>
-                  <textarea
+                  <MentionTextarea
+                    spec={spec}
                     id={`sec-${section}`}
-                    className="input textarea section-textarea"
                     value={parsed.sections[section] ?? ""}
-                    onChange={(event) => setSection(section, event.target.value)}
+                    onChangeText={(next) => setSection(section, next)}
+                    targetLabel={section}
+                    className="input textarea section-textarea"
                     placeholder={`${labelForSection(section)}…`}
                     spellCheck={false}
                     rows={section === "detailed_description" || section === "integrated_multimodal_description" ? 6 : 2}
@@ -342,9 +358,11 @@ export function PromptEditor({
         <div className="prompt-meta">
           <span>{text.length} 字符</span>
           <span>{text.split(/\r?\n/).length} 行</span>
-          <span className="row gap-1">
+          <span className="row gap-1 prompt-ref-counts">
             <Braces size={12} />
-            <code>&lt;Picture N&gt;</code> 引用：{pictures.length > 0 ? pictures.map((i) => `<Picture ${i}>`).join(" ") : "—"}
+            <span className={clsx("prompt-ref", refKindClass("image"))}>图片 {tags.picture}</span>
+            <span className={clsx("prompt-ref", refKindClass("video"))}>视频 {tags.video}</span>
+            <span className={clsx("prompt-ref", refKindClass("audio"))}>音频 {tags.audio}</span>
           </span>
           <span className={clsx("row gap-1", wantsDialogue && dialogueTags === 0 && "warn-text")}>
             <Languages size={12} />
@@ -370,6 +388,21 @@ export function PromptEditor({
           </p>
         )}
           </>
+        )}
+
+        {dangling.length > 0 && (
+          <p className="warn-text small row gap-1" data-field="prompt.text">
+            <TriangleAlert size={12} />
+            <span>
+              {dangling
+                .map((issue) => {
+                  const kind = issue.kind === "picture" ? "图片 / 视频" : issue.kind === "video" ? "视频" : "音频";
+                  return `${issue.tag} 超出当前 ${kind} 槽（${issue.max}）`;
+                })
+                .join("；")}
+              。请补充素材或删除引用。
+            </span>
+          </p>
         )}
 
         {showNegative && (

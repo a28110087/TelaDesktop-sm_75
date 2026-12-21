@@ -2,19 +2,29 @@ import clsx from "clsx";
 import {
   ArrowDown,
   ArrowUp,
+  AtSign,
   FileAudio,
   Film,
   ImageIcon,
+  ImagePlus,
   LibraryBig,
   Plus,
   Trash2,
   TriangleAlert,
+  UploadCloud,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError } from "../../lib/api";
 import type { AssetProbe, LibraryItem, Spec } from "../../lib/types";
 import { countPictureRefs } from "../../lib/spec";
+import { fullFrameLabel, fullLabel, refKindClass, refLabel } from "../../lib/assetRefs";
+import { useDropZone, useDropState } from "../../lib/nativeDrop";
+import {
+  insertIntoActivePrompt,
+  useActivePromptLabel,
+  usePromptTargetsAvailable,
+} from "../../lib/promptInsertion";
 import { bytes } from "../../lib/format";
 import { toast } from "../../stores/toasts";
 import { useWorkbench } from "../../stores/workbench";
@@ -58,12 +68,10 @@ const MODE_EMPTY_HINT: Record<string, string> = {
   "image-4-8mp": "参考图可选；适合快速迭代构图。",
 };
 
-function kindOf(path: string): "image" | "video" | "audio" {
-  const suffix = path.split(".").pop()?.toLowerCase() ?? "";
-  if (["mp4", "mov", "mkv", "webm", "avi", "m4v"].includes(suffix)) return "video";
-  if (["wav", "mp3", "flac", "m4a", "aac", "ogg", "opus"].includes(suffix)) return "audio";
-  return "image";
-}
+type DropTarget =
+  | { kind: "refs" }
+  | { kind: "frame"; which: "firstFrame" | "lastFrame" }
+  | { kind: "frames" };
 
 export function AssetSlots({
   spec,
@@ -124,7 +132,7 @@ export function AssetSlots({
    * horizontal 3:2 cards without the prompt-only checkbox or size modifier.
    */
   layout?: "rows" | "cards";
-  /** Size modifier written to newly added image/video refs (e.g. `"max"`). */
+  /** Size modifier written to newly added image refs (e.g. `"max"`). */
   defaultSizeExpr?: string;
   /** Force-hide the per-ref prompt-only toggle (cards mode always hides it). */
   showPromptOnly?: boolean;
@@ -134,8 +142,28 @@ export function AssetSlots({
   const [probes, setProbes] = useState<Record<string, AssetProbe>>({});
   const [busy, setBusy] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [insertedKey, setInsertedKey] = useState<string | null>(null);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const insertedTimer = useRef<number | undefined>(undefined);
+  const uid = useId().replace(/:/g, "");
+  const refsZone = `${uid}:refs`;
+  const firstZone = `${uid}:frame:first`;
+  const lastZone = `${uid}:frame:last`;
+  const framesZone = `${uid}:frames`;
+  const dropState = useDropState();
+  const canInsert = usePromptTargetsAvailable();
+  const activePromptLabel = useActivePromptLabel();
   const getLatest =
     getLatestSpec ?? (() => useWorkbench.getState().spec ?? undefined);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (insertedTimer.current !== undefined) window.clearTimeout(insertedTimer.current);
+    };
+  }, []);
 
   const refs = spec.refs ?? [];
   const cards = layout === "cards";
@@ -149,6 +177,7 @@ export function AssetSlots({
   // Keep the slot badges and the reference-range warning on the same numbering.
   const pictureCount = refs.filter((ref) => ref.kind === "image").length;
   const videoCount = refs.filter((ref) => ref.kind === "video").length;
+  const visualCount = pictureCount + videoCount;
   const referenced = countPictureRefs(spec.prompt?.text ?? "");
   // Values survive a mode switch (the picker promises that), so a mode can hold
   // material it no longer displays. build_args still emits those flags, so warn
@@ -196,10 +225,137 @@ export function AssetSlots({
     };
   }, [probeKey]);
 
+  const insertPaths = useCallback(
+    async (paths: string[], target: DropTarget): Promise<boolean> => {
+      if (disabled) {
+        toast.info("当前状态下不能修改素材");
+        return false;
+      }
+      if (busyRef.current) {
+        toast.info("正在读取上一批素材，请稍候");
+        return false;
+      }
+      const unique: string[] = [];
+      const seen = new Set<string>();
+      for (const raw of paths) {
+        const path = String(raw ?? "").trim();
+        const key = path.toLowerCase();
+        if (!path || seen.has(key)) continue;
+        seen.add(key);
+        unique.push(path);
+        if (unique.length >= 64) break;
+      }
+      if (paths.length > 64) {
+        toast.info("一次最多添加 64 个素材", `已忽略 ${paths.length - 64} 个。`);
+      }
+      if (unique.length === 0) return false;
+
+      busyRef.current = true;
+      setBusy(true);
+      try {
+        const probed = await api.probeAssets(unique);
+        if (!mountedRef.current) return false;
+        setProbes((current) => {
+          const next = { ...current };
+          for (const asset of probed.assets) next[asset.path] = asset;
+          return next;
+        });
+
+        if (target.kind === "refs") {
+          const latest = getLatest() ?? spec;
+          const nextRefs = [...(latest.refs ?? [])];
+          const existing = new Set(nextRefs.map((ref) => ref.path.toLowerCase()));
+          let duplicates = 0;
+          let invalid = 0;
+          let added = 0;
+          for (const asset of probed.assets) {
+            if (!asset.exists || !asset.kind) {
+              invalid += 1;
+              continue;
+            }
+            if (existing.has(asset.path.toLowerCase())) {
+              duplicates += 1;
+              continue;
+            }
+            existing.add(asset.path.toLowerCase());
+            const ref: Spec["refs"][number] = {
+              id: `r${nextRefs.length + 1}`,
+              kind: asset.kind,
+              path: asset.path,
+            };
+            if (defaultSizeExpr && asset.kind === "image") ref.sizeExpr = defaultSizeExpr;
+            nextRefs.push(ref);
+            added += 1;
+          }
+          if (added === 0) {
+            if (duplicates > 0) {
+              toast.info("没有新增素材", `已跳过 ${duplicates} 个已在素材槽中的文件。`);
+            } else {
+              toast.warn("没有可添加的素材", "拖入的文件不是图片、视频或音频。");
+            }
+            return false;
+          }
+          onChange({
+            ...latest,
+            refs: nextRefs.map((ref, index) => ({ ...ref, id: `r${index + 1}` })),
+          });
+          if (duplicates > 0) {
+            toast.info(`已跳过 ${duplicates} 个已在素材槽中的文件`);
+          }
+          if (invalid > 0) {
+            toast.warn(`已跳过 ${invalid} 个不支持的文件`);
+          }
+          return true;
+        }
+
+        const images = probed.assets.filter(
+          (asset) => asset.exists && asset.kind === "image",
+        );
+        if (images.length === 0) {
+          toast.warn("首尾帧只接受图片", "请拖入 PNG / JPEG / WebP 等图片文件。");
+          return false;
+        }
+        const latest = getLatest() ?? spec;
+        let firstFrame = latest.firstFrame;
+        let lastFrame = latest.lastFrame;
+        if (target.kind === "frame") {
+          if (target.which === "firstFrame") firstFrame = images[0].path;
+          else lastFrame = images[0].path;
+          if (images.length > 1) {
+            toast.info("首尾帧只使用一张图片", `已忽略 ${images.length - 1} 张。`);
+          }
+        } else {
+          const emptySlots: ("firstFrame" | "lastFrame")[] = [];
+          if (showFirst && !firstFrame) emptySlots.push("firstFrame");
+          if (showLast && !lastFrame) emptySlots.push("lastFrame");
+          if (emptySlots.length === 0) {
+            toast.info("首帧和尾帧都已填写", "请拖到具体的首帧 / 尾帧卡片上替换。");
+            return false;
+          }
+          const used = Math.min(emptySlots.length, images.length);
+          for (let index = 0; index < used; index += 1) {
+            if (emptySlots[index] === "firstFrame") firstFrame = images[index].path;
+            else lastFrame = images[index].path;
+          }
+          if (images.length > used) {
+            toast.info(`已添加 ${used} 张`, `已忽略 ${images.length - used} 张。`);
+          }
+        }
+        onChange({ ...latest, firstFrame, lastFrame });
+        return true;
+      } catch (error) {
+        toast.error("无法添加素材", error instanceof ApiError ? error.message : String(error));
+        return false;
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    },
+    [defaultSizeExpr, disabled, getLatest, onChange, showFirst, showLast, spec],
+  );
+
   const pick = useCallback(
     async (kind: "media" | "image") => {
-      if (busy) return;
-      setBusy(true);
       try {
         const result = await api.pick({
           kind: "file",
@@ -207,52 +363,23 @@ export function AssetSlots({
           filters: kind === "media" ? ANY_MEDIA : IMAGE_FILTERS,
         });
         if (result.paths.length === 0) return;
-        const probed = await api.probeAssets(result.paths);
-        const usable = probed.assets.filter((asset) => {
-          if (asset.kind) return true;
-          toast.warn("已跳过不支持的素材", `${asset.name} 不是图片 / 视频 / 音频`);
-          return false;
-        });
-        if (usable.length === 0) return;
-        setProbes((current) => {
-          const next = { ...current };
-          for (const asset of usable) next[asset.path] = asset;
-          return next;
-        });
-        // Read the freshest spec from the store: the dialog is modal, but other
-        // edits (probe results, a draft reload) can land while it is open, and
-        // this callback closes over `spec` from an earlier render.
-        const latest = getLatest() ?? spec;
-        const nextRefs = [...latest.refs];
-        for (const asset of usable) {
-          const kind = asset.kind || kindOf(asset.path);
-          const ref: Spec["refs"][number] = {
-            id: `r${nextRefs.length + 1}`,
-            kind,
-            path: asset.path,
-          };
-          if (defaultSizeExpr && kind !== "audio") ref.sizeExpr = defaultSizeExpr;
-          nextRefs.push(ref);
-        }
-        onChange({ ...latest, refs: nextRefs.map((ref, index) => ({ ...ref, id: `r${index + 1}` })) });
+        await insertPaths(result.paths, { kind: "refs" });
       } catch (error) {
         toast.error("无法添加素材", error instanceof ApiError ? error.message : String(error));
-      } finally {
-        setBusy(false);
       }
     },
-    [busy, defaultSizeExpr, getLatest, onChange, pickTitle, spec],
+    [insertPaths, pickTitle],
   );
 
   const addFromLibrary = useCallback(
     (items: LibraryItem[]) => {
       const latest = getLatest() ?? spec;
-      const existing = new Set(latest.refs.map((ref) => ref.path));
+      const existing = new Set(latest.refs.map((ref) => ref.path.toLowerCase()));
       const additions: { item: LibraryItem; kind: "image" | "video" | "audio" }[] = [];
       for (const item of items) {
         if (item.kind !== "image" && item.kind !== "video" && item.kind !== "audio") continue;
-        if (!item.exists || existing.has(item.path)) continue;
-        existing.add(item.path);
+        if (!item.exists || existing.has(item.path.toLowerCase())) continue;
+        existing.add(item.path.toLowerCase());
         additions.push({ item, kind: item.kind });
       }
       if (additions.length === 0) {
@@ -281,7 +408,7 @@ export function AssetSlots({
       const nextRefs = [...latest.refs];
       for (const { item, kind } of additions) {
         const ref: Spec["refs"][number] = { id: `r${nextRefs.length + 1}`, kind, path: item.path };
-        if (defaultSizeExpr && kind !== "audio") ref.sizeExpr = defaultSizeExpr;
+        if (defaultSizeExpr && kind === "image") ref.sizeExpr = defaultSizeExpr;
         nextRefs.push(ref);
       }
       onChange({ ...latest, refs: nextRefs.map((ref, index) => ({ ...ref, id: `r${index + 1}` })) });
@@ -292,8 +419,6 @@ export function AssetSlots({
 
   const pickFrame = useCallback(
     async (which: "firstFrame" | "lastFrame") => {
-      if (busy) return;
-      setBusy(true);
       try {
         const result = await api.pick({
           kind: "file",
@@ -301,46 +426,76 @@ export function AssetSlots({
           filters: IMAGE_FILTERS,
         });
         if (result.paths.length === 0) return;
-        const probed = await api.probeAssets([result.paths[0]]);
-        const asset = probed.assets[0];
-        if (asset?.kind !== "image") {
-          toast.warn("请选择图片文件");
-          return;
-        }
-        setProbes((current) => ({ ...current, [asset.path]: asset }));
-        const latest = getLatest() ?? spec;
-        onChange({ ...latest, [which]: asset.path });
+        await insertPaths([result.paths[0]], { kind: "frame", which });
       } catch (error) {
         toast.error("无法选择首尾帧", error instanceof ApiError ? error.message : String(error));
-      } finally {
-        setBusy(false);
       }
     },
-    [busy, getLatest, onChange, spec],
+    [insertPaths],
   );
 
+  useDropZone(refsZone, (paths) => insertPaths(paths, { kind: "refs" }));
+  useDropZone(firstZone, (paths) =>
+    insertPaths(paths, { kind: "frame", which: "firstFrame" }),
+  );
+  useDropZone(lastZone, (paths) =>
+    insertPaths(paths, { kind: "frame", which: "lastFrame" }),
+  );
+  useDropZone(framesZone, (paths) => insertPaths(paths, { kind: "frames" }));
+
+  const flashInserted = (key: string) => {
+    setInsertedKey(key);
+    if (insertedTimer.current !== undefined) window.clearTimeout(insertedTimer.current);
+    insertedTimer.current = window.setTimeout(() => setInsertedKey(null), 600);
+  };
+
+  const insertLabel = (label: string, key: string) => {
+    if (!insertIntoActivePrompt(label)) {
+      toast.info("先点击提示词输入框", "把光标放到要插入的位置，再点击素材。");
+      return;
+    }
+    flashInserted(key);
+  };
+
+  const tryRowInsert = (
+    event: React.MouseEvent<HTMLElement>,
+    label: string,
+    key: string,
+  ) => {
+    if (!canInsert) return;
+    if (event.button !== 0 || event.detail > 1) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest("button, input, label, a, select, textarea")) return;
+    if (window.getSelection()?.toString()) return;
+    insertLabel(label, key);
+  };
+
   const removeRef = (index: number) => {
-    const next = refs.filter((_, position) => position !== index);
-    onChange({ ...spec, refs: next.map((ref, position) => ({ ...ref, id: `r${position + 1}` })) });
+    const latest = getLatest() ?? spec;
+    const next = latest.refs.filter((_, position) => position !== index);
+    onChange({ ...latest, refs: next.map((ref, position) => ({ ...ref, id: `r${position + 1}` })) });
   };
 
   const move = (index: number, delta: number) => {
     const target = index + delta;
-    if (target < 0 || target >= refs.length) return;
-    const next = [...refs];
+    const latest = getLatest() ?? spec;
+    if (target < 0 || target >= latest.refs.length) return;
+    const next = [...latest.refs];
     [next[index], next[target]] = [next[target], next[index]];
-    onChange({ ...spec, refs: next.map((ref, position) => ({ ...ref, id: `r${position + 1}` })) });
+    onChange({ ...latest, refs: next.map((ref, position) => ({ ...ref, id: `r${position + 1}` })) });
   };
 
   const setSizeExpr = (index: number, value: string) => {
-    const next = refs.map((ref, position) =>
+    const latest = getLatest() ?? spec;
+    const next = latest.refs.map((ref, position) =>
       position === index ? { ...ref, sizeExpr: value.trim() || undefined } : ref,
     );
-    onChange({ ...spec, refs: next });
+    onChange({ ...latest, refs: next });
   };
 
   const setPromptOnly = (index: number, value: boolean) => {
-    const next = refs.map((ref, position) => {
+    const latest = getLatest() ?? spec;
+    const next = latest.refs.map((ref, position) => {
       if (position !== index) return ref;
       if (!value) {
         const copy = { ...ref };
@@ -349,7 +504,12 @@ export function AssetSlots({
       }
       return { ...ref, promptOnly: true };
     });
-    onChange({ ...spec, refs: next });
+    onChange({ ...latest, refs: next });
+  };
+
+  const clearFrame = (which: "firstFrame" | "lastFrame") => {
+    const latest = getLatest() ?? spec;
+    onChange({ ...latest, [which]: "" });
   };
 
   const renderThumb = (path: string, kind: "image" | "video" | "audio") => {
@@ -364,15 +524,7 @@ export function AssetSlots({
     );
   };
 
-  const slotLabelFor = (index: number, kind: string) => {
-    if (kind === "image") {
-      return `P${refs.slice(0, index + 1).filter((item) => item.kind === "image").length}`;
-    }
-    if (kind === "video") {
-      return `V${refs.slice(0, index + 1).filter((item) => item.kind === "video").length}`;
-    }
-    return "A";
-  };
+  const slotLabelFor = (index: number) => refLabel(refs, index);
 
   const renderMeta = (path: string) => {
     const probe = probes[path];
@@ -409,6 +561,21 @@ export function AssetSlots({
     : !showFrames
       ? "顺序即 <Picture 1..N> / <Video 1> / <Audio 1>"
       : "参考素材，或首帧 / 尾帧关键帧";
+
+  const refLabels = refs.map((_, index) => fullLabel(refs, index));
+  const firstFrameLabel = fullFrameLabel(spec, "firstFrame");
+  const lastFrameLabel = fullFrameLabel(spec, "lastFrame");
+  const refsDropActive = dropState.activeZone === refsZone;
+  const firstDropActive = dropState.activeZone === firstZone;
+  const lastDropActive = dropState.activeZone === lastZone;
+  const framesDropActive = dropState.activeZone === framesZone;
+  const dropCount = dropState.fileCount;
+  const insertHint = (label: string) =>
+    activePromptLabel
+      ? `点击插入 ${label} 到「${activePromptLabel}」`
+      : canInsert
+        ? `点击插入 ${label} 到提示词`
+        : undefined;
 
   const content = (
     <>
@@ -469,41 +636,106 @@ export function AssetSlots({
             size="sm"
             icon={<Trash2 size={13} />}
             disabled={disabled}
-            onClick={() => onChange({ ...spec, refs: [], firstFrame: "", lastFrame: "" })}
+            onClick={() => {
+              const latest = getLatest() ?? spec;
+              onChange({ ...latest, refs: [], firstFrame: "", lastFrame: "" });
+            }}
           >
             清空
           </Button>
         </div>
       )}
 
-      {showFrames && (spec.firstFrame || spec.lastFrame) && (
-        <div className={clsx("frame-row", cards && "is-cards")}>
-          {(["firstFrame", "lastFrame"] as const).map((which) =>
-            spec[which] && ((which === "firstFrame" && showFirst) || (which === "lastFrame" && showLast)) ? (
-              <div key={which} className="frame-chip">
-                {renderThumb(spec[which], "image")}
-                <span className="frame-chip-text">
-                  <span className="frame-chip-label">{which === "firstFrame" ? "首帧" : "尾帧"}</span>
-                  <span className="truncate small mono">{spec[which].split(/[\\/]/).pop()}</span>
-                </span>
-                <IconButton label={`移除${which === "firstFrame" ? "首帧" : "尾帧"}`} onClick={() => onChange({ ...spec, [which]: "" })}>
-                  <X size={13} />
-                </IconButton>
-              </div>
-            ) : null,
-          )}
+      {showFrames && (
+        <div
+          className={clsx("frame-row", cards && "is-cards", framesDropActive && "is-drop-active")}
+          data-drop-zone={framesZone}
+        >
+          {(["firstFrame", "lastFrame"] as const).map((which) => {
+            const visible = which === "firstFrame" ? showFirst : showLast;
+            if (!visible) return null;
+            const active = which === "firstFrame" ? firstDropActive : lastDropActive;
+            const label = which === "firstFrame" ? firstFrameLabel : lastFrameLabel;
+            const key = `frame:${which}`;
+            if (spec[which]) {
+              return (
+                <div
+                  key={which}
+                  className={clsx(
+                    "frame-chip",
+                    active && "is-drop-active",
+                    insertedKey === key && "is-inserted",
+                    canInsert && label && "is-insertable",
+                  )}
+                  data-drop-zone={which === "firstFrame" ? firstZone : lastZone}
+                  title={label ? insertHint(label) : undefined}
+                  onClick={
+                    canInsert && label
+                      ? (event) => tryRowInsert(event, label, key)
+                      : undefined
+                  }
+                >
+                  {renderThumb(spec[which], "image")}
+                  <span className="frame-chip-text">
+                    <span className="frame-chip-label">{which === "firstFrame" ? "首帧" : "尾帧"}</span>
+                    <span className="truncate small mono">{spec[which].split(/[\\/]/).pop()}</span>
+                  </span>
+                  {canInsert && label && (
+                    <IconButton
+                      className="asset-insert-btn"
+                      label={`插入 ${label} 到提示词`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (event.detail > 1) return;
+                        insertLabel(label, key);
+                      }}
+                    >
+                      <AtSign size={13} />
+                    </IconButton>
+                  )}
+                  <IconButton label={`移除${which === "firstFrame" ? "首帧" : "尾帧"}`} onClick={() => clearFrame(which)}>
+                    <X size={13} />
+                  </IconButton>
+                </div>
+              );
+            }
+            return (
+              <button
+                key={which}
+                type="button"
+                className={clsx("frame-drop-card", cards && "is-cards", active && "is-drop-active")}
+                data-drop-zone={which === "firstFrame" ? firstZone : lastZone}
+                onClick={() => void pickFrame(which)}
+                disabled={disabled || busy}
+              >
+                <ImagePlus size={18} />
+                <span className="frame-drop-title">{which === "firstFrame" ? "首帧" : "尾帧"}</span>
+                <span className="muted small">拖入图片或点击选择</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {showFrames && framesDropActive && (
+        <div className="asset-drop-hint" data-drop-zone={framesZone}>
+          <UploadCloud size={16} />
+          <span>松开以按「首帧 → 尾帧」顺序填充</span>
         </div>
       )}
 
       {showRefs && (
         refs.length === 0 ? (
-          <div className="asset-empty">
+          <div
+            className={clsx("asset-empty", refsDropActive && "is-drop-active")}
+            data-drop-zone={refsZone}
+          >
             <ImageIcon size={16} />
             <span>
               {emptyHint ??
                 (inputs?.includes("frames")
                   ? "还没有参考素材。也可以只填首帧 / 尾帧。"
-                  : "还没有素材。这个模式需要至少 1 个参考图 / 视频。")}
+                  : "把图片 / 视频 / 音频拖到这里，或点击「添加素材」。")}
             </span>
             {/* Mode-specific guidance lives inside the empty state, not next
                 to the filled list: it explains what to drop in, so it is
@@ -513,13 +745,32 @@ export function AssetSlots({
             )}
           </div>
         ) : cards ? (
-          <ul className="asset-card-grid">
+          <ul
+            className={clsx("asset-card-grid", refsDropActive && "is-drop-active")}
+            data-drop-zone={refsZone}
+          >
             {refs.map((ref, index) => (
-              <li key={`${ref.path}-${index}`} className="asset-card" data-field={`refs.${index}`}>
+              <li
+                key={`${ref.path}-${index}`}
+                className={clsx(
+                  "asset-card",
+                  canInsert && "is-insertable",
+                  insertedKey === `ref:${index}` && "is-inserted",
+                )}
+                data-field={`refs.${index}`}
+                title={insertHint(refLabels[index])}
+                onClick={
+                  canInsert
+                    ? (event) => tryRowInsert(event, refLabels[index], `ref:${index}`)
+                    : undefined
+                }
+              >
                 {renderThumb(ref.path, ref.kind)}
                 <span className="asset-card-overlay">
                   <span className="asset-card-top">
-                    <span className="asset-card-slot">{slotLabelFor(index, ref.kind)}</span>
+                    <span className={clsx("asset-card-slot", refKindClass(ref.kind))}>
+                      {slotLabelFor(index)}
+                    </span>
                     <span className="asset-card-kind badge badge-neutral">{ref.kind}</span>
                   </span>
                   <span className="asset-card-bottom">
@@ -528,6 +779,18 @@ export function AssetSlots({
                     </span>
                     <span className="asset-meta">{renderMeta(ref.path)}</span>
                     <span className="asset-card-actions">
+                      {canInsert && (
+                        <IconButton
+                          label={`插入 ${refLabels[index]} 到提示词`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            if (event.detail > 1) return;
+                            insertLabel(refLabels[index], `ref:${index}`);
+                          }}
+                        >
+                          <AtSign size={13} />
+                        </IconButton>
+                      )}
                       <IconButton label="上移" onClick={() => move(index, -1)} disabled={index === 0}>
                         <ArrowUp size={13} />
                       </IconButton>
@@ -544,10 +807,29 @@ export function AssetSlots({
             ))}
           </ul>
         ) : (
-          <ol className="asset-list">
+          <ol
+            className={clsx("asset-list", refsDropActive && "is-drop-active")}
+            data-drop-zone={refsZone}
+          >
             {refs.map((ref, index) => (
-              <li key={`${ref.path}-${index}`} className="asset-row" data-field={`refs.${index}`}>
-                <span className="asset-slot-no">{slotLabelFor(index, ref.kind)}</span>
+              <li
+                key={`${ref.path}-${index}`}
+                className={clsx(
+                  "asset-row",
+                  canInsert && "is-insertable",
+                  insertedKey === `ref:${index}` && "is-inserted",
+                )}
+                data-field={`refs.${index}`}
+                title={insertHint(refLabels[index])}
+                onClick={
+                  canInsert
+                    ? (event) => tryRowInsert(event, refLabels[index], `ref:${index}`)
+                    : undefined
+                }
+              >
+                <span className={clsx("asset-slot-no", refKindClass(ref.kind))}>
+                  {slotLabelFor(index)}
+                </span>
                 {renderThumb(ref.path, ref.kind)}
                 <span className="asset-main">
                   <span className="asset-name truncate">{ref.path.split(/[\\/]/).pop()}</span>
@@ -571,17 +853,30 @@ export function AssetSlots({
                     仅提示词
                   </label>
                 )}
-                {sizeInputVisible && (
+                {sizeInputVisible && ref.kind === "image" && (
                   <Input
                     className="input compact asset-size-input"
                     placeholder="尺寸修饰"
                     defaultValue={ref.sizeExpr ?? ""}
                     onBlur={(event) => setSizeExpr(index, event.target.value)}
-                    disabled={disabled || ref.kind === "audio"}
+                    disabled={disabled}
                     aria-label="尺寸修饰"
                   />
                 )}
                 <span className="asset-actions">
+                  {canInsert && (
+                    <IconButton
+                      className="asset-insert-btn"
+                      label={`插入 ${refLabels[index]} 到提示词`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (event.detail > 1) return;
+                        insertLabel(refLabels[index], `ref:${index}`);
+                      }}
+                    >
+                      <AtSign size={13} />
+                    </IconButton>
+                  )}
                   <IconButton label="上移" onClick={() => move(index, -1)} disabled={index === 0}>
                     <ArrowUp size={13} />
                   </IconButton>
@@ -598,10 +893,17 @@ export function AssetSlots({
         )
       )}
 
-      {showRefs && pictureCount > 0 && referenced.some((index) => index > pictureCount) && (
+      {showRefs && refsDropActive && (
+        <div className="asset-drop-hint" data-drop-zone={refsZone}>
+          <UploadCloud size={16} />
+          <span>松开以添加 {dropCount > 0 ? `${dropCount} 个素材` : "素材"}</span>
+        </div>
+      )}
+
+      {showRefs && visualCount > 0 && referenced.some((index) => index > visualCount) && (
         <p className="warn-text small row gap-1">
           <TriangleAlert size={12} />
-          提示词引用了超出 {pictureCount} 个槽位的编号，校验会阻断。
+          提示词引用了超出 {visualCount} 个槽位的编号，校验会阻断。
         </p>
       )}
 

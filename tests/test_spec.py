@@ -225,6 +225,22 @@ def test_prepare_infers_kind_and_assigns_ids() -> None:
         }
     )
     assert [ref["kind"] for ref in spec["refs"]] == ["image", "video", "audio"]
+
+
+def test_prepare_drops_size_suffix_on_non_image_refs() -> None:
+    spec, _issues = prepare_spec(
+        {
+            "mode": "ref2va-multi",
+            "refs": [
+                {"kind": "image", "path": "D:/assets/a.png", "sizeExpr": "max"},
+                {"kind": "video", "path": "D:/assets/b.mp4", "sizeExpr": "max"},
+                {"kind": "audio", "path": "D:/assets/c.wav", "sizeExpr": "0.92mp"},
+            ],
+        }
+    )
+    assert spec["refs"][0]["sizeExpr"] == "max"
+    assert "sizeExpr" not in spec["refs"][1]
+    assert "sizeExpr" not in spec["refs"][2]
     assert [ref["id"] for ref in spec["refs"]] == ["r1", "r2", "r3"]
 
 

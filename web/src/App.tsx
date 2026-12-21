@@ -9,6 +9,7 @@ import {
 import { api, ApiError } from "./lib/api";
 import { describeAuthError, isAuthError, probeAccess, reportAuthError, useAuthGate } from "./lib/access";
 import type { AuthErrorInfo } from "./lib/access";
+import { installNativeDrop } from "./lib/nativeDrop";
 import { useBootstrap } from "./lib/queries";
 import type { AppUpdateEnvelope } from "./lib/types";
 import { NUMBERED_PAGES, NUMBERED_PAGE_MAX, lastPageHash, rememberLastPage, useRoute, settingsHash } from "./lib/router";
@@ -51,6 +52,10 @@ export default function App() {
   const { route, navigate } = useRoute();
   const authError = useAuthGate((state) => state.error);
   useServerEvents();
+
+  useEffect(() => {
+    installNativeDrop();
+  }, []);
 
   // The server's ui.theme is canonical. The local cache only prevents a
   // first-paint flash; once bootstrap arrives, reconcile the two.

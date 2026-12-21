@@ -16,6 +16,31 @@
 
 ---
 
+## 0.15.0 素材拖拽、提示词 @ 引用、标签着色与点击插入（2026-12-21）
+
+> 版本：`0.15.0`。新增 WebView2 原生文件拖放桥（`app/native_drop.py` + 页面侧
+> `nativeDrop.ts`），素材槽支持参考素材 / 首帧 / 尾帧 / 帧行四种拖入落点；提示词编辑器
+> 接入 `@` 素材菜单与 `MentionTextarea`；新增高亮层着色（图像暖色 / 视频冷色 / 音频绿色），
+> 选区 / IME / 强制高对比度自动退回普通文字；点击素材行 / 卡片 / 帧 chip 可把引用插入
+> 当前光标处。
+>
+> 验证：`pytest` **1314 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过（1789 modules）；
+> `build.ps1 -Clean` 完整流水线通过，打包冒烟 `/api/health` 为 `version 0.15.0`。
+>
+> 产物：`TelaDesktop-Setup-0.15.0.exe` 22,969,328 字节，
+> SHA256 `6680EBB…FF163A`；免安装版 exe 13,438,546 字节，
+> SHA256 `690031BE…F454175FE`；目录 47,865,202 字节 / 804 个文件。
+>
+> **启动修复（同版本重打包）**：首次 0.15.0 构建的拖放桥在后台线程读取 `CoreWebView2`，
+> 被 WebView2 以 `CoreWebView2 can only be accessed from the UI thread` 拒绝；启动时连续
+> 重试 25 次并抛异常，桥未挂载。改为 WinForms `BeginInvoke` 到 UI 线程订阅
+> `WebMessageReceived` 后，GUI 日志出现 `native drop: bridge attached`，页面正常响应。
+>
+> **未真机手工验收**：WebView2 的 `postMessageWithAdditionalObjects` → `WebMessageReceived`
+> 路径、高亮层逐行对齐、选区 / IME 与点击插入的实际焦点行为。浏览器模式仍不支持拖拽。
+
+---
+
 ## 0.14.0 同版本重打包：本地 API 鉴权重构与局域网访问 UI（2026-12-21）
 
 > 版本：仍为 `0.14.0`。最初把这次改动升到 `0.14.1` 并完整构建（PyInstaller + 冒烟 + NSIS，

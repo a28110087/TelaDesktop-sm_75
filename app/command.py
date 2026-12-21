@@ -85,7 +85,10 @@ def format_ref(ref: dict[str, Any]) -> str:
     path = str(ref.get("path") or "")
     modifiers: list[str] = []
     size = str(ref.get("sizeExpr") or "").strip()
-    if size:
+    # tela only accepts :match / :max on image refs. A leftover modifier on a
+    # video/audio ref (or one written by an older UI) would make the whole
+    # render fail, so drop it at the argv boundary instead of forwarding it.
+    if size and str(ref.get("kind") or "") == "image":
         modifiers.append(size)
     if ref.get("promptOnly"):
         modifiers.append("prompt")
