@@ -17,19 +17,18 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, instance, logging_setup, paths
+from .auth import lan_urls, resolve_access_secret
 from .config import SettingsStore, ensure_user_dirs
 from .deps import DependencyManager
 from .engine import EngineError, EngineManager
 from .events import EventBus
 from .netutil import (
-    bind_origins,
     connect_host,
     is_ipv6,
     is_loopback,
-    is_wildcard,
-    lan_addresses,
     open_local,
 )
+from .secrets import SecretStore
 from .services import EngineService
 from .server import AppContext, create_app
 
@@ -95,6 +94,10 @@ def lan_host_error(args: argparse.Namespace) -> str:
     shell always loads ``http://127.0.0.1:<port>/``, so accepting ``--host``
     there would expose the port to the network while the operator sees an
     ordinary local window - the one combination that must never be silent.
+
+    ``--dev`` is refused for every non-loopback bind: dev mode turns the
+    session check off and opens ``/api/docs``, which is no authentication at
+    all.
     """
     if is_ipv6(args.host):
         return (
@@ -103,6 +106,15 @@ def lan_host_error(args: argparse.Namespace) -> str:
         )
     if is_loopback(args.host):
         return ""
+    if args.dev:
+        # 开发模式会关掉会话校验并开放 /api/docs，等同于没有鉴权；把它绑到
+        # 局域网就是把整套 API 交出去。
+        return (
+            f"--dev 不能和 --host {args.host} 同时使用。\n\n"
+            "开发模式会关闭会话校验并开放 /api/docs，等同于没有鉴权；"
+            "把它暴露到局域网等于把整套 API 交出去。\n\n"
+            "请去掉 --dev，或改回只绑定 127.0.0.1。"
+        )
     if args.no_window or args.browser or args.smoke_test:
         return ""
     return (
@@ -224,6 +236,10 @@ def main(argv: list[str] | None = None) -> int:
     DependencyManager(settings).apply_process_path()
     token = instance.new_token()
     port = pick_port(args.port, args.host)
+    # 局域网访问口令：非回环绑定必须有（没有就生成一个并持久化），回环绑定
+    # 默认不用。口令要先解析出来，才能在启动日志与控制台里告诉操作者。
+    secret_store = SecretStore()
+    access_secret = resolve_access_secret(bind_host=args.host, store=secret_store)
 
     bus = EventBus()
     external_dir = Path(args.engine_dir).expanduser().resolve() if args.engine_dir else None
@@ -250,6 +266,8 @@ def main(argv: list[str] | None = None) -> int:
         dev=args.dev,
         external_engine=bool(external_dir),
         bind_host=args.host,
+        access_secret=access_secret,
+        secrets_store=secret_store,
     )
     app = create_app(ctx)
     if args.no_window or args.browser:
@@ -301,26 +319,30 @@ def main(argv: list[str] | None = None) -> int:
         host=args.host,
         appVersion=__version__,
         engineDir=str(external_dir) if external_dir else "",
+        # 非回环绑定时把口令也记进去：操作者不用再翻日志找它。
+        **({"accessSecret": access_secret} if access_secret else {}),
     )
     url = f"http://{connect_host(args.host)}:{port}/"
     log.info("UI url: %s", url)
     # 通配绑定要列出全部可用网卡地址：只有一个时（常见情况）就是一行，
     # 多网卡时把每个都写出来，省得人猜哪张网卡是通的。具体地址绑定则与
     # 上面那行相同，不重复打印。
-    lan_urls: list[str] = []
-    if is_wildcard(args.host):
-        lan_urls = [f"http://{ip}:{port}/" for ip in lan_addresses()]
-    elif bind_origins(args.host, port):
-        lan_urls = [url]
-    if lan_urls:
-        log.info("LAN urls: %s", ", ".join(lan_urls))
+    lan_url_list = lan_urls(args.host, port)
+    if lan_url_list:
+        log.info("LAN urls: %s", ", ".join(lan_url_list))
+    if access_secret and lan_url_list:
+        # 局域网模式下口令是唯一的门：必须让操作者看得到（记在日志里、
+        # 打印到控制台），否则只能去翻配置文件。
+        log.info("局域网访问口令: %s", access_secret)
 
     exit_code = 0
     try:
         if args.no_window:
             print(f"Tela Desktop API: {url}")
-            if lan_urls and lan_urls != [url]:
-                print(f"局域网访问: {'  '.join(lan_urls)}")
+            if lan_url_list and lan_url_list != [url]:
+                print(f"局域网访问: {'  '.join(lan_url_list)}")
+            if access_secret and lan_url_list:
+                print(f"局域网访问口令: {access_secret}")
             print("按 Ctrl+C 退出。")
             try:
                 while not ctx.shutting_down:

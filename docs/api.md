@@ -1,7 +1,8 @@
 # Tela Desktop 本地 API
 
 Tela Desktop 的桌面外壳与前端 SPA 都通过本机 HTTP API 通信。这份文档是端点的权威清单，
-实现见 [`app/server.py`](../app/server.py)。
+实现见 [`app/server.py`](../app/server.py)；鉴权判定（会话凭据与局域网口令门）在
+[`app/auth.py`](../app/auth.py)。
 
 ## 1. 约定
 
@@ -11,6 +12,10 @@ Tela Desktop 的桌面外壳与前端 SPA 都通过本机 HTTP API 通信。这�
 - 局域网模式是显式 opt-in：`--host 0.0.0.0`（或环境变量 `TELA_BIND`）把端口开到网卡上，
   且只能和 `--no-window` / `--browser` 搭配——窗口模式始终加载 `http://127.0.0.1:<port>/`，
   在那里绑定内网地址会被拒绝并退出（退出码 2），避免「端口已对外开放但界面无提示」。
+- `--dev` 不能和非回环地址同时使用：开发模式关掉会话校验并开放 `/api/docs`，
+  等同于没有鉴权，绑到内网等于把整套 API 交出去（同样退出码 2）。
+- 非回环绑定**必须有访问口令**（见 §1.2）：没有就自动生成一个并持久化，
+  启动日志与控制台会打印出来。
 - SPA 与 API 同源：FastAPI 直接托管 `web/dist`，没有独立的前端服务器。
   开发时 Vite 把 `/api` 代理到后端。
 - 所有响应都是 JSON；文件流与 SSE 例外，见 §4、§5。
@@ -21,10 +26,15 @@ Tela Desktop 的桌面外壳与前端 SPA 都通过本机 HTTP API 通信。这�
 
 | 方式 | 说明 |
 | --- | --- |
-| `tela_session` Cookie | HttpOnly、`SameSite=Strict`，首次加载 SPA 时由服务端下发 |
-| `X-Tela-Token` 头 | 给非浏览器客户端（脚本、curl）使用，值同 Cookie |
+| `tela_session` Cookie | HttpOnly、`SameSite=Strict`，首次加载 SPA 时由服务端下发。**cookie 里装的是会话令牌的派生值**（`HMAC-SHA256(key=会话令牌, msg="tela-session")`），不是令牌本身：令牌明文落盘在单实例文件里，从 cookie 反推不出令牌。但 **cookie 本身就是有效凭据**——拿到它就能以该会话身份调用整套 API，泄露后果与泄露令牌等同 |
+| `X-Tela-Token` 头 | 给非浏览器客户端（脚本、curl）使用，值是**原始令牌**（脚本不受 cookie 派生值影响） |
 
 缺少凭证返回 `403 AUTH_REQUIRED`。开发模式（`--dev`）跳过校验。
+
+**会话 cookie 只发给受信来源**：请求来自回环地址（`127.0.0.1` / `localhost` / `127.0.0.0/8`），
+或者该请求已经过了局域网口令门。其余来源一律不下发——否则任何能连到端口的客户端
+`GET /assets/<任意>.js` 就能拿到会话凭据，等于拿到整套 API（文件浏览、启动渲染、改设置）。
+判定在 `app/auth.py`，单测见 `tests/test_auth.py`。
 
 `Origin` 头必须等于当前端口（`http://127.0.0.1:<port>` 或 `http://localhost:<port>`），
 开发模式额外放行任意 `http://localhost:*`；其他来源返回 `403 CSRF_ORIGIN`。
@@ -54,16 +64,37 @@ Clash 之类 TUN 代理的 fake-ip 默认池）与 `169.254.0.0/16`（DHCP 失�
 
 #### 局域网访问口令（`TELA_SHARED_SECRET`）
 
+**非回环绑定必须有口令**（`--host` 不是 `127.0.0.1` / `localhost`）：没有口令时局域网里
+任何设备都能拿到会话凭据。口令的来源按优先级：
+
+1. 环境变量 `TELA_SHARED_SECRET`；
+2. `config/secrets.json` 里持久化的 `lanAccessSecret`（`app/secrets.py` 的 `SecretStore`）；
+3. 首次需要时随机生成（`secrets.token_urlsafe(24)`）并写进 `SecretStore`——**下次启动读到同一个口令**。
+
+绑定回环时口令门默认关闭（除非显式设了 `TELA_SHARED_SECRET`），行为与现状一致。
+
 设置后未授权的请求连首页都打不开，`/api/health` 例外（保留给外部探活）。
 
 | 场景 | 行为 |
 | --- | --- |
-| 页面（非 `/api`）带 `?k=<口令>` | 校验通过 → 下发 `tela_access`（口令的 SHA-256，HttpOnly、`SameSite=Lax`）→ 首页 `303` 跳回干净地址 |
+| 页面（非 `/api`）带 `?k=<口令>` | 校验通过 → 下发 `tela_access`（**进程内随机密钥的派生值**，HttpOnly、`SameSite=Lax`）→ 首页 `303` 跳回干净地址 |
 | API 带 `?k=<口令>` | **不接受**：query 会进访问日志、代理日志和 `Referer`，API 侧只认 cookie 或请求头 |
 | API 带 `X-Tela-Access: <口令>` | 校验通过，给脚本/curl 用（仍需 `X-Tela-Token` 或 `tela_session`） |
 | 未授权 | 页面 `401` + 口令提示页；API `401 ACCESS_DENIED` |
 | 连续猜错 | 同一来源达到 `TELA_ACCESS_MAX_FAILURES`（默认 5）后锁定 `TELA_ACCESS_LOCKOUT` 秒（默认 60），期间 `429 ACCESS_LOCKED` 并带 `Retry-After` |
 | 已授权用户在同一来源失败后 | **同样被锁**：锁定发生在口令校验之前，`tela_access` cookie 不豁免；换个来源（或等锁过期）才能恢复 |
+
+`tela_access` cookie 的值是 `HMAC-SHA256(key=进程内随机 32 字节, msg="tela-access")`：
+与口令无关（被截获也无法反推口令），进程重启即失效（旧的 cookie 不能复用）。
+所有凭据比较都走 `hmac.compare_digest`，且错的凭据一律返回同一个错误码，
+不泄露「是哪一项错了」。
+
+**本机来源不受口令门约束**（仅在非回环绑定下）：能连到 `127.0.0.1` 的就是这台机器，
+它的操作者本来就能读到单实例文件里的会话令牌——口令门是给局域网里别的设备设的。
+绑定回环时口令门照旧对所有来源生效（显式设了 `TELA_SHARED_SECRET` 就是要求本机也过一遍）。
+
+`GET /api/system/access` 回显绑定地址、局域网地址与口令；`secret` 字段只对
+「本机来源」或「过了口令门」的请求返回，否则是 `null`。
 
 每次猜错还会固定延迟 `TELA_ACCESS_DELAY` 秒（默认 0.35），把在线爆破从线路速度压到每秒几次。
 计数只在进程内，重启即清空；口令是那个模式下唯一的缓解手段，但仍不替代防火墙、TLS 与反向代理。
@@ -101,7 +132,7 @@ Clash 之类 TUN 代理的 fake-ip 默认池）与 `169.254.0.0/16`（DHCP 失�
 
 | 状态 | code | 触发条件 |
 | --- | --- | --- |
-| 401 | `ACCESS_DENIED` | 设了 `TELA_SHARED_SECRET` 但请求没带有效口令 |
+| 401 | `ACCESS_DENIED` | 口令门生效（非回环绑定，或设了 `TELA_SHARED_SECRET`）但请求没带有效口令 |
 | 429 | `ACCESS_LOCKED` | 同一来源连续猜错达到阈值，响应带 `Retry-After` |
 | 403 | `CSRF_ORIGIN` | `Origin` 不在白名单（局域网来源没登记也是这个） |
 | 403 | `AUTH_REQUIRED` | 缺 `tela_session` / `X-Tela-Token` |
@@ -187,7 +218,7 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | --- | --- | --- |
 | `TELA_BIND` | `127.0.0.1` | `--host` 的默认值；非回环地址只在 `--no-window` / `--browser` 下被接受 |
 | `TELA_ALLOW_ORIGINS` | 空 | 追加允许的 `Origin`，逗号分隔（`http://192.168.1.6:8800`），自动去掉首尾空格与结尾斜杠 |
-| `TELA_SHARED_SECRET` | 空 | 访问口令；设置后页面必须带一次 `?k=`，API 走 cookie 或 `X-Tela-Access` 头 |
+| `TELA_SHARED_SECRET` | 空 | 访问口令；设置后页面必须带一次 `?k=`，API 走 cookie 或 `X-Tela-Access` 头。**非回环绑定时必填**：没设就用持久化的 `lanAccessSecret`，再没有就自动生成一个 |
 | `TELA_ACCESS_MAX_FAILURES` | `5` | 同一来源连续猜错多少次后锁定 |
 | `TELA_ACCESS_LOCKOUT` | `60` | 锁定秒数 |
 | `TELA_ACCESS_DELAY` | `0.35` | 每次猜错的固定延迟（秒） |
@@ -203,6 +234,7 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | GET | `/api/system/hardware` | 硬件检测；`?refresh=1` 强制刷新 |
 | GET | `/api/system/doctor` | `tela doctor --json` 映射；`?refresh=1`。模型检查行以 `ModelCatalog` 为准覆盖 |
 | GET | `/api/system/ports?port=` | 端口占用探测：`{ port, free, inUse }` |
+| GET | `/api/system/access` | 绑定地址与访问口令：`{ bindHost, loopback, lanUrls, secretRequired, secretSet, secret }`。`secret` 只对本机来源或过了口令门的请求返回，否则为 `null` |
 | POST | `/api/system/open-external` | 用默认浏览器打开 `{ url }`，仅允许 http(s) |
 | POST | `/api/system/diagnostics` | 生成诊断 zip：`{ includeSettings, includeLogs }`，返回 `path` / `sizeBytes` / `createdAt` |
 | GET | `/api/logs/tail?file=&lines=` | 应用日志尾部；`file` 必须位于 `logs/` 下 |

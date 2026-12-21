@@ -16,7 +16,7 @@ from app.events import EventBus
 from app.inpaint import MAX_MASK_BYTES
 from app.server import AppContext, create_app
 from app.services import EngineService
-from tests.conftest import make_engine_zip
+from tests.conftest import LOOPBACK_CLIENT, make_engine_zip
 
 TOKEN = "test-token"
 
@@ -89,7 +89,7 @@ def app_env(tmp_path: Path, monkeypatch, fake_probe):
         library_root=tmp_path / "data" / "library",
     )
     app = create_app(ctx)
-    with TestClient(app) as client:
+    with TestClient(app, client=LOOPBACK_CLIENT) as client:
         yield client, ctx, tmp_path
 
 
@@ -113,7 +113,7 @@ def blocked_env(tmp_path: Path, monkeypatch, fake_probe):
         jobs_root=tmp_path / "data" / "jobs",
         library_root=tmp_path / "data" / "library",
     )
-    with TestClient(create_app(ctx)) as client:
+    with TestClient(create_app(ctx), client=LOOPBACK_CLIENT) as client:
         yield client, ctx, tmp_path
 
 
@@ -559,7 +559,7 @@ def test_external_engine_blocks_install(tmp_path: Path, monkeypatch, fake_probe)
         jobs_root=tmp_path / "data" / "jobs",
         library_root=tmp_path / "data" / "library",
     )
-    with TestClient(create_app(ctx)) as client:
+    with TestClient(create_app(ctx), client=LOOPBACK_CLIENT) as client:
         client.get("/")
         response = client.post("/api/engine/install", json={"version": "1.0.0"})
         assert response.status_code == 400

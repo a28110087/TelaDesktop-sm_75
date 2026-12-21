@@ -31,6 +31,7 @@ def _broken_safetensors(path: Path) -> Path:
 
 @pytest.fixture()
 def model_env(tmp_path: Path, monkeypatch, fake_probe):
+    from tests.conftest import LOOPBACK_CLIENT
     from tests.test_server import fake_hardware
 
     monkeypatch.setenv("TELA_DATA_DIR", str(tmp_path / "data"))
@@ -62,7 +63,7 @@ def model_env(tmp_path: Path, monkeypatch, fake_probe):
         library_root=tmp_path / "data" / "library",
     )
     app = create_app(ctx)
-    with TestClient(app) as client:
+    with TestClient(app, client=LOOPBACK_CLIENT) as client:
         client.get("/")
         yield client, ctx, models
 

@@ -88,7 +88,7 @@ python -m app.main --engine-dir "F:\Workspace\tela-windows-x86_64"
 ```powershell
 python -m app.main --browser        # 默认浏览器模式
 python -m app.main --no-window      # 只跑 API
-python -m app.main --no-window --host 0.0.0.0 --port 8800   # 局域网访问（仅可信内网）
+python -m app.main --no-window --host 0.0.0.0 --port 8800   # 局域网访问（仅可信内网，需要访问口令）
 python -m app.main --smoke-test     # 启动、健康检查、退出
 python -m app.main --smoke-test --smoke-out build\smoke.json
 ```
@@ -100,9 +100,14 @@ python -m app.main --smoke-test --smoke-out build\smoke.json
 CSRF 校验拒绝。`--host` 只能与 `--no-window` / `--browser` 搭配：窗口模式始终加载本机地址，
 在那里绑定内网地址会被拒绝并退出。
 
-**仅限可信内网**：接口不带 TLS，任何能连上该端口的设备访问首页即获得会话凭证；请用防火墙把来源
-限制在固定网段。局域网下还可开启访问口令（`TELA_SHARED_SECRET`），页面用 `?k=` 引导、API 走
-Cookie / `X-Tela-Access` 头。详见 [`docs/usage.md`](docs/usage.md)。
+`--dev` 也不能和非回环地址同时使用（开发模式关闭会话校验并开放 `/api/docs`，等同于没有鉴权）。
+**非回环绑定必须有访问口令**：没设 `TELA_SHARED_SECRET` 时应用会生成一个、存进
+`config/secrets.json`，并在控制台打印「局域网访问口令: …」；别的设备要先用该口令打开一次首页。
+脚本 / curl 调 API 时除了会话令牌，还要带 `X-Tela-Access`。
+
+**仅限可信内网**：接口不带 TLS，会话 cookie 只发给本机来源或过了口令门的请求；请用防火墙把来源
+限制在固定网段。需要远程访问请走反向代理 + HTTPS + 访问控制，并让代理转发 `X-Forwarded-For`
+（带转发头的请求不会被当成本机）。详见 [`docs/usage.md`](docs/usage.md)。
 
 源码模式的数据目录是仓库下的 `.devdata/`，可用 `TELA_DATA_DIR` 覆盖。
 

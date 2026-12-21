@@ -15,6 +15,7 @@ from app.events import EventBus
 from app.server import AppContext, create_app
 from app.services import EngineService
 from app.updater import AppUpdater, UpdateError
+from tests.conftest import LOOPBACK_CLIENT
 from tests.hub_server import FakeHub
 from tests.test_server import TOKEN, fake_hardware
 from tests.test_updater import make_release
@@ -46,7 +47,7 @@ def update_env(tmp_path: Path, monkeypatch, fake_probe):
         library_root=tmp_path / "data" / "library",
         updater=updater,
     )
-    with TestClient(create_app(ctx)) as client:
+    with TestClient(create_app(ctx), client=LOOPBACK_CLIENT) as client:
         client.get("/")  # session cookie
         yield client, ctx, tmp_path
 
