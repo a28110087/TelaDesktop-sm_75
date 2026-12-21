@@ -18,7 +18,7 @@ import {
   Sparkles,
   Waypoints,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { api, ApiError } from "../lib/api";
 import { useAccessInfo } from "../lib/access";
@@ -48,6 +48,8 @@ const BASE_STEPS: { key: WizardStepKey; label: string }[] = [
   { key: "done", label: "完成" },
 ];
 
+const ACCESS_STEP: { key: WizardStepKey; label: string } = { key: "access", label: "访问" };
+
 export function Onboarding({
   open,
   bootstrap,
@@ -74,10 +76,23 @@ export function Onboarding({
   const lanOpen = access.data ? !access.data.loopback : false;
   const steps = useMemo(() => {
     if (!lanOpen) return BASE_STEPS;
-    return [...BASE_STEPS.slice(0, 4), { key: "access" as const, label: "访问" }, BASE_STEPS[4]];
+    const doneIndex = BASE_STEPS.findIndex((item) => item.key === "done");
+    return [...BASE_STEPS.slice(0, doneIndex), ACCESS_STEP, ...BASE_STEPS.slice(doneIndex)];
   }, [lanOpen]);
-  const current = steps.find((item) => item.key === stepKey) ?? steps[0];
+  // Access info is async: if the step disappears (LAN -> loopback), fall back to
+  // the final step instead of jumping back to the first one.
+  const activeKey = steps.some((item) => item.key === stepKey) ? stepKey : "done";
+  const current = steps.find((item) => item.key === activeKey) ?? steps[0];
   const stepIndex = steps.indexOf(current);
+
+  // If the "access" step is inserted after the user already reached "done",
+  // move them onto it instead of rendering it as an already-finished step.
+  const accessStepApplied = useRef(false);
+  useEffect(() => {
+    if (!lanOpen || accessStepApplied.current) return;
+    accessStepApplied.current = true;
+    if (stepKey === "done") setStepKey("access");
+  }, [lanOpen, stepKey]);
 
   const verify = useMutation({
     mutationFn: () => api.verify(engine?.version),
@@ -263,16 +278,20 @@ export function Onboarding({
               <SummaryRow
                 label="局域网访问"
                 value={
-                  access.data
-                    ? access.data.loopback
-                      ? "仅本机"
-                      : "局域网可访问"
-                    : "读取中…"
+                  access.isError
+                    ? "读取失败"
+                    : access.data
+                      ? access.data.loopback
+                        ? "仅本机"
+                        : "局域网可访问"
+                      : "读取中…"
                 }
                 ok={
-                  access.data
-                    ? access.data.loopback || !access.data.secretRequired || access.data.secretSet
-                    : true
+                  access.isError
+                    ? false
+                    : access.data
+                      ? access.data.loopback || !access.data.secretRequired || access.data.secretSet
+                      : true
                 }
               />
             </div>
@@ -295,7 +314,7 @@ export function Onboarding({
           <Sparkles size={18} /> 欢迎使用 Tela Desktop
         </span>
       }
-      description="三步完成环境确认。之后可随时在设置中重新运行。"
+      description="按步骤完成环境确认。之后可随时在设置中重新运行。"
       size="lg"
       preventClose
       footer={
@@ -310,7 +329,13 @@ export function Onboarding({
             </Button>
           )}
           {stepIndex < steps.length - 1 ? (
-            <Button variant="primary" trailing={<ArrowRight size={14} />} onClick={() => setStepKey(steps[stepIndex + 1].key)}>
+            <Button
+              variant="primary"
+              trailing={<ArrowRight size={14} />}
+              // 访问信息还在取时先别放行，否则「访问」步骤可能被跳过。
+              disabled={access.isLoading}
+              onClick={() => setStepKey(steps[stepIndex + 1].key)}
+            >
               下一步
             </Button>
           ) : (

@@ -148,11 +148,12 @@ export async function probeAccess(): Promise<boolean> {
 }
 
 /** LAN access state of the local API. */
-export function useAccessInfo() {
+export function useAccessInfo(enabled: boolean = true) {
   return useQuery({
     queryKey: ["access"],
     queryFn: api.accessInfo,
     staleTime: 5_000,
+    enabled,
   });
 }
 
