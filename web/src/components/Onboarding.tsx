@@ -9,6 +9,7 @@ import {
   Cpu,
   Film,
   FolderCog,
+  Globe2,
   PackageCheck,
   RefreshCw,
   Rocket,
@@ -20,21 +21,32 @@ import {
 import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { api, ApiError } from "../lib/api";
+import { useAccessInfo } from "../lib/access";
 import { useDeps } from "../lib/queries";
 import type { Bootstrap, DepInfo } from "../lib/types";
 import { gb } from "../lib/format";
 import { toast } from "../stores/toasts";
 import { useUiStore } from "../stores/ui";
 import { PathPicker } from "./PathPicker";
+import { LanAccessCard } from "./LanAccessCard";
 import { Badge, Button, InlineAlert, Modal, Spinner, StatusPill } from "./ui";
 
-const STEPS = [
+type WizardStepKey = "hardware" | "deps" | "engine" | "paths" | "access" | "done";
+
+/**
+ * Wizard steps.
+ *
+ * The "access" step is inserted only when the local API is reachable from the
+ * LAN (`useAccessInfo().loopback === false`); on a loopback bind the access
+ * info is collapsed into one summary row of the "done" step instead.
+ */
+const BASE_STEPS: { key: WizardStepKey; label: string }[] = [
   { key: "hardware", label: "硬件" },
   { key: "deps", label: "依赖" },
   { key: "engine", label: "引擎" },
   { key: "paths", label: "路径" },
   { key: "done", label: "完成" },
-] as const;
+];
 
 export function Onboarding({
   open,
@@ -49,15 +61,23 @@ export function Onboarding({
 }) {
   const queryClient = useQueryClient();
   const dismissWizard = useUiStore((state) => state.dismissWizard);
-  const [step, setStep] = useState(0);
+  const [stepKey, setStepKey] = useState<WizardStepKey>("hardware");
   const [models, setModels] = useState(bootstrap.settings.settings.paths.models || "");
   const [output, setOutput] = useState(bootstrap.settings.settings.paths.output || "");
   const [verifyResult, setVerifyResult] = useState<null | { ok: boolean; message: string }>(null);
 
   const hardware = bootstrap.hardware;
   const engine = bootstrap.engine.active;
-  const current = STEPS[step];
   const depsQuery = useDeps(open);
+  // Same query key as the settings card (`["access"]`): one fetch, one state.
+  const access = useAccessInfo(open);
+  const lanOpen = access.data ? !access.data.loopback : false;
+  const steps = useMemo(() => {
+    if (!lanOpen) return BASE_STEPS;
+    return [...BASE_STEPS.slice(0, 4), { key: "access" as const, label: "访问" }, BASE_STEPS[4]];
+  }, [lanOpen]);
+  const current = steps.find((item) => item.key === stepKey) ?? steps[0];
+  const stepIndex = steps.indexOf(current);
 
   const verify = useMutation({
     mutationFn: () => api.verify(engine?.version),
@@ -200,6 +220,21 @@ export function Onboarding({
             </InlineAlert>
           </div>
         );
+      case "access":
+        return (
+          <div className="wizard-body">
+            <div className="wizard-hero">
+              <span className="wizard-icon is-warn">
+                <Globe2 size={22} />
+              </span>
+              <div>
+                <h3>局域网访问</h3>
+                <p className="muted">本地 API 已对局域网开放。下面的地址与口令供其他设备访问时使用。</p>
+              </div>
+            </div>
+            <LanAccessCard />
+          </div>
+        );
       default:
         return (
           <div className="wizard-body">
@@ -225,6 +260,21 @@ export function Onboarding({
               />
               <SummaryRow label="模型根" value={models || bootstrap.settings.resolved.models} ok />
               <SummaryRow label="输出目录" value={output || bootstrap.settings.resolved.output} ok />
+              <SummaryRow
+                label="局域网访问"
+                value={
+                  access.data
+                    ? access.data.loopback
+                      ? "仅本机"
+                      : "局域网可访问"
+                    : "读取中…"
+                }
+                ok={
+                  access.data
+                    ? access.data.loopback || !access.data.secretRequired || access.data.secretSet
+                    : true
+                }
+              />
             </div>
             <InlineAlert tone="info">
               进入主界面后建议运行一次“环境体检”，并确认模型文件是否完整。
@@ -232,7 +282,7 @@ export function Onboarding({
           </div>
         );
     }
-  }, [bootstrap, current.key, depsQuery, dismissWizard, engine, hardware, models, onClose, onNavigate, output, verify, verifyResult]);
+  }, [access.data, bootstrap, current.key, depsQuery, dismissWizard, engine, hardware, models, onClose, onNavigate, output, verify, verifyResult]);
 
   return (
     <Modal
@@ -254,13 +304,13 @@ export function Onboarding({
             稍后再说
           </Button>
           <span className="spacer" />
-          {step > 0 && (
-            <Button variant="secondary" icon={<ArrowLeft size={14} />} onClick={() => setStep((value) => Math.max(0, value - 1))}>
+          {stepIndex > 0 && (
+            <Button variant="secondary" icon={<ArrowLeft size={14} />} onClick={() => setStepKey(steps[stepIndex - 1].key)}>
               上一步
             </Button>
           )}
-          {step < STEPS.length - 1 ? (
-            <Button variant="primary" trailing={<ArrowRight size={14} />} onClick={() => setStep((value) => Math.min(STEPS.length - 1, value + 1))}>
+          {stepIndex < steps.length - 1 ? (
+            <Button variant="primary" trailing={<ArrowRight size={14} />} onClick={() => setStepKey(steps[stepIndex + 1].key)}>
               下一步
             </Button>
           ) : (
@@ -272,11 +322,11 @@ export function Onboarding({
       }
     >
       <div className="wizard-steps">
-        {STEPS.map((item, index) => (
-          <div key={item.key} className={clsx("wizard-step", index === step && "is-active", index < step && "is-done")}>
-            <span className="wizard-step-dot">{index < step ? <Check size={11} /> : index + 1}</span>
+        {steps.map((item, index) => (
+          <div key={item.key} className={clsx("wizard-step", index === stepIndex && "is-active", index < stepIndex && "is-done")}>
+            <span className="wizard-step-dot">{index < stepIndex ? <Check size={11} /> : index + 1}</span>
             <span>{item.label}</span>
-            {index < STEPS.length - 1 && <span className="wizard-step-line" />}
+            {index < steps.length - 1 && <span className="wizard-step-line" />}
           </div>
         ))}
       </div>

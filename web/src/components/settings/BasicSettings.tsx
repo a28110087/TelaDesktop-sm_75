@@ -40,7 +40,7 @@ import {
 } from "../ui";
 import { Logo } from "../Logo";
 import { AppUpdateCard } from "../AppUpdateDialog";
-import { LanAccessCard } from "./LanAccessCard";
+import { LanAccessCard } from "../LanAccessCard";
 import { useState } from "react";
 
 const APP_LINKS = [

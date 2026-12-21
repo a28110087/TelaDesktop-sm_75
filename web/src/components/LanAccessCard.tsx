@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Eye, EyeOff, Globe2, RefreshCw, ShieldCheck } from "lucide-react";
-import { ApiError } from "../../lib/api";
-import { useAccessInfo } from "../../lib/access";
+import { ApiError } from "../lib/api";
+import { useAccessInfo } from "../lib/access";
 import {
   Badge,
   Button,
@@ -13,7 +13,7 @@ import {
   InlineAlert,
   KeyValue,
   Spinner,
-} from "../ui";
+} from "./ui";
 
 /**
  * LAN access card.
