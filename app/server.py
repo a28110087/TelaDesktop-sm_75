@@ -37,8 +37,9 @@ from .auth import (
     AccessThrottle,
     SessionAuth,
     access_page_html,
+    access_state,
+    access_summary,
     is_loopback_request,
-    lan_urls,
     resolve_access_secret,
 )
 from .batchplan import BatchPlanError, batch_title, expand_matrix
@@ -1652,7 +1653,7 @@ def create_app(ctx: AppContext) -> FastAPI:
         }
 
     @app.get("/api/bootstrap")
-    async def bootstrap() -> dict[str, Any]:
+    async def bootstrap(request: Request) -> dict[str, Any]:
         hardware = ctx.hardware.get()
         settings_public = ctx.settings.public()
         engine_state = ctx.engine.public_state()
@@ -1681,6 +1682,17 @@ def create_app(ctx: AppContext) -> FastAPI:
         settings_data = settings_public.get("settings", {})
         ui = settings_data.get("ui", {}) if isinstance(settings_data, dict) else {}
         preview_state = ctx.preview_info()
+        # 访问状态摘要：向导首屏就要知道「这台实例绑在哪、局域网从哪访问、
+        # 口令是不是强制」。这里**不含口令明文**——口令只走
+        # GET /api/system/access（那是唯一会泄露明文的地方）。
+        granted = bool(getattr(request.state, "access_granted", False))
+        access = access_summary(
+            bind_host=ctx.bind_host,
+            port=ctx.port,
+            gate=gate,
+            store=ctx.secrets,
+            secret_visible=is_loopback_request(request) or granted,
+        )
         return {
             "app": {
                 "name": "Tela Desktop",
@@ -1729,6 +1741,7 @@ def create_app(ctx: AppContext) -> FastAPI:
                 },
             },
             "firstRun": not bool(ui.get("onboarded")),
+            "access": access,
             "features": {
                 # M2 adds the asset catalog; downloads/serve arrive with the
                 # service console (M6 platform milestone).
@@ -1774,17 +1787,17 @@ def create_app(ctx: AppContext) -> FastAPI:
 
         口令只对「本机」或「过了口令门」的请求可见：远端未授权的客户端拿不到
         这个端点（它和其它 ``/api/*`` 一样要会话凭据），过了门的人本来就知道口令。
+
+        形状由 ``app/auth.py`` 的 ``access_state()`` 定义，这里只做序列化。
         """
         granted = bool(getattr(request.state, "access_granted", False))
-        visible = is_loopback_request(request) or granted
-        return {
-            "bindHost": ctx.bind_host,
-            "loopback": is_loopback(ctx.bind_host),
-            "lanUrls": lan_urls(ctx.bind_host, ctx.port),
-            "secretRequired": gate.enabled,
-            "secretSet": bool(gate.secret),
-            "secret": gate.secret if visible else None,
-        }
+        return access_state(
+            bind_host=ctx.bind_host,
+            port=ctx.port,
+            gate=gate,
+            store=ctx.secrets,
+            secret_visible=is_loopback_request(request) or granted,
+        )
 
     # ------------------------------------------------------------------
     # tela serve console
