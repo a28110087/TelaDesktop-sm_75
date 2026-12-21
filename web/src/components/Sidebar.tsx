@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Cpu,
+  Film,
   Images,
   LayoutDashboard,
   ListVideo,
@@ -18,7 +19,7 @@ import {
 import { useState, type ReactNode } from "react";
 import type { Bootstrap } from "../lib/types";
 import type { Route } from "../lib/router";
-import { MINIMAL_HASH, WORKBENCH_HASH, settingsHash } from "../lib/router";
+import { MINIMAL_HASH, MV_HASH, WORKBENCH_HASH, settingsHash } from "../lib/router";
 import { gb } from "../lib/format";
 import { useUiStore } from "../stores/ui";
 import { BrandMark } from "./Logo";
@@ -38,6 +39,7 @@ interface NavEntry {
 const generateChildren: NavEntry[] = [
   { key: "minimal", label: "极简生成", icon: <WandSparkles size={15} />, href: MINIMAL_HASH, sub: true },
   { key: "generate", label: "工作台", icon: <Sparkles size={15} />, href: WORKBENCH_HASH, sub: true },
+  { key: "mv", label: "MV 制作", icon: <Film size={15} />, href: MV_HASH, sub: true },
 ];
 
 const workspaceNav: NavEntry[] = [
@@ -67,7 +69,7 @@ export function Sidebar({
   const [generateOpen, setGenerateOpen] = useState(true);
   const engine = bootstrap.engine.active;
   const readiness = bootstrap.hardware.readiness;
-  const generateActive = route.name === "generate" || route.name === "minimal";
+  const generateActive = route.name === "generate" || route.name === "minimal" || route.name === "mv";
 
   const renderItem = (item: NavEntry) => {
     // Workspace entries are either their own route name (generate / queue /

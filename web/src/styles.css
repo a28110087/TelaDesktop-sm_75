@@ -1227,6 +1227,11 @@ ul {
   opacity: 0.48;
 }
 
+.btn > svg {
+  display: block;
+  flex: 0 0 auto;
+}
+
 .btn-sm {
   height: 26px;
   padding: 0 9px;
@@ -1304,8 +1309,21 @@ ul {
   background: var(--danger-dim-hover);
 }
 
+.btn-warning {
+  background: var(--warn-dim);
+  border-color: var(--warn-border);
+  color: var(--warn);
+}
+
+.btn-warning:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--warn) 20%, transparent);
+  border-color: var(--warn);
+}
+
 .btn-label {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.15;
 }
 
 .icon-btn {

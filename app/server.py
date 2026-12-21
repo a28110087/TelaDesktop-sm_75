@@ -79,6 +79,9 @@ from .minimal import (
 )
 from .modelplan import missing_for_spec
 from .models import DIT_LAYOUT_UNPRUNED, ModelCatalog
+from .mv import MvError, MvStore
+from .mv_prompt import MvPromptError
+from .mvservice import MvService
 from .modelfiles import (
     ModelFileError,
     cache_stats,
@@ -112,6 +115,7 @@ from .thumbs import cached_thumb
 from .updater import AppUpdater, UpdateError
 from .updateservice import AppUpdateService
 from .spec import (
+    ASPECTS,
     DEFAULT_MODE,
     MAX_STORYBOARD_SHOTS,
     MODE_META,
@@ -284,6 +288,32 @@ class StoryboardExportPayload(BaseModel):
     shots: list[Any] = Field(default_factory=list)
 
 
+class MvStoryboardPayload(BaseModel):
+    audioPath: str = ""
+    imagePath: str = ""
+    songName: str = ""
+    singerName: str = "网络歌手"
+    style: str = ""
+    lyrics: str = ""
+
+
+class MvProjectPayload(BaseModel):
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    storyboard: dict[str, Any] = Field(default_factory=dict)
+    render: dict[str, Any] = Field(default_factory=dict)
+
+
+class MvRenderSettingsPayload(BaseModel):
+    checkpoint: str | None = None
+    quantDit: str | None = None
+    aspect: str | None = None
+    megapixels: float | None = None
+    lora: str | None = None
+    sampler: str | None = None
+    steps: int | None = None
+    selfLift: dict[str, Any] | None = None
+
+
 class RefModPayload(SpecPayload):
     title: str = ""
     overwrite: bool = False
@@ -427,6 +457,14 @@ def _guard_llm_model_switch(ctx: Any, patch: dict[str, Any]) -> None:
 
 
 def _status_for(code: str) -> int:
+    if code.startswith("MV_"):
+        if code in {"MV_BUSY", "MV_CANCELLED", "MV_RENDER_LOCKED"}:
+            return 409
+        if code in {"MV_NOT_FOUND"}:
+            return 404
+        if code in {"MV_FFMPEG_FAILED", "MV_FFMPEG_TIMEOUT", "MV_FFPROBE_MISSING"}:
+            return 502
+        return 400
     if code in {"ENGINE_BUSY", "JOB_NOT_CANCELLABLE", "JOB_ALREADY_RUNNING", "JOB_ACTIVE", "LIBRARY_NO_SPEC", "DEP_BUSY", "DEP_CANCELLED", "LLM_BUSY", "LLM_RENDER_BUSY", "LLM_CANCELLED", "LLM_MODEL_RUNNING", "REFMOD_EXISTS", "UPDATE_BUSY", "SERVE_BUSY", "SERVE_NOT_RUNNING", "SERVE_PORT_IN_USE", "SERVE_RENDER_BUSY"}:
         return 409
     if code in {"SERVE_LAN_DISABLED", "SERVE_LAN_CONFIRM", "ASSET_PATH_FORBIDDEN", "AUTH_REQUIRED"}:
@@ -871,6 +909,16 @@ class AppContext:
             preview_enabled_provider=settings.sampling_preview_enabled,
         )
         self.prompts.render_busy = self._render_busy
+        self.mv = MvStore(paths.mv_dir())
+        self.mvservice = MvService(
+            store=self.mv,
+            runner=self.runner,
+            jobs=self.jobs,
+            ffmpeg_provider=lambda: _ffmpeg_for_thumbs(self),
+            ffprobe_provider=lambda: _ffprobe_for_ctx(self),
+            catalog_provider=lambda: self.models.scan(),
+        )
+        self.mvservice.reconcile()
         # M3 download centre: resumable model downloads against the configured
         # hub endpoint. Partial files live under the data root, never in the
         # model tree, so a half-downloaded file can never be picked as a model.
@@ -1561,6 +1609,20 @@ def create_app(ctx: AppContext) -> FastAPI:
             status_code=_status_for(exc.code),
         )
 
+    @app.exception_handler(MvError)
+    async def mv_error_handler(_request: Request, exc: MvError):
+        return JSONResponse(
+            _error_payload(exc.code, exc.message, exc.detail),
+            status_code=_status_for(exc.code),
+        )
+
+    @app.exception_handler(MvPromptError)
+    async def mv_prompt_error_handler(_request: Request, exc: MvPromptError):
+        return JSONResponse(
+            _error_payload(exc.code, exc.message, exc.detail),
+            status_code=_status_for(exc.code),
+        )
+
     @app.exception_handler(SpecError)
     async def spec_error_handler(_request: Request, exc: SpecError):
         return JSONResponse(_error_payload(exc.code, exc.message, ""), status_code=400)
@@ -2126,6 +2188,7 @@ def create_app(ctx: AppContext) -> FastAPI:
             return (
                 ctx.media.allows(raw, roots)
                 or _draft_references(ctx, raw)
+                or _mv_references(ctx, raw)
                 or _job_artifact(ctx, raw)
             )
 
@@ -2712,6 +2775,172 @@ def create_app(ctx: AppContext) -> FastAPI:
         return {"job": job}
 
     # ------------------------------------------------------------------
+    # MV workbench
+    # ------------------------------------------------------------------
+    @app.get("/api/mv/options")
+    async def mv_options() -> dict[str, Any]:
+        catalog = await run_in_threadpool(ctx.models.scan)
+        roles = (catalog or {}).get("roles") or {}
+        models: list[dict[str, Any]] = []
+        for entry in roles.get("diffusion") or []:
+            if not isinstance(entry, dict) or entry.get("engineLoadable") is False:
+                continue
+            name = str(entry.get("name") or "")
+            lowered = name.lower()
+            if not any(token in lowered for token in ("ref2va", "singularity", "hybrid")):
+                continue
+            quant = str(entry.get("quant") or "")
+            precision = str(entry.get("precision") or "")
+            if quant not in {"int8", "w4a8", "nvfp4"}:
+                if precision in {"int4", "w4a8"}:
+                    quant = "w4a8"
+                elif precision in {"nvfp4", "nvfp4a8"}:
+                    quant = "nvfp4"
+                else:
+                    quant = "int8"
+            models.append(
+                {
+                    "name": name,
+                    "path": str(entry.get("path") or ""),
+                    "quant": quant,
+                    "precision": precision,
+                    "ditLayout": entry.get("ditLayout"),
+                    "experimental": "singularity" not in lowered,
+                }
+            )
+        default = next(
+            (item for item in models if "singularity" in item["name"].lower()),
+            models[0] if models else None,
+        )
+        return {
+            "models": models,
+            "defaultCheckpoint": default["name"] if default else "",
+            "aspects": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+            "resolutions": [
+                {"megapixels": 0.3, "label": "0.3 MP"},
+                {"megapixels": 0.5, "label": "0.5 MP"},
+                {"megapixels": 0.8, "label": "0.8 MP"},
+            ],
+        }
+
+    @app.post("/api/mv/storyboard")
+    async def mv_storyboard(payload: MvStoryboardPayload) -> dict[str, Any]:
+        return await run_in_threadpool(
+            lambda: ctx.prompts.generate_mv_storyboard(
+                payload.model_dump(),
+                ffmpeg=_ffmpeg_for_thumbs(ctx),
+                ffprobe=_ffprobe_for_ctx(ctx),
+            )
+        )
+
+    @app.post("/api/mv/storyboard/cancel")
+    async def mv_storyboard_cancel() -> dict[str, Any]:
+        ctx.prompts.cancel()
+        return {"cancelled": True}
+
+    @app.get("/api/mv/projects")
+    async def mv_projects() -> dict[str, Any]:
+        return {"projects": await run_in_threadpool(ctx.mv.list)}
+
+    @app.post("/api/mv/projects")
+    async def mv_project_create(payload: MvProjectPayload) -> dict[str, Any]:
+        return {
+            "project": await run_in_threadpool(
+                lambda: ctx.mv.create(
+                    inputs=payload.inputs,
+                    storyboard=payload.storyboard,
+                    render=payload.render,
+                )
+            )
+        }
+
+    @app.get("/api/mv/projects/{project_id}")
+    async def mv_project_get(project_id: str) -> dict[str, Any]:
+        return {"project": await run_in_threadpool(ctx.mv.load, project_id)}
+
+    @app.delete("/api/mv/projects/{project_id}")
+    async def mv_project_delete(project_id: str) -> dict[str, Any]:
+        await run_in_threadpool(ctx.mv.delete, project_id)
+        return {"deleted": True}
+
+    @app.patch("/api/mv/projects/{project_id}/render-settings")
+    async def mv_project_settings(
+        project_id: str, payload: MvRenderSettingsPayload
+    ) -> dict[str, Any]:
+        patch = payload.model_dump(exclude_none=True)
+
+        def mutate(project: dict[str, Any]) -> dict[str, Any]:
+            if any(
+                isinstance(shot, dict) and shot.get("status") == "succeeded"
+                for shot in project.get("shots") or []
+            ):
+                raise MvError(
+                    "首个分镜已生成，渲染参数已锁定；请先重置渲染",
+                    "MV_RENDER_LOCKED",
+                )
+            render = dict(project.get("render") or {})
+            render.update(patch)
+            aspect = str(render.get("aspect") or "16:9")
+            if aspect not in ASPECTS:
+                raise MvError(f"不支持的视频比例：{aspect}", "MV_INVALID")
+            try:
+                megapixels = float(render.get("megapixels") or 0.5)
+            except (TypeError, ValueError, OverflowError):
+                raise MvError("分辨率不合法", "MV_INVALID") from None
+            if not 0.2 <= megapixels <= 1.0:
+                raise MvError("分辨率必须在 0.2–1.0 MP 之间", "MV_INVALID")
+            render["megapixels"] = megapixels
+            render["locked"] = False
+            project["render"] = render
+            return project
+
+        return {"project": await run_in_threadpool(lambda: ctx.mv.update(project_id, mutate))}
+
+    @app.post("/api/mv/projects/{project_id}/render")
+    async def mv_project_render(project_id: str) -> dict[str, Any]:
+        _assert_serve_stopped(ctx, "开始 MV 生成")
+        return {"project": await run_in_threadpool(ctx.mvservice.start, project_id)}
+
+    @app.post("/api/mv/projects/{project_id}/stop")
+    async def mv_project_stop(project_id: str) -> dict[str, Any]:
+        return {"project": await run_in_threadpool(ctx.mvservice.stop, project_id)}
+
+    @app.post("/api/mv/projects/{project_id}/merge")
+    async def mv_project_merge(project_id: str) -> dict[str, Any]:
+        return {"project": await run_in_threadpool(ctx.mvservice.merge, project_id)}
+
+    @app.post("/api/mv/projects/{project_id}/reset-render")
+    async def mv_project_reset(project_id: str) -> dict[str, Any]:
+        def mutate(project: dict[str, Any]) -> dict[str, Any]:
+            project["status"] = "confirmed"
+            project["final"] = {
+                "status": "pending",
+                "path": "",
+                "concatPath": "",
+                "videoDurationS": 0,
+                "audioDurationS": 0,
+                "error": "",
+            }
+            render = dict(project.get("render") or {})
+            render["locked"] = False
+            project["render"] = render
+            for shot in project.get("shots") or []:
+                if not isinstance(shot, dict):
+                    continue
+                shot["status"] = "pending"
+                shot["jobId"] = ""
+                shot["audioPath"] = ""
+                shot["rawPath"] = ""
+                shot["videoPath"] = ""
+                shot["error"] = ""
+                shot["attempts"] = 0
+                shot["startedAt"] = ""
+                shot["finishedAt"] = ""
+            return project
+
+        return {"project": await run_in_threadpool(lambda: ctx.mv.update(project_id, mutate))}
+
+    # ------------------------------------------------------------------
     # refmods (M5 · 创作增强)
     # ------------------------------------------------------------------
     @app.get("/api/refmods")
@@ -2941,6 +3170,7 @@ def create_app(ctx: AppContext) -> FastAPI:
         allowed = (
             ctx.media.allows(path, roots)
             or _draft_references(ctx, path)
+            or _mv_references(ctx, path)
             or _job_artifact(ctx, path)
         )
         if not allowed:
@@ -2953,8 +3183,12 @@ def create_app(ctx: AppContext) -> FastAPI:
     @app.get("/api/media/thumb")
     async def media_thumb(path: str, size: int = 512):
         """Legacy thumbnail endpoint used by the queue page."""
-        if not _job_artifact(ctx, path) and not ctx.media.allows(
-            path, [ctx.settings.output_dir(), paths.data_root()]
+        if (
+            not _job_artifact(ctx, path)
+            and not _mv_references(ctx, path)
+            and not ctx.media.allows(
+                path, [ctx.settings.output_dir(), paths.data_root()]
+            )
         ):
             raise HTTPException(status_code=403, detail="该路径不在允许的素材范围内")
         target = Path(os.path.expandvars(os.path.expanduser(path)))
@@ -3631,6 +3865,16 @@ def _ffmpeg_for_thumbs(ctx: AppContext) -> str | None:
     return None
 
 
+def _ffprobe_for_ctx(ctx: AppContext) -> str | None:
+    """Resolve ffprobe next to the discovered ffmpeg (or on ``PATH``)."""
+    ffmpeg = _ffmpeg_for_thumbs(ctx)
+    if ffmpeg:
+        sibling = Path(ffmpeg).with_name("ffprobe.exe")
+        if sibling.is_file():
+            return str(sibling)
+    return shutil.which("ffprobe")
+
+
 def _require_library_path(ctx: AppContext, raw: str) -> None:
     """Only indexed artefacts (or this app's job outputs) may be streamed."""
     if ctx.library.path_allowed(raw) or _job_artifact(ctx, raw):
@@ -3732,6 +3976,36 @@ def _draft_references(ctx: AppContext, raw: str) -> bool:
             continue
         for candidate in _spec_asset_paths(draft.get("spec") or {}):
             if _normalize_path(candidate) == wanted:
+                return True
+    return False
+
+
+def _mv_references(ctx: AppContext, raw: str) -> bool:
+    """True when a saved MV project references this file.
+
+    User songs and singer images live outside the app data root, so the
+    in-process ``MediaGuard`` memory is empty after a restart.  Reading the MV
+    store keeps old projects previewable without widening the global whitelist.
+    """
+    wanted = _normalize_path(raw)
+    if not wanted:
+        return False
+    for item in ctx.mv.list():
+        try:
+            project = ctx.mv.load(str(item["id"]))
+        except MvError:
+            continue
+        inputs = project.get("inputs") if isinstance(project.get("inputs"), dict) else {}
+        candidates = [inputs.get("audioPath"), inputs.get("imagePath")]
+        for shot in project.get("shots") or []:
+            if isinstance(shot, dict):
+                candidates.extend(
+                    [shot.get("audioPath"), shot.get("rawPath"), shot.get("videoPath")]
+                )
+        final = project.get("final") if isinstance(project.get("final"), dict) else {}
+        candidates.append(final.get("path"))
+        for candidate in candidates:
+            if candidate and _normalize_path(candidate) == wanted:
                 return True
     return False
 

@@ -220,6 +220,12 @@ def probe_asset(raw: str) -> dict[str, Any]:
             base["error"] = "无法识别图片尺寸"
     elif kind == "video":
         base.update(probe_video(target))
+    elif kind == "audio":
+        # ``probe_video`` reads format duration even without a video stream, so
+        # audio assets get the duration the MV workbench needs.
+        probe = probe_video(target)
+        if probe.get("durationS") is not None:
+            base["durationS"] = probe["durationS"]
     return base
 
 

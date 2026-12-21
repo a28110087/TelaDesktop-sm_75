@@ -32,7 +32,7 @@ export const cn = clsx;
 /* ------------------------------------------------------------------ */
 /* buttons                                                            */
 /* ------------------------------------------------------------------ */
-type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "outline";
+type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "outline" | "warning";
 type ButtonSize = "sm" | "md" | "lg";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {

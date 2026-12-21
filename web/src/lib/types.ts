@@ -1574,3 +1574,140 @@ export interface LlmStatus {
     model: string;
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* MV workbench                                                       */
+/* ------------------------------------------------------------------ */
+export type MvShotStatus =
+  | "pending"
+  | "queued"
+  | "rendering"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+
+export type MvProjectStatus = "confirmed" | "rendering" | "stopped" | "done" | "failed";
+
+export interface MvInputs {
+  audioPath: string;
+  imagePath: string;
+  songName: string;
+  singerName: string;
+  style: string;
+  lyrics: string;
+  durationS: number;
+}
+
+export interface MvSelfLift {
+  enabled: boolean;
+  stage1Steps: number;
+  scale: number;
+}
+
+export interface MvRenderSettings {
+  checkpoint: string;
+  quantDit: string;
+  aspect: string;
+  megapixels: number;
+  lora: string;
+  sampler: string;
+  steps: number;
+  selfLift: MvSelfLift;
+  locked: boolean;
+}
+
+export interface MvShot {
+  index: number;
+  startMs: number;
+  endMs: number;
+  durationS: number;
+  genFrames: number;
+  keepFrames: number;
+  prompt: string;
+  status: MvShotStatus;
+  jobId: string;
+  audioPath: string;
+  rawPath: string;
+  videoPath: string;
+  error: string;
+  attempts: number;
+  startedAt: string;
+  finishedAt: string;
+}
+
+export interface MvStoryboardShot {
+  start_time: string;
+  end_time: string;
+  duration: number;
+  prompt: string;
+}
+
+export interface MvFinal {
+  status: string;
+  path: string;
+  concatPath: string;
+  videoDurationS: number;
+  audioDurationS: number;
+  error: string;
+}
+
+export interface MvProject {
+  schema: number;
+  id: string;
+  title: string;
+  inputs: MvInputs;
+  storyboard: Record<string, MvStoryboardShot>;
+  render: MvRenderSettings;
+  shots: MvShot[];
+  final: MvFinal;
+  status: MvProjectStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MvProjectSummary {
+  id: string;
+  title: string;
+  songName: string;
+  singerName: string;
+  status: MvProjectStatus;
+  shotCount: number;
+  finishedShots: number;
+  updatedAt: string;
+  createdAt: string;
+}
+
+export interface MvModelOption {
+  name: string;
+  path: string;
+  quant: string;
+  precision: string;
+  ditLayout?: string | null;
+  experimental: boolean;
+}
+
+export interface MvOptions {
+  models: MvModelOption[];
+  defaultCheckpoint: string;
+  aspects: string[];
+  resolutions: { megapixels: number; label: string }[];
+}
+
+export interface MvStoryboardRequest {
+  audioPath: string;
+  imagePath: string;
+  songName: string;
+  singerName: string;
+  style: string;
+  lyrics: string;
+}
+
+export interface MvStoryboardResponse {
+  requestId: string;
+  storyboard: Record<string, MvStoryboardShot>;
+  warnings: { code: string; message: string; field: string }[];
+  meta: Record<string, unknown>;
+  durationS: number;
+  shotCount: number;
+}

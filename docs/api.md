@@ -836,6 +836,45 @@ id 前缀 `builtin:`，只读）。记录形状：`{ id, title, tags, text, mode
 
 ---
 
+### 4.4 MV 工作台
+
+MV 项目保存在 `<data_root>/mv/<projectId>/`：`project.json` 记录输入、分镜 JSON、逐镜状态与
+成片信息；`audio/`、`shots/<NNN>/`、`final/` 保存切片与视频。项目 JSON 为原子写，单进程内由
+`MvStore` 的锁串行更新。分镜提示词使用内置 `h3-mv-spec-v2` 技能，返回 `shot_1..shot_N`。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/mv/options` | 可用的 Ref2VA 基础模型（含 `quant` / `precision` / `ditLayout` / `experimental`）、比例与分辨率候选 |
+| POST | `/api/mv/storyboard` | `{ audioPath, imagePath, songName, singerName, style, lyrics }` → 图像输入 + 技能 + JSON 契约；返回 `{ storyboard, warnings, meta, durationS, shotCount }`，**不落盘** |
+| POST | `/api/mv/storyboard/cancel` | 取消正在生成的分镜请求 |
+| GET | `/api/mv/projects` | `{ projects }`：最近项目摘要（歌名 / 歌手 / 状态 / 完成镜数 / 更新时间） |
+| POST | `/api/mv/projects` | `{ inputs, storyboard, render }`：确认分镜并持久化；`inputs.durationS` 必须由 `/api/media/probe` 探测后传入 |
+| GET | `/api/mv/projects/{id}` | `{ project }`：输入、`storyboard`、`render`、`shots`、`final`、`status` |
+| DELETE | `/api/mv/projects/{id}` | 删除项目目录与全部媒体 |
+| PATCH | `/api/mv/projects/{id}/render-settings` | 首次有镜头成功前修改 `checkpoint` / `quantDit` / `aspect` / `megapixels`；成功后 `409 MV_RENDER_LOCKED` |
+| POST | `/api/mv/projects/{id}/render` | 开始或继续逐镜生成；一次只允许一个 MV 项目在跑（`409 MV_BUSY`），`tela serve` 运行时返回 `SERVE_BUSY` |
+| POST | `/api/mv/projects/{id}/stop` | 取消当前镜并停止后续提交；已完成镜头保留 |
+| POST | `/api/mv/projects/{id}/merge` | 重新拼接并替换完整音轨；要求所有镜头 `succeeded` |
+| POST | `/api/mv/projects/{id}/reset-render` | 清空分镜视频与成片、保留分镜 JSON，解锁参数 |
+
+分镜规则：
+
+- `duration < 14` 时生成 `floor(duration) + 1` 秒，`duration >= 14` 时按 15 秒；生成帧数吸附到
+  `5 + 17k`，最终只保留 `ceil(duration * 24)` 帧并加上该时间段的原音频。
+- 每镜独立输出目录 `shots/<NNN>/`，引擎原始产物 `raw.mp4` 经 ffmpeg 截帧/加音频后写
+  `shot.mp4`；全部完成后 `final/concat.mp4` 重编码拼接，再由 `final/mv.mp4` 用完整歌曲替换音轨
+  （`-shortest`，以视频/歌曲较短者为准）。
+- 每个分镜的 spec 复用 `ref2va-multi`：`<Picture 1>` 仅在该镜提示词引用歌手时传入；音频切片
+  始终作为 `<Audio 1>` 参考，`audio.mode = forced`，不生成新音频。
+- 重启后 `rendering/queued` 会被对账为 `stopped/interrupted`，点「继续生成」只重投未完成镜头。
+- 前端 1.5 秒轮询项目详情；当前镜的实时进度/采样预览仍走 `/api/jobs/{id}` 与
+  `/api/jobs/{id}/preview`。
+- 媒体白名单新增 MV 项目引用：旧项目重新打开后，歌曲、参考图、切片与产物仍可预览。
+- 错误码：`MV_*` 默认 400；`MV_BUSY` / `MV_CANCELLED` / `MV_RENDER_LOCKED` → 409；
+  `MV_NOT_FOUND` → 404；`MV_FFMPEG_FAILED` / `MV_FFMPEG_TIMEOUT` / `MV_FFPROBE_MISSING` → 502。
+
+---
+
 ## 5. 模型、草稿与素材
 
 | 方法 | 路径 | 说明 |

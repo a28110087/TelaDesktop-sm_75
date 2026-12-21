@@ -5,6 +5,8 @@ export type Route =
   | { name: "generate" }
   /** 极简生成: fixed 8-step profile, no workbench surface. */
   | { name: "minimal" }
+  /** MV 工作台: song inputs → storyboard JSON → per-shot render → final MV. */
+  | { name: "mv"; projectId: string }
   | { name: "queue"; jobId: string }
   | { name: "library"; itemId: string }
   /** Assets page; `key === "downloads"` opens with the download centre focused. */
@@ -36,6 +38,7 @@ export function parseHash(hash: string): Route {
     // group. `#/generate` and `#/generate/workbench` both open the workbench so
     // old bookmarks keep working; the group header itself is not a route.
     if (parts[1] === "minimal") return { name: "minimal" };
+    if (parts[1] === "mv") return { name: "mv", projectId: parts[2] || "" };
     return { name: "generate" };
   }
   if (parts[0] === "queue") return { name: "queue", jobId: parts[1] || "" };
@@ -73,6 +76,13 @@ export function queueHash(jobId = ""): string {
 
 /** 极简生成 page (second-level under the 生成 group). */
 export const MINIMAL_HASH = "#/generate/minimal";
+
+/** MV 工作台 page (second-level under the 生成 group). */
+export const MV_HASH = "#/generate/mv";
+
+export function mvHash(projectId = ""): string {
+  return projectId ? `${MV_HASH}/${projectId}` : MV_HASH;
+}
 
 /** Canonical workbench hash; `#/generate` remains a legacy alias. */
 export const WORKBENCH_HASH = "#/generate/workbench";
@@ -154,6 +164,8 @@ export function rememberableHash(route: Route): string | null {
       return WORKBENCH_HASH;
     case "minimal":
       return MINIMAL_HASH;
+    case "mv":
+      return MV_HASH;
     case "queue":
       return "#/queue";
     case "library":

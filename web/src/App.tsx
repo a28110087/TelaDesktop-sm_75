@@ -26,6 +26,7 @@ import { Button, Card, CardBody, PageMetaProvider, Spinner, TooltipProvider } fr
 import { OverviewPage } from "./pages/Overview";
 import { GeneratePage } from "./pages/Generate";
 import { MinimalPage } from "./pages/Minimal";
+import { MvPage } from "./pages/Mv";
 import { QueuePage } from "./pages/Queue";
 import { SettingsPage } from "./pages/Settings";
 import { ServePage } from "./pages/Serve";
@@ -234,6 +235,8 @@ export default function App() {
         return <GeneratePage bootstrap={bootstrap} onNavigate={navigate} />;
       case "minimal":
         return <MinimalPage bootstrap={bootstrap} onNavigate={navigate} />;
+      case "mv":
+        return <MvPage key={route.projectId} projectId={route.projectId} onNavigate={navigate} />;
       case "queue":
         return <QueuePage key={route.jobId} initialJobId={route.jobId} />;
       case "library":

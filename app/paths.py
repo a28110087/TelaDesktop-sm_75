@@ -170,6 +170,19 @@ def h3_skill_dir() -> Path:
     return app_dir() / "resources" / "skills" / "h3-prompt-writing"
 
 
+def mv_skill_dir() -> Path:
+    """Bundled ``h3-mv-spec-v2`` skill (read-only)."""
+    bundled = resource_root() / "resources" / "skills" / "h3-mv-spec-v2"
+    if bundled.is_dir():
+        return bundled
+    return app_dir() / "resources" / "skills" / "h3-mv-spec-v2"
+
+
+def mv_dir() -> Path:
+    """MV projects and their intermediate/final media."""
+    return data_root() / "mv"
+
+
 def user_secrets_path() -> Path:
     """Local-only secrets (never part of ``settings.json`` or diagnostics)."""
     return config_dir() / "secrets.json"
@@ -249,6 +262,7 @@ def ensure_runtime_dirs() -> None:
         llama_tools_dir(),
         ffmpeg_tools_dir(),
         tools_downloads_dir(),
+        mv_dir(),
     ):
         p.mkdir(parents=True, exist_ok=True)
 

@@ -32,6 +32,12 @@ import type {
   ModelDeleteResult,
   ModelImportResult,
   ModelMoveResult,
+  MvOptions,
+  MvProject,
+  MvProjectSummary,
+  MvRenderSettings,
+  MvStoryboardRequest,
+  MvStoryboardResponse,
   Preset,
   PreviewResult,
   ProbeResult,
@@ -247,6 +253,54 @@ export const api = {
     request<{ spec: Spec }>(`/api/spec/defaults?mode=${encodeURIComponent(mode)}`),
   minimalProfile: (mode: string) =>
     request<MinimalProfileEnvelope>(`/api/minimal/profile?mode=${encodeURIComponent(mode)}`),
+
+  // -- MV workbench -----------------------------------------------------
+  mvOptions: () => request<MvOptions>("/api/mv/options"),
+  mvStoryboard: (payload: MvStoryboardRequest) =>
+    request<MvStoryboardResponse>("/api/mv/storyboard", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  mvCancelStoryboard: () =>
+    request<{ cancelled: boolean }>("/api/mv/storyboard/cancel", { method: "POST" }),
+  mvProjects: () => request<{ projects: MvProjectSummary[] }>("/api/mv/projects"),
+  mvCreateProject: (payload: {
+    inputs: Record<string, unknown>;
+    storyboard: Record<string, unknown>;
+    render: Partial<MvRenderSettings>;
+  }) =>
+    request<{ project: MvProject }>("/api/mv/projects", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  mvProject: (id: string) =>
+    request<{ project: MvProject }>(`/api/mv/projects/${encodeURIComponent(id)}`),
+  mvDeleteProject: (id: string) =>
+    request<{ deleted: boolean }>(`/api/mv/projects/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  mvUpdateSettings: (id: string, settings: Partial<MvRenderSettings>) =>
+    request<{ project: MvProject }>(
+      `/api/mv/projects/${encodeURIComponent(id)}/render-settings`,
+      { method: "PATCH", body: JSON.stringify(settings) },
+    ),
+  mvRender: (id: string) =>
+    request<{ project: MvProject }>(`/api/mv/projects/${encodeURIComponent(id)}/render`, {
+      method: "POST",
+    }),
+  mvStop: (id: string) =>
+    request<{ project: MvProject }>(`/api/mv/projects/${encodeURIComponent(id)}/stop`, {
+      method: "POST",
+    }),
+  mvMerge: (id: string) =>
+    request<{ project: MvProject }>(`/api/mv/projects/${encodeURIComponent(id)}/merge`, {
+      method: "POST",
+    }),
+  mvResetRender: (id: string) =>
+    request<{ project: MvProject }>(
+      `/api/mv/projects/${encodeURIComponent(id)}/reset-render`,
+      { method: "POST" },
+    ),
   batchJobs: (payload: BatchRequest) =>
     request<BatchResult>("/api/jobs/batch", { method: "POST", body: JSON.stringify(payload) }),
   exportQueue: (includeFinished = true) =>

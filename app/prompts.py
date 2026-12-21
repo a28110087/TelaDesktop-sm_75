@@ -15,6 +15,15 @@ from .config import SettingsStore
 from .events import EventBus
 from .llm_cloud import CloudProvider
 from .llm_common import ChatResult, LlmError
+from .mv_prompt import (
+    MvPromptError,
+    MvStoryboardResult,
+    build_mv_messages,
+    lyrics_have_timeline,
+    normalize_mv_storyboard,
+    parse_mv_storyboard,
+    repair_instruction,
+)
 from .prompt_language import normalize_output_language
 from .prompt_h3 import (
     MAX_REPAIR_ATTEMPTS,
@@ -201,6 +210,185 @@ class PromptService:
         finally:
             self._active_id = ""
             self._lock.release()
+
+    # -- MV storyboard --------------------------------------------------
+    def generate_mv_storyboard(
+        self,
+        payload: dict[str, Any],
+        *,
+        ffmpeg: str | Path | None = None,
+        ffprobe: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """Generate one validated MV shot JSON with the vision-capable provider."""
+        audio_path = str(payload.get("audioPath") or "").strip()
+        image_path = str(payload.get("imagePath") or "").strip()
+        song_name = str(payload.get("songName") or "").strip()
+        singer_name = str(payload.get("singerName") or "").strip() or "网络歌手"
+        style = str(payload.get("style") or "").strip()
+        lyrics = str(payload.get("lyrics") or "")
+        if not audio_path:
+            raise MvPromptError("请选择歌曲音频文件", "MV_AUDIO_REQUIRED")
+        if not image_path:
+            raise MvPromptError("请选择歌手形象参考图", "MV_SINGER_IMAGE_REQUIRED")
+        if not song_name:
+            raise MvPromptError("歌名不能为空", "MV_SONG_NAME_REQUIRED")
+
+        config = self.settings.section("promptAssistant")
+        provider = str(config.get("provider") or "off")
+        status = self.status()
+        if provider not in {"cloud", "local"}:
+            raise MvPromptError("请先在设置中启用提示词助手（云端或本地）", "MV_LLM_NOT_CONFIGURED")
+        if not status.get("vision", {}).get("ready"):
+            reason = str(status.get("vision", {}).get("reason") or "当前模型不支持图像输入")
+            raise MvPromptError(reason, "MV_LLM_VISION_REQUIRED")
+        if not self._lock.acquire(blocking=False):
+            raise MvPromptError("已有一个提示词生成请求在进行", "MV_BUSY")
+
+        request_id = f"mv-{_secrets.token_hex(4)}"
+        self._active_id = request_id
+        self._cancel.clear()
+        started = time.perf_counter()
+        try:
+            info = assetvision.probe_audio_info(Path(audio_path), ffprobe=ffprobe)
+            duration = info.get("durationS")
+            if not isinstance(duration, (int, float)) or float(duration) <= 0:
+                raise MvPromptError(
+                    "无法读取歌曲时长，请确认音频文件可用且 ffprobe 已安装",
+                    "MV_AUDIO_DURATION_INVALID",
+                )
+            vision_config = config.get("vision") or {}
+            prepared = assetvision.prepare_asset(
+                {"path": image_path, "kind": "image", "name": Path(image_path).name},
+                ffmpeg=ffmpeg,
+                ffprobe=ffprobe,
+                max_edge=assetvision.clamp_image_edge(vision_config.get("maxImageEdge")),
+            )
+            if not prepared.images:
+                raise MvPromptError("无法读取歌手形象参考图", "MV_SINGER_IMAGE_INVALID")
+            messages = build_mv_messages(
+                song_name=song_name,
+                singer_name=singer_name,
+                style=style,
+                lyrics=lyrics,
+                duration_s=float(duration),
+                image=prepared.images[0],
+                image_name=Path(image_path).name,
+            )
+            timed = lyrics_have_timeline(lyrics)
+            best = None
+            last_content = ""
+            attempts = 0
+            for attempt in range(3):
+                attempts = attempt + 1
+                result = self._chat_mv(provider, messages, config)
+                last_content = result.content
+                try:
+                    parsed = parse_mv_storyboard(last_content)
+                    normalized = normalize_mv_storyboard(
+                        parsed,
+                        duration_ms=int(round(float(duration) * 1000)),
+                        lyrics_timeline=timed,
+                        song_name=song_name,
+                        singer_name=singer_name,
+                    )
+                    defects = normalized.defects
+                except MvPromptError as exc:
+                    normalized = None
+                    defects = [{"code": exc.code, "message": exc.message, "field": ""}]
+                if normalized is not None and (
+                    best is None or len(normalized.defects) < len(best.defects)
+                ):
+                    best = normalized
+                if normalized is not None and not normalized.defects:
+                    break
+                if attempt >= 2:
+                    break
+                repair = repair_instruction(MvStoryboardResult(defects=defects))
+                messages = [
+                    *messages,
+                    {"role": "assistant", "content": last_content},
+                    {"role": "user", "content": repair},
+                ]
+            if best is None:
+                raise MvPromptError("模型没有返回可解析的分镜 JSON", "MV_STORYBOARD_NOT_JSON")
+            if best.defects:
+                first = best.defects[0]
+                raise MvPromptError(
+                    "分镜 JSON 未通过校验，请重新生成",
+                    "MV_STORYBOARD_INVALID",
+                    f"{first.get('code')}: {first.get('field') or '-'} {first.get('message')}",
+                )
+            meta = result.as_meta()
+            meta["elapsedMs"] = int((time.perf_counter() - started) * 1000)
+            meta["attempts"] = attempts
+            meta["shotCount"] = best.shot_count
+            meta["warnings"] = best.warnings
+            return {
+                "requestId": request_id,
+                "storyboard": best.storyboard,
+                "warnings": best.warnings,
+                "meta": meta,
+                "durationS": round(float(duration), 3),
+                "shotCount": best.shot_count,
+            }
+        finally:
+            self._active_id = ""
+            self._lock.release()
+
+    def _chat_mv(
+        self,
+        provider: str,
+        messages: list[dict[str, Any]],
+        config: dict[str, Any],
+    ) -> ChatResult:
+        if provider == "cloud":
+            cloud = config.get("cloud") or {}
+            vision = config.get("vision") or {}
+            max_tokens = int(cloud.get("maxTokens") or 8192)
+            return self.cloud.chat(
+                messages,
+                model=str(vision.get("model") or "").strip() or None,
+                temperature=0.4,
+                max_tokens=min(32768, max(8192, max_tokens)),
+                timeout=max(300.0, float(cloud.get("timeoutS") or 300)),
+                cancel=self._cancel,
+            )
+        if self.local is None:
+            raise LlmError("LLM_NOT_INSTALLED", "未配置本地 llama.cpp")
+        local = config.get("local") or {}
+        return self.local.chat(
+            messages,
+            temperature=0.4,
+            max_tokens=self._mv_local_tokens(messages, local),
+            timeout=600,
+            cancel=self._cancel,
+            enable_thinking=False,
+        )
+
+    def _mv_local_tokens(
+        self,
+        messages: list[dict[str, Any]],
+        config: dict[str, Any],
+    ) -> int:
+        ctx = int(config.get("ctxSize") or 32768)
+        text_tokens = 0
+        for message in messages:
+            content = message.get("content")
+            if isinstance(content, str):
+                text_tokens += estimate_tokens(content)
+            elif isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict) and part.get("type") == "text":
+                        text_tokens += estimate_tokens(str(part.get("text") or ""))
+        # Reserve room for the attached image and chat-template overhead.
+        available = ctx - text_tokens - 2500
+        if available < 2048:
+            raise LlmError(
+                "LLM_CONTEXT_TOO_SMALL",
+                "本地模型上下文不足以生成 MV 分镜",
+                f"ctx={ctx}, prompt≈{text_tokens}, reserve=2500",
+            )
+        return min(16384, available)
 
     # -- internals ------------------------------------------------------
     def _run(
