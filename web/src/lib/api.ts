@@ -66,13 +66,16 @@ export class ApiError extends Error {
   code: string;
   detail: string;
   status: number;
+  /** Seconds the server asked us to wait (`Retry-After`), when it sent one. */
+  retryAfter?: number;
 
-  constructor(message: string, code = "INTERNAL", detail = "", status = 0) {
+  constructor(message: string, code = "INTERNAL", detail = "", status = 0, retryAfter?: number) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.detail = detail;
     this.status = status;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -94,11 +97,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const body = payload as ApiErrorBody | null;
     const error = body && typeof body === "object" && "error" in body ? body.error : null;
+    const retryAfterHeader = response.headers.get("retry-after");
+    const retryAfter = retryAfterHeader ? Number.parseInt(retryAfterHeader, 10) : Number.NaN;
     throw new ApiError(
       error?.message || `请求失败（HTTP ${response.status}）`,
       error?.code || "HTTP_ERROR",
       error?.detail || (typeof payload === "string" ? payload : ""),
       response.status,
+      Number.isFinite(retryAfter) ? Math.max(0, retryAfter) : undefined,
     );
   }
   return payload as T;

@@ -7,7 +7,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { api, ApiError } from "./lib/api";
-import { describeAuthError, reportAuthError, useAuthGate } from "./lib/access";
+import { describeAuthError, isAuthError, probeAccess, reportAuthError, useAuthGate } from "./lib/access";
 import type { AuthErrorInfo } from "./lib/access";
 import { useBootstrap } from "./lib/queries";
 import type { AppUpdateEnvelope } from "./lib/types";
@@ -175,17 +175,7 @@ export default function App() {
   }, [navigate, queryClient]);
 
   if (authError) {
-    return (
-      <AuthGateScreen
-        error={authError}
-        onRetry={() => {
-          useAuthGate.getState().clear();
-          void bootstrapQuery.refetch();
-          void queryClient.invalidateQueries();
-        }}
-        onDismiss={() => useAuthGate.getState().clear()}
-      />
-    );
+    return <AuthGateScreen error={authError} />;
   }
 
   if (bootstrapQuery.isLoading) {
@@ -301,14 +291,15 @@ export default function App() {
 }
 
 const queryClient = new QueryClient({
-  // Auth rejections are not a toast: they replace the page with an actionable
-  // screen, so the reason stays visible instead of scrolling away.
+  // Auth rejections are not a toast: 401/403 replace the page with an
+  // actionable screen (429 is a warning toast and the page stays). Retrying
+  // them would only delay that verdict and send the same doomed request twice.
   queryCache: new QueryCache({ onError: (error) => reportAuthError(error) }),
   mutationCache: new MutationCache({ onError: (error) => reportAuthError(error) }),
   defaultOptions: {
     queries: {
       staleTime: 15_000,
-      retry: 1,
+      retry: (failureCount, error) => !isAuthError(error) && failureCount < 1,
       refetchOnWindowFocus: false,
     },
   },
@@ -323,20 +314,16 @@ export function Root() {
 }
 
 /**
- * Full-page stand-in for an auth rejection (ACCESS_DENIED / AUTH_REQUIRED /
- * ACCESS_LOCKED). It replaces the app instead of raising a toast, because the
- * reason ("your session died", "the LAN secret is missing") is the one thing
- * the user has to act on.
+ * Full-page stand-in for a rejected credential (`ACCESS_DENIED` /
+ * `AUTH_REQUIRED`). It replaces the app instead of raising a toast, because
+ * the reason ("your session died", "the LAN secret is missing") is the one
+ * thing the user has to act on.
+ *
+ * Rate limiting (`ACCESS_LOCKED`) never reaches this screen: it is temporary
+ * and per-source, so it stays a warning toast and the page keeps working.
  */
-function AuthGateScreen({
-  error,
-  onRetry,
-  onDismiss,
-}: {
-  error: AuthErrorInfo;
-  onRetry: () => void;
-  onDismiss: () => void;
-}) {
+function AuthGateScreen({ error }: { error: AuthErrorInfo }) {
+  const queryClient = useQueryClient();
   const { title, hint } = describeAuthError(error.code);
   const detail = [
     `错误码：${error.code}`,
@@ -346,22 +333,46 @@ function AuthGateScreen({
     .filter(Boolean)
     .join("\n");
 
+  // The credential is usually repaired elsewhere (another tab opening ?k=, a
+  // restarted service). Probe the API until it accepts us again, then drop the
+  // gate on our own instead of making the user guess when to retry.
+  useEffect(() => {
+    let cancelled = false;
+    const check = async () => {
+      if (await probeAccess()) {
+        if (cancelled) return;
+        useAuthGate.getState().clear();
+        await queryClient.invalidateQueries();
+      }
+    };
+    const timer = window.setInterval(() => {
+      void check();
+    }, 4_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [queryClient]);
+
+  const retry = () => {
+    useAuthGate.getState().clear();
+    void queryClient.invalidateQueries();
+  };
+
   return (
     <div className="boot-screen">
       <Card className="boot-error">
         <CardBody>
           <h1>{title}</h1>
           <p className="muted">{hint}</p>
+          <p className="muted small">凭据恢复后会自动重试，无需手动刷新。</p>
           <pre className="boot-error-detail">{detail}</pre>
           <div className="row gap-2">
-            <Button variant="primary" onClick={onRetry}>
+            <Button variant="primary" onClick={retry}>
               重试
             </Button>
             <Button variant="ghost" onClick={() => window.location.reload()}>
               重新载入界面
-            </Button>
-            <Button variant="ghost" onClick={onDismiss}>
-              忽略并返回
             </Button>
           </div>
         </CardBody>
