@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -20,6 +21,7 @@ from app.auth import (
     SessionAuth,
     is_loopback_host,
     resolve_access_secret,
+    secret_fingerprint,
 )
 from app.config import SettingsStore
 from app.engine import EngineManager
@@ -353,3 +355,48 @@ def test_access_gate_is_disabled_without_a_secret() -> None:
     assert not gate.enabled
     assert not gate.secret_matches("")
     assert not gate.cookie_matches("whatever")
+
+
+# --- 14. 口令不进日志（诊断包会原样带走 logs/） ---------------------------
+
+
+def test_secret_fingerprint_never_contains_the_secret() -> None:
+    fingerprint = secret_fingerprint(SECRET)
+    assert fingerprint
+    assert SECRET not in fingerprint
+    assert secret_fingerprint(SECRET) == fingerprint
+    assert secret_fingerprint("another-secret") != fingerprint
+    assert secret_fingerprint("") == ""
+
+
+def test_lan_banner_logs_only_the_fingerprint(caplog) -> None:
+    with caplog.at_level(logging.INFO, logger="app.main"):
+        main_mod._log_access_banner(main_mod.log, SECRET, ["http://192.168.1.6:8800/"])
+    assert secret_fingerprint(SECRET) in caplog.text
+    assert SECRET not in caplog.text
+    # 口令为空或没有局域网地址时不该打这一行
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="app.main"):
+        main_mod._log_access_banner(main_mod.log, "", ["http://192.168.1.6:8800/"])
+        main_mod._log_access_banner(main_mod.log, SECRET, [])
+    assert caplog.text == ""
+
+
+# --- 15. 带转发头的请求不享受本机豁免（反向代理 fail-closed） -------------
+
+
+def test_forwarded_headers_disable_the_loopback_bypass(tmp_path) -> None:
+    with _client(tmp_path, bind_host="192.168.1.6", secret=SECRET, address=LOOPBACK) as client:
+        page = client.get("/", headers={"X-Forwarded-For": "203.0.113.9"})
+        assert page.status_code == 401
+        assert "tela_session" not in page.headers.get("set-cookie", "")
+        denied = client.get("/api/settings", headers={"X-Forwarded-For": "203.0.113.9"})
+        assert denied.status_code == 401
+        assert denied.json()["error"]["code"] == "ACCESS_DENIED"
+
+
+def test_forwarded_proto_alone_also_disables_the_bypass(tmp_path) -> None:
+    with _client(tmp_path, bind_host="192.168.1.6", secret=SECRET, address=LOOPBACK) as client:
+        page = client.get("/", headers={"X-Forwarded-Proto": "https"})
+        assert page.status_code == 401
+        assert "tela_session" not in page.headers.get("set-cookie", "")

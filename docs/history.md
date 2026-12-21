@@ -1,4 +1,4 @@
-# 历史归档 · 交付与验证记录
+﻿# 历史归档 · 交付与验证记录
 
 > 本文件是 `AGENTS.md` §1「当前状态」的完整归档。§0 是 **0.6.0** 的增量，
 > §1 是 **0.5.0** 的增量，
@@ -13,6 +13,49 @@
 > **版本归并（2026-12-16）**：`0.11.1` / `0.11.2` 是 0.11.0 发布前的内部构建记录；
 > 当时用过的内部构建号 `0.12.0` 已废弃。**正式 `0.12.0` 是 SelfLift 接入版**，见下方
 > 第一节日志；下面 0.14–0.16 保留为 0.11.0 的内部构建归档，不再作为独立版本发布。
+
+---
+
+## 本地 API 鉴权重构（合入 main，未单独发版；2026-12-21）
+
+> 来源：PR #8（分支 `feat/auth-hardening`，作者 `q696632-star`）。合入前 main 已经发到
+> `0.14.0`，README 被重写过，所以这次是 rebase 式合并 + 手工解决 README 冲突；版本号不动，
+> 按仓库惯例发布时统一 bump。
+>
+> 背景：PR #5 / #6 把局域网访问做到「能用」，但留下几个问题——`tela_session` 在**没设口令**时
+> 会被下发给任何能连到端口的客户端（包括 `GET /assets/<任意>.js`），拿到 cookie 就能调全部
+> `/api`；`tela_access` 的值是 `sha256(口令)`，弱口令可离线爆破且不随进程变化；会话 cookie
+> 直接装**原始令牌**（令牌明文落在单实例文件里）；非回环绑定**不强制**口令；`--dev` 关闭
+> 会话校验却能和 `--host 0.0.0.0` 同时用（等于没有鉴权）。
+>
+> 实现：新增 `app/auth.py` 承载 `SessionAuth` / `AccessGate` / `AccessThrottle` /
+> `access_page_html()` / `resolve_access_secret()` / `lan_urls()` / `secret_fingerprint()`。
+> `tela_session` 改为 `HMAC(token, "tela-session")`，且只在「来源是回环」或「请求已过口令门」
+> 时下发；`tela_access` 改为 `HMAC(进程内随机 32 字节, "tela-access")`，与口令无关、重启即失效；
+> 所有比较走 `hmac.compare_digest`。非回环绑定强制口令（`TELA_SHARED_SECRET` →
+> `config/secrets.json` 的 `lanAccessSecret` → 自动生成并持久化，控制台打印）；`--dev` 与非
+> 回环绑定互斥（退出码 2）；新增只读端点 `GET /api/system/access`（`secret` 只对本机来源或已过
+> 口令门的请求返回）；`SecretStore` 增加 `lanAccessSecret` 读写。
+>
+> 合入时的复核修复（本次追加）：
+> ① **口令不再进日志**：启动横幅改为 `_log_access_banner()`，日志里只写
+> `secret_fingerprint()`（前 4 位 + SHA-256 前 8 位）；完整口令只出现在控制台、
+> `config/secrets.json`、单实例文件与 `/api/system/access`。原因是诊断包会把 `logs/app-*.log`
+> 原样打进 zip，而 `_redact()` 只处理设置里的字典键、不处理日志文本。
+> ② **反向代理失败关闭**：`is_loopback_request()` 遇到 `X-Forwarded-For` /
+> `X-Forwarded-Proto` / `X-Forwarded-Host` / `Forwarded` 一律不认「本机」，避免同机反代或放宽
+> `FORWARDED_ALLOW_IPS` 后伪造 `X-Forwarded-For: 127.0.0.1` 绕过口令门；`docs/usage.md` 与
+> `docs/api.md` 写明「代理必须转发 XFF、不要放宽 FORWARDED_ALLOW_IPS」。
+> ③ **冲突解决**：main 的 README「局域网模式的边界」已重写，按新行为合并（强制口令、脚本需带
+> `X-Tela-Access`、反代转发 `X-Forwarded-For`）；AGENTS §1 里写错版本号的旧条目移入本文件，
+> §5.2 增补四条不变量（派生 cookie / 强制口令 / 口令只进指纹 / 转发头 fail-closed）。
+>
+> 破坏性变更：非回环绑定下，只带 `X-Tela-Token` 的旧脚本会先收到 `401 ACCESS_DENIED`，
+> 需要补 `X-Tela-Access`（或先用 `?k=` 换 cookie）。桌面 / 回环用法不变。
+>
+> 验证：合并树（0.14.0 + PR + 上述修复）上 `pytest` **1279 passed**，含新增
+> `tests/test_auth.py` 22 条（其中 4 条为本次追加：口令指纹、启动横幅不泄露口令、带
+> `X-Forwarded-For` / `X-Forwarded-Proto` 时不享受本机豁免）；`web/` 无改动，未跑 tsc。
 
 ---
 

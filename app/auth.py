@@ -60,15 +60,49 @@ def is_loopback_host(host: str) -> bool:
     return raw in LOOPBACK_HOSTS or raw.startswith("127.")
 
 
+# 反向代理会改写 ``request.client``（uvicorn 只为回环对端信任 X-Forwarded-*）。
+# 只要请求带着转发头，就一律不认「本机来源」：否则同机反代、或把
+# FORWARDED_ALLOW_IPS 放宽之后伪造 ``X-Forwarded-For: 127.0.0.1``，都能重新拿回
+# 本机豁免，把口令门整个绕过去。失败关闭。
+FORWARDED_HEADERS = ("x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "forwarded")
+
+
 def is_loopback_request(request: Any) -> bool:
     """True when the peer of ``request`` is on the loopback interface.
 
     This is the trust anchor for handing out a session cookie: a request that
     arrives over loopback was made by somebody sitting at this machine.
+
+    Requests carrying forwarding headers are never trusted, even from a
+    loopback peer: a same-host reverse proxy (or a widened
+    ``FORWARDED_ALLOW_IPS``) would otherwise turn every remote client into a
+    loopback client and silently disable the LAN access gate.
     """
     client = getattr(request, "client", None)
     host = getattr(client, "host", "") if client is not None else ""
-    return is_loopback_host(str(host or ""))
+    if not is_loopback_host(str(host or "")):
+        return False
+    headers = getattr(request, "headers", None)
+    if headers is not None:
+        for name in FORWARDED_HEADERS:
+            if headers.get(name):
+                return False
+    return True
+
+
+def secret_fingerprint(secret: str) -> str:
+    """A short, non-reversible label for a secret, safe to write to a log.
+
+    The full LAN password goes to the console, ``config/secrets.json``, the
+    single-instance file and ``GET /api/system/access``; logs end up in
+    diagnostics bundles that users hand to other people, so they only get
+    this fingerprint.
+    """
+    value = (secret or "").strip()
+    if not value:
+        return ""
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:8]
+    return f"{value[:4]}…{digest}"
 
 
 class SessionAuth:

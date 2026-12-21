@@ -773,6 +773,12 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
   远端设备拿不到它（没有口令时更拿不到）；但能连上该端口并过了口令门的设备
   等同于完整控制权（可改路径、删引擎、触发下载）。
 - 不要把端口映射到公网；需要远程访问请走反向代理 + HTTPS + 访问控制。
+- **同机反向代理必须转发 `X-Forwarded-For`**：应用把带 `X-Forwarded-For` /
+  `X-Forwarded-Proto` / `X-Forwarded-Host` / `Forwarded` 的请求一律视为「非本机」（失败关闭），
+  否则代理后面的远端客户端会被当成 `127.0.0.1`、绕过口令门。同时不要放宽
+  `FORWARDED_ALLOW_IPS`——伪造 `X-Forwarded-For: 127.0.0.1` 会把自己变成本机。
+- **口令只写控制台与配置文件**（`config/secrets.json`、单实例文件、`GET /api/system/access`）；
+  日志里只留指纹（前 4 位 + SHA-256 前 8 位）。诊断包会原样打包 `logs/`，不要把口令写进日志。
 - 本机的网络若被 Windows 识别为「公用」，防火墙规则的 `profile` 要覆盖 `public`，
   否则规则不生效。
 
@@ -816,6 +822,10 @@ http://<本机IP>:8800/?k=<口令>
 ```powershell
 curl.exe -H "X-Tela-Access: <口令>" -H "X-Tela-Token: <会话令牌>" http://192.168.1.6:8800/api/bootstrap
 ```
+
+**脚本兼容（破坏性变更）**：非回环绑定下只带 `X-Tela-Token` 的旧脚本会先收到
+`401 ACCESS_DENIED`，需要补上 `X-Tela-Access: <口令>`，或先用 `?k=` 打开首页换 cookie。
+桌面 / 回环用法不受影响。
 
 猜错是有代价的：同一来源连续错 5 次锁定 60 秒（`429 ACCESS_LOCKED`，带 `Retry-After`），
 每次猜错还会固定延迟 0.35 秒。三个值分别可用 `TELA_ACCESS_MAX_FAILURES` /

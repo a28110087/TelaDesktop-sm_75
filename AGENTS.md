@@ -29,7 +29,6 @@
   - **提示词库 C07（`0.10.0`）**：`app/promptlib.py` 的 `PromptLibrary`（`config/prompts/<id>.json`，标题/正文/标签，原子写与 64 KiB 上限）；工作台提示词卡片「提示词库」弹窗支持搜索 / 标签筛选 / 追加或替换插入 / 保存当前 / 导入导出 JSON；内置 7 条只读模板（H3 三字段、Ref2VA 六段式、角色参考、单镜、台词、**配音 · 声音层**、负面提示词）；5 条 `/api/prompts*` 端点；内置 id 前缀 `builtin:` 只读。
   - **M6 提示词助手（`0.7.0`；`0.10.2` 补素材理解）**：`#/tools/prompt` 全页 + 工作台「AI 优化」弹窗；云端自定义 OpenAI 兼容端点 / 本地 llama.cpp 双通道（互斥）；`h3-prompt-writing` 技能打包；T2VA / I2VA / FL2VA / L2VA / Ref2VA；首次向导与设置页的 llama.cpp / FFmpeg 依赖检测与一键安装；本地 LLM 与渲染互斥。**素材理解（`0.10.2`）**：`app/assetvision.py` 按引擎标签顺序收集参考素材；图片统一转 JPEG/PNG（BMP / TIFF / GIF / WebP 兼容），视频 ffmpeg 抽 5–10 帧（默认 6），音频只取元数据 + 手写描述；`POST /api/prompt/assets/understand` 逐项生成可编辑描述，按 path/mtime/size/model 缓存；生成时 `options.assetBriefs` 注入 `REFERENCE ASSET UNDERSTANDING`，Ref2VA 用于 `subject_definitions` / `retention_analysis`，首尾帧模式用于开场/收尾描述。工具页「输入」表单的参考素材区块复用「添加素材 / 从作品库选」素材槽（`AssetSlots` 新增可选 `frames` 参数）；本地 llama.cpp 默认 `ctxSize` 为 32768、单次输出上限 16384；「启用思考模式」默认关闭，空内容时自动用关闭思考的模式重试一次并返回 `finish_reason` / token 用量诊断。长视频分窗、故事板逐镜后置。
   - **M7 客户端自更新（`0.8.0`）**：`app/updater.py` 检查 `mailzwj/TelaDesktop` 的 GitHub Release（`TelaDesktop-Setup-<ver>.exe` + `digest`，30 分钟缓存），`app/updateservice.py` 单飞下载与 SSE；顶栏提醒、更新说明弹窗、一键下载 → 校验 → 重启并静默安装；`GET/POST /api/app/update*` 5 条端点；有渲染/排队任务或引擎更新时拒绝安装；源码 / 免安装目录版只提示手动下载。
-  - **本地 API 鉴权重构（版本号不变，仍是 `0.13.2`）**：鉴权判定从 `app/server.py` 的中间件下沉到新模块 `app/auth.py`（`SessionAuth` / `AccessGate` / `AccessThrottle` / `access_page_html()` / `resolve_access_secret()`）；`tela_session` cookie 改为装 `HMAC(token, "tela-session")` 的派生值（不再是令牌本身），且**只发给回环来源或过了口令门的请求**（远端 `GET /assets/*` 拿不到会话凭据）；`tela_access` cookie 改为 `HMAC(进程内随机密钥, "tela-access")`（不再是口令的 SHA-256，被截获也无法反推口令、重启即失效）；**非回环绑定强制访问口令**（`TELA_SHARED_SECRET` → `SecretStore` 的 `lanAccessSecret` → 自动生成并持久化），启动日志与控制台打印口令与 LAN URL；`--dev` 与非回环地址互斥（退出码 2）；新增只读端点 `GET /api/system/access`（`bindHost` / `loopback` / `lanUrls` / `secretRequired` / `secretSet` / `secret`，`secret` 只对本机来源或过了口令门的请求返回）；口令门在非回环绑定下不拦本机回环来源（它挡的是局域网里别的设备）；单测见 `tests/test_auth.py`。
   - **M6 平台化 · `tela serve` 控制台（`0.9.0`）**：`#/serve` 全页控制台；`app/serve.py` 的 `ServeManager` 拥有子进程（argv 列表 + `CREATE_NO_WINDOW` + Job Object），状态机 `stopped → starting → ready → degraded → stopping/failed`；启动前端口检测、`/health` 轮询到 `ready === true`、`/free` 显存回收差值、日志尾部、`serve.state` SSE；5 条 `/api/serve*` 端点 + `serve` 设置段（`port` / `allowLan`）；局域网监听需设置显式开启 + 每次启动二次确认；与本地渲染互斥（serve 运行时工作台弹「停止 serve 并继续」，启动 serve 时有运行/排队任务返回 `SERVE_RENDER_BUSY`）。**I05 在线试调未做**（端点卡只给 curl 复制）。
   - **素材槽 · 从作品库选（`0.10.2`）**：工作台 / 故事板全局参考 / RefMod 共用的素材槽在「添加素材」旁新增「从作品库选」；弹窗支持搜索 / 类型 / 排序 / 收藏过滤、刷新与加载更多，多选后按选择顺序追加参考素材，已在槽内或文件缺失的作品禁用；打开时后台增量刷新作品库索引。作品库与选择弹窗的卡片预览固定 `132px` 高、居中 `cover` 裁剪。无新增后端端点。
   - **引擎升级 tela 0.5.18 → 0.5.22（`0.11.0`）**：`app/engine.py` 的发布资产选择改为**按驱动 CUDA 版本优先 `-cu134.zip`、回退 `-cu128.zip`、再回退 legacy `windows-x86_64.zip`**（`pick_windows_asset()` / `preferred_cuda_asset()`）；`doctor()` 兼容 0.5.22 的**对象型 `checkpoints`** 与复数 `vaes` / `text_encoders`（并修正「视频 VAE / 图像 VAE」文件名优先匹配）；`app/nvsmi.py` 的兼容层收敛到 **`< 0.5.20`**（0.5.20 起引擎自己把 ACP 输出转 UTF-8，manifest 仍在但不再需要 shim）；`app/diagnose.py` 的 `JOB_SHOTS_PROMPT_CODEPAGE` 只在 `< 0.5.19` 生效；前端「精度」面板按部件拆分候选值，新增 `text=w4a16`（仅 0.5.22+ 显示）。复核修复（2026-12-16）：`util.cuda_key()` 统一两段式 CUDA 比较（readiness 的 12.8 下限此前实际失效）、资产回退在 cu128 主机上不再越过 legacy 选 cu134、`doctor()` 按 `build.cuda_toolkit` 校验已安装包并尊重 `missing_components`、`capabilities.textQuant` 用 `--help` 探测 `w4a16`。
@@ -287,6 +286,17 @@ pnpm build
   `X-Tela-Access` 头，别让口令进 URL、访问日志和 `Referer`。
 - 口令猜错必须有限速（`AccessThrottle` 的失败计数 + 固定延迟），不要只留一个 `compare_digest`。
 - 不要把会话 token 写进日志、诊断包或前端错误信息；诊断包通过 `_redact()` 脱敏。
+- **会话 cookie 装的是派生值**：`HMAC(token, "tela-session")`，不是令牌本身；且只在「来源是回环
+  且不带转发头」或「请求已过口令门」时下发（否则远端 `GET /assets/*` 就能白拿整套 API 凭据）。
+- **非回环绑定强制口令**：`TELA_SHARED_SECRET` → `config/secrets.json` 的 `lanAccessSecret` →
+  自动生成并持久化；`--dev` 与非回环绑定互斥（退出码 2）；`tela_access` 是进程内随机 key 的
+  HMAC，重启即失效。
+- **完整口令只出现在控制台、`config/secrets.json`、单实例文件与 `GET /api/system/access`**；
+  日志里只写指纹（`app/auth.py` 的 `secret_fingerprint()`）。诊断包会原样带走日志，不要把口令
+  写进 `log.info`。
+- **反向代理只在带转发头时失败关闭**：`is_loopback_request()` 会把带 `X-Forwarded-For` /
+  `X-Forwarded-Proto` / `X-Forwarded-Host` / `Forwarded` 的请求排除在本机豁免之外；同机反代必须
+  转发 `X-Forwarded-For`，也不要放宽 `FORWARDED_ALLOW_IPS`。
 - 新增 API 时保持同源 SPA + Cookie 模型，不要另起端口或嵌入式 HTTP 服务。
 - 新增 HTML 页面时注意 CSP；当前只允许 `self`、`data:`、`blob:` 等有限来源。
 

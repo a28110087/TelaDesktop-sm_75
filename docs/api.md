@@ -96,6 +96,18 @@ Clash 之类 TUN 代理的 fake-ip 默认池）与 `169.254.0.0/16`（DHCP 失�
 `GET /api/system/access` 回显绑定地址、局域网地址与口令；`secret` 字段只对
 「本机来源」或「过了口令门」的请求返回，否则是 `null`。
 
+**完整口令只出现在控制台、`config/secrets.json`、单实例文件与这个端点**；`logs/app-*.log`
+里只有 `app/auth.py` 的 `secret_fingerprint()`（前 4 位 + SHA-256 前 8 位）。诊断包会原样
+带走日志，所以不要把口令写进 `log.info`。
+
+**带转发头的请求不享受本机豁免**：`is_loopback_request()` 会排除带 `X-Forwarded-For` /
+`X-Forwarded-Proto` / `X-Forwarded-Host` / `Forwarded` 的请求（失败关闭）。同机反向代理必须
+把 `X-Forwarded-For` 转进来；同时不要放宽 `FORWARDED_ALLOW_IPS`，否则伪造
+`X-Forwarded-For: 127.0.0.1` 会把自己变成本机。
+
+**脚本兼容**：非回环绑定下只带 `X-Tela-Token` 的旧脚本会先收到 `401 ACCESS_DENIED`，
+需要再带 `X-Tela-Access: <口令>`，或先用 `?k=` 打开首页换 cookie；桌面 / 回环用法不变。
+
 每次猜错还会固定延迟 `TELA_ACCESS_DELAY` 秒（默认 0.35），把在线爆破从线路速度压到每秒几次。
 计数只在进程内，重启即清空；口令是那个模式下唯一的缓解手段，但仍不替代防火墙、TLS 与反向代理。
 锁定按 `request.client`（直连来源 IP）计，不读 `X-Forwarded-For`：放在反向代理后面时所有客户端

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, instance, logging_setup, paths
-from .auth import lan_urls, resolve_access_secret
+from .auth import lan_urls, resolve_access_secret, secret_fingerprint
 from .config import SettingsStore, ensure_user_dirs
 from .deps import DependencyManager
 from .engine import EngineError, EngineManager
@@ -35,6 +35,20 @@ from .server import AppContext, create_app
 log = logging.getLogger(__name__)
 
 APP_USER_MODEL_ID = "TelaDesktop.Desktop.1"
+
+
+def _log_access_banner(logger: logging.Logger, access_secret: str, lan_url_list: list[str]) -> None:
+    """Announce that a LAN password exists without writing it to the log.
+
+    The full secret goes to the console and to ``GET /api/system/access``;
+    logs end up in diagnostics bundles that users hand to other people, so
+    only the fingerprint belongs there.
+    """
+    if access_secret and lan_url_list:
+        logger.info(
+            "局域网访问口令指纹: %s（完整口令只打印到控制台）",
+            secret_fingerprint(access_secret),
+        )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -331,9 +345,10 @@ def main(argv: list[str] | None = None) -> int:
     if lan_url_list:
         log.info("LAN urls: %s", ", ".join(lan_url_list))
     if access_secret and lan_url_list:
-        # 局域网模式下口令是唯一的门：必须让操作者看得到（记在日志里、
-        # 打印到控制台），否则只能去翻配置文件。
-        log.info("局域网访问口令: %s", access_secret)
+        # 局域网模式下口令是唯一的门：必须让操作者看得到。完整口令只打印到
+        # 控制台（以及 /api/system/access），日志里只留指纹——诊断包会原样
+        # 带走日志，而 _redact() 不处理日志文本。
+        _log_access_banner(log, access_secret, lan_url_list)
 
     exit_code = 0
     try:
