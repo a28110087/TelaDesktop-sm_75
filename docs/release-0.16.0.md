@@ -88,6 +88,8 @@
 安装包同时同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.16.0.exe`。安装包未内置 tela 引擎，
 首次启动可在应用内下载。
 
+GitHub Release：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.16.0>
+
 ## 已知限制
 
 - 真实引擎的多镜头 MV 端到端（分镜 JSON → 逐镜 → 合成）尚未执行；建议首次真机用 2–3 个短镜头
