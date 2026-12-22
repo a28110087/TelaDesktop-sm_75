@@ -1,0 +1,11 @@
+# GitHub 赞助入口配置（仓库根目录 .github/FUNDING.yml）
+# 文档：https://docs.github.com/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/displaying-a-sponsor-button-in-your-repository
+
+# 国内收款码页面（当前唯一启用的入口）
+custom:
+  - https://github.com/mailzwj/TelaDesktop/blob/main/SPONSOR.md
+
+# 海外渠道：填入真实账号后取消注释，占位值会让赞助按钮指向无效页面
+# open_collective: your-opencollective-name
+# ko_fi: your-kofi-username
+# buy_me_a_coffee: your-buymeacoffee-username
