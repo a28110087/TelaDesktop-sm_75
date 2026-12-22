@@ -86,6 +86,20 @@ that the singer lip-syncs, and do not invent lyrics. The singer reference
 _DIALOGUE_TAG_RE = re.compile(r"<d>\s*\[[A-Za-z][A-Za-z -]*\]")
 
 
+def _dialogue_tags_missing_language(text: str) -> int:
+    """Count ``<d>`` tags whose language marker is missing.
+
+    A prompt can contain several dialogue tags.  Checking only whether one
+    valid tag exists (``search``) hides a later malformed tag, so validate every
+    opening tag instead.
+    """
+    missing = 0
+    for match in re.finditer(r"<d>", text):
+        if not _DIALOGUE_TAG_RE.match(text, match.start()):
+            missing += 1
+    return missing
+
+
 class MvPromptError(ValueError):
     """A user-correctable MV prompting problem."""
 
@@ -623,11 +637,12 @@ def normalize_mv_storyboard(
             any_picture = True
         if "<d>" in prompt:
             any_dialogue = True
-            if not _DIALOGUE_TAG_RE.search(prompt):
+            missing_language = _dialogue_tags_missing_language(prompt)
+            if missing_language:
                 _add(
                     result.warnings,
                     "MV_DIALOGUE_LANGUAGE_MISSING",
-                    "<d> 标签缺少 [Language] 语言标记",
+                    f"有 {missing_language} 个 <d> 标签缺少 [Language] 语言标记",
                     f"{field_name}.prompt",
                 )
 
@@ -671,6 +686,74 @@ def normalize_mv_storyboard(
                 "shot_1.prompt",
             )
     return result
+
+
+def validate_shot_prompt(
+    prompt: str,
+    *,
+    shot_index: int = 1,
+    song_name: str = "",
+    singer_name: str = "",
+    lyrics_timeline: bool = False,
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Validate a single edited shot prompt (used on textarea blur).
+
+    This is intentionally narrower than whole-board normalization: timestamps
+    and cross-shot continuity stay owned by the storyboard, while the prompt can
+    be checked in isolation before it is saved.
+    """
+    defects: list[dict[str, str]] = []
+    warnings: list[dict[str, str]] = []
+    text = str(prompt or "").strip()
+    field_name = f"shot_{shot_index}.prompt"
+    if not text:
+        _add(defects, "MV_PROMPT_EMPTY", "提示词不能为空", field_name)
+        return defects, warnings
+
+    for name in REF_FIELDS:
+        if not re.search(rf"(?im)^\s*{re.escape(name)}\s*:", text):
+            _add(
+                defects,
+                "MV_PROMPT_SECTION_MISSING",
+                f"提示词缺少 {name} 段",
+                field_name,
+            )
+    if "<Audio 1>" not in text:
+        _add(
+            defects,
+            "MV_PROMPT_AUDIO_REF_MISSING",
+            "提示词未引用 <Audio 1>",
+            field_name,
+        )
+    has_dialogue = "<d>" in text
+    missing_language = _dialogue_tags_missing_language(text)
+    if missing_language:
+        _add(
+            warnings,
+            "MV_DIALOGUE_LANGUAGE_MISSING",
+            f"有 {missing_language} 个 <d> 标签缺少 [Language] 语言标记",
+            field_name,
+        )
+    if lyrics_timeline and not has_dialogue:
+        _add(
+            warnings,
+            "MV_PROMPT_LYRICS_OMITTED",
+            "该镜没有 <d> 台词标签；纯器乐 / 空镜可忽略",
+            field_name,
+        )
+    if not lyrics_timeline and has_dialogue:
+        _add(
+            warnings,
+            "MV_UNEXPECTED_DIALOGUE_TAG",
+            "没有时间轴歌词，但提示词中出现 <d> 标签",
+            field_name,
+        )
+    if int(shot_index) == 1:
+        if song_name and not _contains_text(text, song_name):
+            _add(defects, "MV_TITLE_NAME_MISSING", "首镜提示词缺少歌名", field_name)
+        if singer_name and not _contains_text(text, singer_name):
+            _add(defects, "MV_SINGER_NAME_MISSING", "首镜提示词缺少歌手名", field_name)
+    return defects, warnings
 
 
 def repair_instruction(result: MvStoryboardResult, *, max_items: int = 8) -> str:

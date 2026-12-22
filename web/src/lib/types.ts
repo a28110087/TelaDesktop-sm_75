@@ -1692,6 +1692,7 @@ export interface MvOptions {
   defaultCheckpoint: string;
   aspects: string[];
   resolutions: { megapixels: number; label: string }[];
+  dimensions: { aspect: string; megapixels: number; width: number; height: number }[];
 }
 
 export interface MvStoryboardRequest {
@@ -1710,4 +1711,23 @@ export interface MvStoryboardResponse {
   meta: Record<string, unknown>;
   durationS: number;
   shotCount: number;
+}
+
+export interface MvPromptIssue {
+  code: string;
+  message: string;
+  field: string;
+}
+
+export interface MvPromptValidation {
+  issues: MvPromptIssue[];
+  warnings: MvPromptIssue[];
+}
+
+export interface MvPromptValidateRequest {
+  prompt: string;
+  shotIndex: number;
+  songName: string;
+  singerName: string;
+  lyrics: string;
 }

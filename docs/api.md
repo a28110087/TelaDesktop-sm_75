@@ -844,14 +844,16 @@ MV 项目保存在 `<data_root>/mv/<projectId>/`：`project.json` 记录输入�
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/mv/options` | 可用的 Ref2VA 基础模型（含 `quant` / `precision` / `ditLayout` / `experimental`）、比例与分辨率候选 |
+| GET | `/api/mv/options` | 可用的 Ref2VA 基础模型（含 `quant` / `precision` / `ditLayout` / `experimental`）、比例与分辨率候选、以及每个比例×分辨率的实际 `dimensions`（`width` / `height`） |
 | POST | `/api/mv/storyboard` | `{ audioPath, imagePath, songName, singerName, style, lyrics }` → 图像输入 + 技能 + JSON 契约；返回 `{ storyboard, warnings, meta, durationS, shotCount }`，**不落盘** |
+| POST | `/api/mv/prompt/validate` | `{ prompt, shotIndex, songName, singerName, lyrics }`：校验单条提示词的六段式、`<Audio 1>`、首镜歌名/歌手名；返回 `{ issues, warnings }`，供编辑框失焦时调用 |
 | POST | `/api/mv/storyboard/cancel` | 取消正在生成的分镜请求 |
 | GET | `/api/mv/projects` | `{ projects }`：最近项目摘要（歌名 / 歌手 / 状态 / 完成镜数 / 更新时间） |
 | POST | `/api/mv/projects` | `{ inputs, storyboard, render }`：确认分镜并持久化；`inputs.durationS` 必须由 `/api/media/probe` 探测后传入 |
 | GET | `/api/mv/projects/{id}` | `{ project }`：输入、`storyboard`、`render`、`shots`、`final`、`status` |
 | DELETE | `/api/mv/projects/{id}` | 删除项目目录与全部媒体 |
-| PATCH | `/api/mv/projects/{id}/render-settings` | 首次有镜头成功前修改 `checkpoint` / `quantDit` / `aspect` / `megapixels`；成功后 `409 MV_RENDER_LOCKED` |
+| PATCH | `/api/mv/projects/{id}/render-settings` | 首次有镜头成功前修改 `checkpoint` / `quantDit` / `aspect` / `megapixels` / `selfLift.enabled`；成功后 `409 MV_RENDER_LOCKED` |
+| POST | `/api/mv/projects/{id}/shots/{index}/regenerate` | `{ prompt }`：修改单镜提示词、清空该镜视频与成片，随后只重跑该镜并自动重新合成；必须保留 `<Audio 1>` 引用 |
 | POST | `/api/mv/projects/{id}/render` | 开始或继续逐镜生成；一次只允许一个 MV 项目在跑（`409 MV_BUSY`），`tela serve` 运行时返回 `SERVE_BUSY` |
 | POST | `/api/mv/projects/{id}/stop` | 取消当前镜并停止后续提交；已完成镜头保留 |
 | POST | `/api/mv/projects/{id}/merge` | 重新拼接并替换完整音轨；要求所有镜头 `succeeded` |

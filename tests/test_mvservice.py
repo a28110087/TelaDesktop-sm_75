@@ -233,3 +233,29 @@ def test_merge_requires_all_shots(tmp_path: Path, monkeypatch) -> None:
         assert getattr(exc, "code", "") == "MV_SHOTS_INCOMPLETE"
     else:
         raise AssertionError("expected MV_SHOTS_INCOMPLETE")
+
+
+def test_regenerate_one_shot_preserves_the_other(tmp_path: Path, monkeypatch) -> None:
+    _fake_media(monkeypatch, tmp_path)
+    store, project, runner, _jobs, service = _service(tmp_path)
+    service.start(project["id"])
+    done = _wait(store, project["id"], {"done", "failed"})
+    assert done["status"] == "done"
+    assert len(runner.specs) == 2
+
+    new_prompt = (
+        "subject_definitions:\n<Audio 1> is the complete song.\n"
+        "summary:\nA regenerated shot.\n"
+        "retention_analysis:\n<Audio 1>: fully_copy.\n"
+        "detailed_description:\n[Shot 1] A new visual.\n"
+        "overall_soundscape:\nFrom <Audio 1>.\n"
+        "non_diegetic_music:\nFrom <Audio 1>."
+    )
+    started = service.regenerate_shot(project["id"], 2, new_prompt)
+    assert started["status"] == "rendering"
+    regenerated = _wait(store, project["id"], {"done", "failed"})
+    assert regenerated["status"] == "done"
+    assert regenerated["shots"][1]["prompt"] == new_prompt
+    assert len(runner.specs) == 3
+    assert runner.specs[2]["prompt"]["text"] == new_prompt
+    assert regenerated["shots"][0]["videoPath"] == done["shots"][0]["videoPath"]

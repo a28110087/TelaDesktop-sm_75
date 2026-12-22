@@ -301,3 +301,82 @@ def test_bundled_skill_exists() -> None:
     text = path.read_text(encoding="utf-8")
     assert "h3-mv-spec-v2" in text
     assert "MV 分镜表" in text
+
+
+def test_validate_shot_prompt_accepts_complete_prompt() -> None:
+    issues, warnings = mv_prompt.validate_shot_prompt(
+        _prompt(dialogue=True),
+        shot_index=1,
+        song_name="测试歌名",
+        singer_name="网络歌手",
+        lyrics_timeline=True,
+    )
+    assert issues == []
+    assert warnings == []
+
+
+def test_validate_shot_prompt_reports_sections_and_audio() -> None:
+    issues, warnings = mv_prompt.validate_shot_prompt(
+        "<Audio 1> is copied unchanged.",
+        shot_index=2,
+        lyrics_timeline=False,
+    )
+    codes = {item["code"] for item in issues}
+    assert "MV_PROMPT_SECTION_MISSING" in codes
+    assert "MV_PROMPT_AUDIO_REF_MISSING" not in codes
+    assert warnings == []
+
+
+def test_validate_shot_prompt_requires_first_shot_title() -> None:
+    issues, _warnings = mv_prompt.validate_shot_prompt(
+        _prompt(title=False),
+        shot_index=1,
+        song_name="测试歌名",
+        singer_name="网络歌手",
+        lyrics_timeline=True,
+    )
+    codes = {item["code"] for item in issues}
+    assert "MV_TITLE_NAME_MISSING" in codes
+    assert "MV_SINGER_NAME_MISSING" in codes
+
+
+def test_validate_shot_prompt_rejects_empty() -> None:
+    issues, _warnings = mv_prompt.validate_shot_prompt("  ", shot_index=1)
+    assert [item["code"] for item in issues] == ["MV_PROMPT_EMPTY"]
+
+
+def test_validate_shot_prompt_checks_every_dialogue_tag() -> None:
+    prompt = _prompt(dialogue=False) + (
+        "\n<d>[Chinese] 第一句</d>\n<d>第二句没有语言标记</d>"
+    )
+    issues, warnings = mv_prompt.validate_shot_prompt(
+        prompt,
+        shot_index=2,
+        lyrics_timeline=True,
+    )
+    assert issues == []
+    assert any(item["code"] == "MV_DIALOGUE_LANGUAGE_MISSING" for item in warnings)
+    assert "1" in next(
+        item["message"]
+        for item in warnings
+        if item["code"] == "MV_DIALOGUE_LANGUAGE_MISSING"
+    )
+
+
+def test_normalize_checks_every_dialogue_tag() -> None:
+    data = {
+        "shot_1": _shot(
+            "00:00.000",
+            "00:03.000",
+            _prompt(dialogue=False) + "\n<d>[Chinese] 第一句</d>\n<d>第二句</d>",
+        )
+    }
+    result = mv_prompt.normalize_mv_storyboard(
+        data,
+        duration_ms=3_000,
+        lyrics_timeline=True,
+        song_name="测试歌名",
+        singer_name="网络歌手",
+    )
+    codes = {item["code"] for item in result.warnings}
+    assert "MV_DIALOGUE_LANGUAGE_MISSING" in codes

@@ -35,6 +35,8 @@ import type {
   MvOptions,
   MvProject,
   MvProjectSummary,
+  MvPromptValidateRequest,
+  MvPromptValidation,
   MvRenderSettings,
   MvStoryboardRequest,
   MvStoryboardResponse,
@@ -263,6 +265,11 @@ export const api = {
     }),
   mvCancelStoryboard: () =>
     request<{ cancelled: boolean }>("/api/mv/storyboard/cancel", { method: "POST" }),
+  mvValidatePrompt: (payload: MvPromptValidateRequest) =>
+    request<MvPromptValidation>("/api/mv/prompt/validate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   mvProjects: () => request<{ projects: MvProjectSummary[] }>("/api/mv/projects"),
   mvCreateProject: (payload: {
     inputs: Record<string, unknown>;
@@ -288,6 +295,11 @@ export const api = {
     request<{ project: MvProject }>(`/api/mv/projects/${encodeURIComponent(id)}/render`, {
       method: "POST",
     }),
+  mvRegenerateShot: (id: string, index: number, prompt: string) =>
+    request<{ project: MvProject }>(
+      `/api/mv/projects/${encodeURIComponent(id)}/shots/${index}/regenerate`,
+      { method: "POST", body: JSON.stringify({ prompt }) },
+    ),
   mvStop: (id: string) =>
     request<{ project: MvProject }>(`/api/mv/projects/${encodeURIComponent(id)}/stop`, {
       method: "POST",

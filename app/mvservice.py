@@ -53,12 +53,15 @@ class MvService:
             if self._thread and self._thread.is_alive():
                 raise MvError("已有 MV 正在生成", "MV_BUSY")
             project = self.store.load(project_id)
-            if str(project.get("status") or "") == "done":
-                raise MvError("该项目已完成，如需重跑请使用重置渲染", "MV_ALREADY_DONE")
             self._ffmpeg()
             shots = project.get("shots") or []
             if not shots:
                 raise MvError("项目没有分镜", "MV_NO_SHOTS")
+            if all(
+                isinstance(shot, dict) and str(shot.get("status") or "") == "succeeded"
+                for shot in shots
+            ):
+                raise MvError("该项目已完成，如需重跑请使用重置渲染", "MV_ALREADY_DONE")
             for shot in shots:
                 if str(shot.get("status") or "") in {"queued", "rendering", "interrupted"}:
                     shot["status"] = "pending"
@@ -78,6 +81,65 @@ class MvService:
             self._thread = thread
             thread.start()
             return self.store.load(project_id)
+
+    def regenerate_shot(self, project_id: str, index: int, prompt: str) -> dict[str, Any]:
+        """Update one shot's prompt, invalidate its video, and start a rerun."""
+        text = str(prompt or "").strip()
+        if not text:
+            raise MvError("分镜提示词不能为空", "MV_SHOT_PROMPT_EMPTY")
+        if "<Audio 1>" not in text:
+            raise MvError("分镜提示词必须引用 <Audio 1>", "MV_SHOT_PROMPT_AUDIO_MISSING")
+        shot_index = int(index)
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                raise MvError("已有 MV 正在生成", "MV_BUSY")
+            project = self.store.load(project_id)
+            target = next(
+                (
+                    shot
+                    for shot in project.get("shots") or []
+                    if isinstance(shot, dict) and int(shot.get("index") or 0) == shot_index
+                ),
+                None,
+            )
+            if target is None:
+                raise MvError(f"分镜 {shot_index} 不存在", "MV_SHOT_NOT_FOUND")
+            others = [
+                shot
+                for shot in project.get("shots") or []
+                if isinstance(shot, dict) and int(shot.get("index") or 0) != shot_index
+            ]
+            if any(str(shot.get("status") or "") != "succeeded" for shot in others):
+                raise MvError(
+                    "请先完成全部镜头，再单独重跑某一镜",
+                    "MV_SHOTS_INCOMPLETE",
+                )
+            target["prompt"] = text
+            target["status"] = "pending"
+            target["jobId"] = ""
+            target["rawPath"] = ""
+            target["videoPath"] = ""
+            target["error"] = ""
+            target["attempts"] = 0
+            target["startedAt"] = ""
+            target["finishedAt"] = ""
+            storyboard = project.get("storyboard")
+            if isinstance(storyboard, dict):
+                key = f"shot_{shot_index}"
+                entry = storyboard.get(key)
+                if isinstance(entry, dict):
+                    entry["prompt"] = text
+            project["status"] = "confirmed"
+            project["final"] = {
+                "status": "pending",
+                "path": "",
+                "concatPath": "",
+                "videoDurationS": 0,
+                "audioDurationS": 0,
+                "error": "",
+            }
+            self.store.save(project)
+        return self.start(project_id)
 
     def stop(self, project_id: str) -> dict[str, Any]:
         with self._lock:

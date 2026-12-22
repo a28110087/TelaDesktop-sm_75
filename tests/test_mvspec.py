@@ -52,6 +52,15 @@ def test_spec_contains_image_and_audio_refs() -> None:
     assert spec["refs"][0]["path"] == "C:/media/singer.png"
 
 
+def test_spec_enables_self_lift_by_default() -> None:
+    project = _project()
+    project["render"].pop("selfLift")
+    spec, _issues = mvspec.build_shot_spec(project, _shot("subject_definitions:\n<Audio 1>"), catalog={})
+    assert spec["latentUpscale"]["enabled"] is True
+    assert spec["latentUpscale"]["stage1Steps"] == 5
+    assert spec["latentUpscale"]["scale"] == 2.0
+
+
 def test_spec_without_picture_has_only_audio() -> None:
     prompt = "subject_definitions:\n<Audio 1> is the song. summary: ..."
     spec, _issues = mvspec.build_shot_spec(_project(), _shot(prompt), catalog={})

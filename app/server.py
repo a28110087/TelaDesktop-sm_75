@@ -80,7 +80,7 @@ from .minimal import (
 from .modelplan import missing_for_spec
 from .models import DIT_LAYOUT_UNPRUNED, ModelCatalog
 from .mv import MvError, MvStore
-from .mv_prompt import MvPromptError
+from .mv_prompt import MvPromptError, lyrics_have_timeline, validate_shot_prompt
 from .mvservice import MvService
 from .modelfiles import (
     ModelFileError,
@@ -122,6 +122,7 @@ from .spec import (
     SPEC_VERSION,
     SpecError,
     default_spec,
+    dimensions_for,
     prepare_spec,
 )
 from .tools import MAX_STORYBOARD_BYTES, StoryboardError, StoryboardStore
@@ -314,6 +315,18 @@ class MvRenderSettingsPayload(BaseModel):
     selfLift: dict[str, Any] | None = None
 
 
+class MvShotPromptPayload(BaseModel):
+    prompt: str = ""
+
+
+class MvPromptValidatePayload(BaseModel):
+    prompt: str = ""
+    shotIndex: int = 1
+    songName: str = ""
+    singerName: str = ""
+    lyrics: str = ""
+
+
 class RefModPayload(SpecPayload):
     title: str = ""
     overwrite: bool = False
@@ -460,7 +473,7 @@ def _status_for(code: str) -> int:
     if code.startswith("MV_"):
         if code in {"MV_BUSY", "MV_CANCELLED", "MV_RENDER_LOCKED"}:
             return 409
-        if code in {"MV_NOT_FOUND"}:
+        if code in {"MV_NOT_FOUND", "MV_SHOT_NOT_FOUND"}:
             return 404
         if code in {"MV_FFMPEG_FAILED", "MV_FFMPEG_TIMEOUT", "MV_FFPROBE_MISSING"}:
             return 502
@@ -2812,15 +2825,34 @@ def create_app(ctx: AppContext) -> FastAPI:
             (item for item in models if "singularity" in item["name"].lower()),
             models[0] if models else None,
         )
+        aspects = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
+        resolutions = [
+            {"megapixels": 0.3, "label": "0.3 MP"},
+            {"megapixels": 0.4, "label": "0.4 MP"},
+            {"megapixels": 0.5, "label": "0.5 MP"},
+            {"megapixels": 0.6, "label": "0.6 MP"},
+            {"megapixels": 0.8, "label": "0.8 MP"},
+            {"megapixels": 1.0, "label": "1.0 MP"},
+        ]
+        dimensions = []
+        for aspect in aspects:
+            for resolution in resolutions:
+                dims = dimensions_for(aspect, resolution["megapixels"])
+                if dims:
+                    dimensions.append(
+                        {
+                            "aspect": aspect,
+                            "megapixels": resolution["megapixels"],
+                            "width": dims[0],
+                            "height": dims[1],
+                        }
+                    )
         return {
             "models": models,
             "defaultCheckpoint": default["name"] if default else "",
-            "aspects": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
-            "resolutions": [
-                {"megapixels": 0.3, "label": "0.3 MP"},
-                {"megapixels": 0.5, "label": "0.5 MP"},
-                {"megapixels": 0.8, "label": "0.8 MP"},
-            ],
+            "aspects": aspects,
+            "resolutions": resolutions,
+            "dimensions": dimensions,
         }
 
     @app.post("/api/mv/storyboard")
@@ -2837,6 +2869,20 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def mv_storyboard_cancel() -> dict[str, Any]:
         ctx.prompts.cancel()
         return {"cancelled": True}
+
+    @app.post("/api/mv/prompt/validate")
+    async def mv_prompt_validate(payload: MvPromptValidatePayload) -> dict[str, Any]:
+        def check() -> dict[str, Any]:
+            issues, warnings = validate_shot_prompt(
+                payload.prompt,
+                shot_index=payload.shotIndex,
+                song_name=payload.songName,
+                singer_name=payload.singerName,
+                lyrics_timeline=lyrics_have_timeline(payload.lyrics),
+            )
+            return {"issues": issues, "warnings": warnings}
+
+        return await run_in_threadpool(check)
 
     @app.get("/api/mv/projects")
     async def mv_projects() -> dict[str, Any]:
@@ -2880,6 +2926,20 @@ def create_app(ctx: AppContext) -> FastAPI:
                 )
             render = dict(project.get("render") or {})
             render.update(patch)
+            if "selfLift" in patch:
+                raw_self_lift = patch.get("selfLift")
+                if not isinstance(raw_self_lift, dict):
+                    raise MvError("SelfLift 设置不合法", "MV_INVALID")
+                try:
+                    stage1_steps = int(raw_self_lift.get("stage1Steps", 5) or 5)
+                    scale = float(raw_self_lift.get("scale", 2.0) or 2.0)
+                except (TypeError, ValueError, OverflowError):
+                    raise MvError("SelfLift 设置不合法", "MV_INVALID") from None
+                render["selfLift"] = {
+                    "enabled": bool(raw_self_lift.get("enabled", True)),
+                    "stage1Steps": stage1_steps,
+                    "scale": scale,
+                }
             aspect = str(render.get("aspect") or "16:9")
             if aspect not in ASPECTS:
                 raise MvError(f"不支持的视频比例：{aspect}", "MV_INVALID")
@@ -2895,6 +2955,16 @@ def create_app(ctx: AppContext) -> FastAPI:
             return project
 
         return {"project": await run_in_threadpool(lambda: ctx.mv.update(project_id, mutate))}
+
+    @app.post("/api/mv/projects/{project_id}/shots/{shot_index}/regenerate")
+    async def mv_project_shot_regenerate(
+        project_id: str, shot_index: int, payload: MvShotPromptPayload
+    ) -> dict[str, Any]:
+        return {
+            "project": await run_in_threadpool(
+                ctx.mvservice.regenerate_shot, project_id, shot_index, payload.prompt
+            )
+        }
 
     @app.post("/api/mv/projects/{project_id}/render")
     async def mv_project_render(project_id: str) -> dict[str, Any]:

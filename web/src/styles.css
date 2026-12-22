@@ -8849,3 +8849,23 @@ html[data-reduce-motion="true"] *::after {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* MV workbench: clickable recent-project cards */
+.mv-recent-card {
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.mv-recent-card:hover {
+  background: var(--surface-2);
+  border-color: var(--accent-border);
+  transform: translateY(-1px);
+}
+
+.mv-recent-card:active {
+  transform: translateY(0);
+}
+
+.mv-recent-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

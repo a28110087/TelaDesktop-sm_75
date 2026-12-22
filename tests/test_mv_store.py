@@ -65,6 +65,9 @@ def test_create_list_load_update_delete(tmp_path: Path) -> None:
     project_id = project["id"]
     assert project["status"] == "confirmed"
     assert project["render"]["aspect"] == "9:16"
+    assert project["render"]["selfLift"]["enabled"] is True
+    assert project["render"]["selfLift"]["stage1Steps"] == 5
+    assert project["render"]["selfLift"]["scale"] == 2.0
     assert [shot["index"] for shot in project["shots"]] == [1, 2]
     assert project["shots"][0]["genFrames"] == 158
     assert project["shots"][0]["keepFrames"] == 120
