@@ -96,6 +96,26 @@ def test_create_list_load_update_delete(tmp_path: Path) -> None:
         store.load(project_id)
 
 
+def test_products_are_isolated_under_the_output_dir(tmp_path: Path) -> None:
+    output = tmp_path / "renders"
+    store = mv.MvStore(tmp_path / "mv", output_dir_provider=lambda: output)
+    project = store.create(inputs=_inputs(), storyboard=_storyboard())
+    project_id = project["id"]
+
+    assert store.project_dir(project_id) == tmp_path / "mv" / project_id
+    assert store.output_dir(project_id) == output / "mv" / project_id
+
+    shot_dir = store.output_media_dir(project_id, "shots")
+    assert shot_dir.is_dir()
+    assert shot_dir.parent == output / "mv" / project_id
+    assert not (tmp_path / "mv" / project_id / "shots").exists()
+
+    # Deleting the project removes both the data record and the output tree.
+    assert store.delete(project_id) is True
+    assert not store.project_dir(project_id).exists()
+    assert not (output / "mv" / project_id).exists()
+
+
 def test_create_requires_song_image_and_duration(tmp_path: Path) -> None:
     store = mv.MvStore(tmp_path / "mv")
     with pytest.raises(mv.MvError):

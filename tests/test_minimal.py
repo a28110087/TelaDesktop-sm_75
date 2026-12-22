@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.command import build_args
+from app.command import build_args, default_output_path
 from app.minimal import (
     AUDIO_VAE_NAME,
     CHECKPOINT_EXPECTED,
@@ -182,6 +182,19 @@ def test_minimal_command_contains_fixed_flags(tmp_path: Path) -> None:
     assert argv[argv.index("--latent-upscaler") + 1] == f"{LATENT_NAME}:5+3:x2"
     assert argv[argv.index("--quant") + 1] == "dit=int8"
     assert argv[argv.index("--ref") + 1] == "D:/cat.png:max"
+
+
+def test_minimal_output_defers_to_the_settings_directory(tmp_path: Path) -> None:
+    """The page must not pin another directory; the runner's fallback is TELA_OUTPUT_DIR."""
+    spec = build_minimal_spec("ref2va-multi", _catalog(tmp_path))
+    assert spec["output"]["dir"] == ""
+    assert spec["output"]["name"] == ""
+
+    fallback = tmp_path / "tela-output"
+    resolved = default_output_path(spec, fallback_dir=fallback)
+    assert resolved is not None
+    assert Path(resolved).parent == fallback
+    assert Path(resolved).suffix == ".mp4"
 
 
 def test_lora_dependency_marks_only_the_mode_variant_as_required(tmp_path: Path) -> None:

@@ -3,6 +3,7 @@ import { Clock, Cpu, FileText, Gauge, ScanEye } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { Job } from "../../lib/types";
 import { api } from "../../lib/api";
+import { useBootstrap } from "../../lib/queries";
 import { Badge, Button, KeyValue, Progress } from "../ui";
 import { dateTime } from "../../lib/format";
 import { STATUS_LABEL, STATUS_TONE, formatDuration, statusIcon } from "./JobList";
@@ -293,6 +294,12 @@ export function JobDetail({
   onOpenLibrary?: () => void;
 }) {
   const progress = job.progress;
+  // ``outputPath`` is empty when the spec left the directory to the engine
+  // (output.dir empty, e.g. 极简生成). Fall back to the produced artifact, then
+  // to the resolved TELA_OUTPUT_DIR, instead of claiming nothing was set.
+  const bootstrapQuery = useBootstrap();
+  const artifactPath =
+    (job.artifacts.find((item) => item.kind === "video") ?? job.artifacts[0])?.path ?? "";
   // A succeeded job is done by definition; trust the status over a progress block
   // that may still carry the phase the engine was in when it exited.
   const succeeded = job.status === "succeeded";
@@ -365,7 +372,11 @@ export function JobDetail({
             <KeyValue label="PID">{job.pid ?? "—"}</KeyValue>
           </div>
           <KeyValue label="输出" mono>
-            {job.outputPath || "未设置输出目录"}
+            {job.outputPath ||
+              artifactPath ||
+              (bootstrapQuery.data?.settings.resolved.output
+                ? `${bootstrapQuery.data.settings.resolved.output}（由引擎自动命名）`
+                : "未设置输出目录")}
           </KeyValue>
         </div>
       </section>

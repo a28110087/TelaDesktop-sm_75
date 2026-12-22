@@ -192,10 +192,25 @@ def _merge_render(raw: Any) -> dict[str, Any]:
 
 
 class MvStore:
-    """JSON-per-project store; media lives in the same project directory."""
+    """JSON-per-project store; media lives in the same project directory.
 
-    def __init__(self, root: Path) -> None:
+    Project metadata and intermediate media (audio slices, raw engine output,
+    concat) stay under ``<data_root>/mv/<id>``.  User-facing render products
+    (per-shot clips and the final MV) go under
+    ``<output_dir>/mv/<id>`` so they follow the same ``TELA_OUTPUT_DIR`` as
+    every other render and are picked up by the library scanner.
+    """
+
+    def __init__(
+        self,
+        root: Path,
+        *,
+        output_dir_provider: Callable[[], str | Path] | None = None,
+    ) -> None:
         self.root = Path(root)
+        self._output_dir_provider = output_dir_provider or (
+            lambda: self.root.parent / "output"
+        )
         self._lock = threading.RLock()
 
     def project_dir(self, project_id: str) -> Path:
@@ -206,6 +221,16 @@ class MvStore:
 
     def media_dir(self, project_id: str, *parts: str) -> Path:
         path = self.project_dir(project_id).joinpath(*parts)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def output_dir(self, project_id: str) -> Path:
+        """User-facing output root for one project (``<output>/mv/<id>``)."""
+        base = Path(self._output_dir_provider()).expanduser()
+        return base / "mv" / _sanitize_id(project_id)
+
+    def output_media_dir(self, project_id: str, *parts: str) -> Path:
+        path = self.output_dir(project_id).joinpath(*parts)
         path.mkdir(parents=True, exist_ok=True)
         return path
 
@@ -325,10 +350,16 @@ class MvStore:
 
     def delete(self, project_id: str) -> bool:
         directory = self.project_dir(project_id)
+        output = self.output_dir(project_id)
         with self._lock:
             if not directory.is_dir():
                 raise MvError(f"MV 项目不存在：{project_id}", "MV_NOT_FOUND")
             shutil.rmtree(directory)
+            # The output tree lives under the user's output dir; removing it is
+            # best-effort (an offline/unwritable drive must not block deleting
+            # the project record).
+            if output.is_dir():
+                shutil.rmtree(output, ignore_errors=True)
         return True
 
     def _write(self, payload: dict[str, Any]) -> None:

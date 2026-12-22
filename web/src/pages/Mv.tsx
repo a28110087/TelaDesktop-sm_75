@@ -236,6 +236,16 @@ export function MvPage({
     setStage("input");
   };
 
+  const backToRecent = () => {
+    // The header button lives on the same route as the input/storyboard steps
+    // (#/generate/mv), so navigating to MV_HASH alone is a no-op there.  Switch
+    // the local stage as well; only a project route needs a real navigation.
+    setStage("home");
+    setError("");
+    void refreshProjects();
+    if (projectId) onNavigate(MV_HASH);
+  };
+
   const pickAudio = async () => {
     setError("");
     try {
@@ -557,7 +567,7 @@ export function MvPage({
             输入歌曲与歌手参考图，生成结构化分镜，再逐镜渲染并合成完整 MV。
           </p>
         </div>
-        <Button variant="ghost" icon={<ArrowLeft size={15} />} onClick={() => onNavigate(MV_HASH)}>
+        <Button variant="ghost" icon={<ArrowLeft size={15} />} onClick={backToRecent}>
           最近项目
         </Button>
       </div>

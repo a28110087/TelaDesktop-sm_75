@@ -922,7 +922,10 @@ class AppContext:
             preview_enabled_provider=settings.sampling_preview_enabled,
         )
         self.prompts.render_busy = self._render_busy
-        self.mv = MvStore(paths.mv_dir())
+        self.mv = MvStore(
+            paths.mv_dir(),
+            output_dir_provider=settings.output_dir,
+        )
         self.mvservice = MvService(
             store=self.mv,
             runner=self.runner,

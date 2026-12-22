@@ -11,12 +11,23 @@
   分镜预览与项目页显示参考图发送状态、每个镜头是否引用歌手图；全部未引用时给出明确提示。
 - **大模型请求体积控制**：参考图在发给大模型前按「短边 ≤ 1024px、长边 ≤ 图片最大边」等比缩放，
   再 base64 编码，避免手机大图导致请求失败；逐镜渲染仍使用原始歌手图。
+- **MV 产物跟随输出目录**：分镜视频与成片写入 `<TELA_OUTPUT_DIR>/mv/<projectId>/`，与其它渲染
+  产物一起被作品库索引；项目元数据、音频切片与引擎原始产物仍留在数据目录。
 
 ## MV 制作
 
+### 输出路径与目录隔离
+
+- 用户可见产物：`<output_dir>/mv/<projectId>/shots/shot_<NNN>.mp4` 与 `mv.mp4`；`TELA_OUTPUT_DIR`
+  修改后下一次渲染即生效，并被作品库扫描。
+- 中间产物仍留在 `<data_root>/mv/<projectId>/`：`project.json`、`audio/`、`raw/<NNN>/`、
+  `final/concat.mp4`，不污染作品库。
+- 删除 MV 项目会同时清理数据根与输出目录两棵树；输出目录不可创建时在「开始生成」阶段直接报
+  `MV_OUTPUT_UNWRITABLE`，不会留下一个没有任务记录的失败项目。
+
 ### 完整 MV 卡片
 
-- 标题栏新增「路径」与「定位」：复制 `final/mv.mp4` 绝对路径，或在资源管理器中定位。
+- 标题栏新增「路径」与「定位」：复制 `<output_dir>/mv/<id>/mv.mp4` 绝对路径，或在资源管理器中定位。
 - 卡片正文在时长信息下显示完整成片路径（悬停可看全文）。
 
 ### 分镜与歌手参考图
@@ -44,13 +55,19 @@
 - **所有提示词优化弹窗取消「点击遮罩关闭」**（工作台「AI 优化」、配音 AI 优化、FaceFix AI 优化）：
   `Modal` 新增 `closeOnOverlayClick`，三个弹窗固定为 `false`；生成过程中仍通过 `preventClose`
   禁用 X 与 Esc，避免误操作打断正在进行的提示词生成请求。关闭请使用弹窗内的「关闭 / 取消」按钮。
+- **队列「输出」不再误报未设置目录**：极简生成等工作台 spec 让 `output.dir` 留空、由
+  `TELA_OUTPUT_DIR` + 引擎自动命名时，任务详情原显示「未设置输出目录」；现在优先显示实际产物
+  路径，尚无产物时显示解析后的默认输出目录（并标注由引擎自动命名）。输出目录本身未改。
+- **MV 输入页「最近项目」返回失效**：`#/generate/mv` 下点击「新建 MV」只切换本地步骤，顶栏
+  「最近项目」原先只导航到同一 hash，路由不变所以没有反应；现在同时切回 `home` 并刷新最近项目。
+  项目详情路由（`#/generate/mv/<id>`）仍会导航回 `#/generate/mv`。
 
 ## 验证
 
-- 后端 `pytest`：**1385 passed**（新增 `target_image_size`、短边超限转码、ffmpeg 短边滤镜、
-  云端多模态内容透传等用例）。
+- 后端 `pytest`：**1387 passed**（新增 `target_image_size`、短边超限转码、ffmpeg 短边滤镜、
+  云端多模态内容透传、MV 输出目录隔离、极简生成输出目录回退等用例）。
 - 前端 `tsc --noEmit`：0 error。
-- `pnpm build`：通过（1791 modules，`index-DFYO_d6c.js` 918.51 kB / `index-CP8sFwMk.css` 125.23 kB）。
+- `pnpm build`：通过（1791 modules，`index-Ch4SAUb3.js` 918.67 kB / `index-CP8sFwMk.css` 125.23 kB）。
 - 真实 ffmpeg 验证：4000×3000 PNG + `max_edge=2048` → 1365×1024（短边正好 1024）。
 - `build.ps1` 完整流水线通过：冒烟 `/api/health` 为 `version 0.16.1`（RTX 5090 / 驱动 621.47、
   引擎 installable）；exe 与安装包的 FileVersion / ProductVersion 均为 `0.16.1`。
@@ -59,7 +76,7 @@
 
 | 产物 | 大小 | SHA256 |
 | --- | --- | --- |
-| `TelaDesktop-Setup-0.16.1.exe` | 23,047,218 B | `EF1044A1A6429F71A89DA2D4C503165711854550DA96BEF2E166D211CE8D8285` |
+| `TelaDesktop-Setup-0.16.1.exe` | 23,051,401 B | `299F322AC5B4BE4BDADC0E6EC9638F1B2C413999295125E6DA2C9F087BFA301C` |
 
 安装包同时同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.16.1.exe`（SHA256 相同）。安装包未内置
 tela 引擎，首次启动可在应用内下载。

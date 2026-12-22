@@ -62,6 +62,17 @@ class MvService:
                 for shot in shots
             ):
                 raise MvError("该项目已完成，如需重跑请使用重置渲染", "MV_ALREADY_DONE")
+            # Fail before switching to "rendering" when the configured output
+            # root cannot be created; otherwise the worker would flip the
+            # project to failed without any task ever being queued.
+            try:
+                self.store.output_media_dir(project_id)
+            except OSError as exc:
+                raise MvError(
+                    "无法创建 MV 输出目录，请检查输出路径设置",
+                    "MV_OUTPUT_UNWRITABLE",
+                    str(exc),
+                ) from exc
             for shot in shots:
                 if str(shot.get("status") or "") in {"queued", "rendering", "interrupted"}:
                     shot["status"] = "pending"
@@ -260,7 +271,8 @@ class MvService:
         shot: dict[str, Any],
     ) -> tuple[str, str]:
         index = int(shot.get("index") or 0)
-        shot_dir = self.store.media_dir(project_id, "shots", f"{index:03d}")
+        raw_dir = self.store.media_dir(project_id, "raw", f"{index:03d}")
+        output_dir = self.store.output_media_dir(project_id, "shots")
         audio_dir = self.store.media_dir(project_id, "audio")
         audio_path = Path(str(shot.get("audioPath") or ""))
         if not audio_path.is_file():
@@ -274,7 +286,9 @@ class MvService:
             )
 
         shot["audioPath"] = str(audio_path)
-        shot["outputDir"] = str(shot_dir)
+        # The engine writes its raw take into the data root; only the trimmed
+        # clip with the song segment is a user-facing product.
+        shot["outputDir"] = str(raw_dir)
         shot["outputName"] = f"shot_{index:03d}"
         shot["status"] = "queued"
         shot["error"] = ""
@@ -324,7 +338,7 @@ class MvService:
             self._patch_shot(project_id, index, shot)
             return "failed", error
 
-        video_path = shot_dir / "shot.mp4"
+        video_path = output_dir / f"shot_{index:03d}.mp4"
         mvmedia.trim_shot(
             self._ffmpeg(),
             raw_path,
@@ -361,7 +375,8 @@ class MvService:
 
     def _merge_project(self, project: dict[str, Any]) -> dict[str, Any]:
         project_id = str(project.get("id") or "")
-        final_dir = self.store.media_dir(project_id, "final")
+        concat_dir = self.store.media_dir(project_id, "final")
+        output_dir = self.store.output_media_dir(project_id)
         shots = sorted(
             (shot for shot in project.get("shots") or [] if isinstance(shot, dict)),
             key=lambda item: int(item.get("index") or 0),
@@ -369,8 +384,8 @@ class MvService:
         shot_paths = [str(shot.get("videoPath") or "") for shot in shots]
         if not shot_paths or any(not Path(path).is_file() for path in shot_paths):
             raise MvError("有分镜视频缺失，无法合成", "MV_MERGE_SHOT_MISSING")
-        concat_path = final_dir / "concat.mp4"
-        final_path = final_dir / "mv.mp4"
+        concat_path = concat_dir / "concat.mp4"
+        final_path = output_dir / "mv.mp4"
         mvmedia.concat_shots(self._ffmpeg(), shot_paths, concat_path)
         mvmedia.mux_full_audio(
             self._ffmpeg(),

@@ -78,7 +78,11 @@ class FakeRunner:
         job_id = f"job-{len(self.specs) + 1}"
         self.specs.append(spec)
         self.titles.append(title)
-        raw = self.raw_dir / f"{job_id}.mp4"
+        output = spec.get("output") or {}
+        raw_dir = Path(str(output.get("dir") or self.raw_dir))
+        name = str(output.get("name") or job_id)
+        raw = raw_dir / f"{name}.mp4"
+        raw.parent.mkdir(parents=True, exist_ok=True)
         raw.write_bytes(b"raw")
         self.jobs.artifacts[job_id] = [
             {"path": str(raw), "kind": "video", "sizeBytes": 3}
@@ -173,6 +177,18 @@ def test_run_two_shots_and_merge(tmp_path: Path, monkeypatch) -> None:
     assert done["final"]["status"] == "done"
     assert done["final"]["path"].endswith("mv.mp4")
     assert Path(done["final"]["path"]).is_file()
+    output_root = tmp_path / "output" / "mv" / project["id"]
+    assert done["final"]["path"] == str(output_root / "mv.mp4")
+    assert done["final"]["concatPath"] == str(
+        tmp_path / "mv" / project["id"] / "final" / "concat.mp4"
+    )
+    for index, shot in enumerate(done["shots"], start=1):
+        assert shot["videoPath"] == str(output_root / "shots" / f"shot_{index:03d}.mp4")
+        assert Path(shot["videoPath"]).is_file()
+        # The engine take stays in the data root; only the trimmed clip is output.
+        assert shot["rawPath"] == str(
+            tmp_path / "mv" / project["id"] / "raw" / f"{index:03d}" / f"shot_{index:03d}.mp4"
+        )
 
 
 def test_failure_stops_the_loop(tmp_path: Path, monkeypatch) -> None:

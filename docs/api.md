@@ -843,9 +843,12 @@ id 前缀 `builtin:`，只读）。记录形状：`{ id, title, tags, text, mode
 
 ### 4.4 MV 工作台
 
-MV 项目保存在 `<data_root>/mv/<projectId>/`：`project.json` 记录输入、分镜 JSON、逐镜状态与
-成片信息；`audio/`、`shots/<NNN>/`、`final/` 保存切片与视频。项目 JSON 为原子写，单进程内由
-`MvStore` 的锁串行更新。分镜提示词使用内置 `h3-mv-spec-v2` 技能，返回 `shot_1..shot_N`。
+MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`project.json` 记录输入、
+分镜 JSON、逐镜状态与成片信息；`audio/` 保存音频切片，`raw/<NNN>/` 保存引擎原始产物，
+`final/concat.mp4` 保存拼接中间件。用户可见的生成产物按 `TELA_OUTPUT_DIR` 输出到
+`<output_dir>/mv/<projectId>/`：`shots/shot_<NNN>.mp4` 与成片 `mv.mp4`，与其它渲染产物一样
+会被作品库索引。删除项目会同时清理这两棵树。项目 JSON 为原子写，单进程内由 `MvStore` 的
+锁串行更新。分镜提示词使用内置 `h3-mv-spec-v2` 技能，返回 `shot_1..shot_N`。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -868,9 +871,9 @@ MV 项目保存在 `<data_root>/mv/<projectId>/`：`project.json` 记录输入�
 
 - `duration < 14` 时生成 `floor(duration) + 1` 秒，`duration >= 14` 时按 15 秒；生成帧数吸附到
   `5 + 17k`，最终只保留 `ceil(duration * 24)` 帧并加上该时间段的原音频。
-- 每镜独立输出目录 `shots/<NNN>/`，引擎原始产物 `raw.mp4` 经 ffmpeg 截帧/加音频后写
-  `shot.mp4`；全部完成后 `final/concat.mp4` 重编码拼接，再由 `final/mv.mp4` 用完整歌曲替换音轨
-  （`-shortest`，以视频/歌曲较短者为准）。
+- 每镜先在数据根 `raw/<NNN>/` 下接收引擎原始产物，经 ffmpeg 截帧/加音频后写到
+  `<output_dir>/mv/<id>/shots/shot_<NNN>.mp4`；全部完成后在数据根 `final/concat.mp4` 重编码拼接，
+  再由 `<output_dir>/mv/<id>/mv.mp4` 用完整歌曲替换音轨（`-shortest`，以视频/歌曲较短者为准）。
 - 每个分镜的 spec 复用 `ref2va-multi`：`<Picture 1>` 仅在该镜提示词引用歌手时传入；音频切片
   始终作为 `<Audio 1>` 参考，`audio.mode = forced`，不生成新音频。分镜生成会强制检查至少一个
   镜头引用 `<Picture 1>` / `<Subject 1>`：全部不引用时按 `MV_SINGER_NOT_USED` 回给模型修订，
