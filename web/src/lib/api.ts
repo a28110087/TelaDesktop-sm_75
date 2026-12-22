@@ -253,8 +253,12 @@ export const api = {
   modes: () => request<{ version: number; modes: SpecModeMeta[] }>("/api/spec/modes"),
   defaults: (mode: string) =>
     request<{ spec: Spec }>(`/api/spec/defaults?mode=${encodeURIComponent(mode)}`),
-  minimalProfile: (mode: string) =>
-    request<MinimalProfileEnvelope>(`/api/minimal/profile?mode=${encodeURIComponent(mode)}`),
+  minimalProfile: (mode: string, checkpoint = "") =>
+    request<MinimalProfileEnvelope>(
+      `/api/minimal/profile?mode=${encodeURIComponent(mode)}${
+        checkpoint ? `&checkpoint=${encodeURIComponent(checkpoint)}` : ""
+      }`,
+    ),
 
   // -- MV workbench -----------------------------------------------------
   mvOptions: () => request<MvOptions>("/api/mv/options"),

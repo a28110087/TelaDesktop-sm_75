@@ -549,7 +549,7 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 | --- | --- | --- |
 | GET | `/api/spec/modes` | 生成模式元数据（`id` / `label` / `output` / `p0` / `requires`）与 `SPEC_VERSION` |
 | GET | `/api/spec/defaults?mode=` | 指定模式的默认 Spec（省略 `mode` 时用 `ref2va-multi`，即工作台的默认模式） |
-| GET | `/api/minimal/profile?mode=` | 极简生成固定配置：默认 Spec、`euler/8`、SelfLift `5+3/x2`、固定模型与依赖状态；`mode` 仅接受 `t2v` / `i2v` / `fl2va-keyframes` / `ref2va-multi` |
+| GET | `/api/minimal/profile?mode=&checkpoint=` | 极简生成配置：默认 Spec、`euler/8`、SelfLift `5+3/x2`、可选主模型列表与依赖状态；`mode` 仅接受 `t2v` / `i2v` / `fl2va-keyframes` / `ref2va-multi`，`checkpoint` 可选（缺省用 Singularity 默认模型） |
 | POST | `/api/spec/normalize` | 归一化 Spec，返回自动吸附产生的 `issues` 与 `summary` |
 | POST | `/api/validate` | 34 条硬约束校验（后端权威，含 SelfLift V33 / 局部重绘 V34），额外返回显存 / 耗时 `estimate` |
 | POST | `/api/command/preview` | 生成 argv、展示串、`.ps1` / `.bat` 片段；`{ engineExe }` 可覆盖可执行文件 |
@@ -585,12 +585,17 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 
 ### 4.1 极简生成固定配置
 
-`GET /api/minimal/profile?mode=` 返回 `{ profile, spec }`，只读，不落盘：
+`GET /api/minimal/profile?mode=&checkpoint=` 返回 `{ profile, spec }`，只读，不落盘：
 
 - `mode`：`t2v` / `i2v` / `fl2va-keyframes` / `ref2va-multi`，默认 `ref2va-multi`；
   其他值返回 400。
+- `checkpoint`：可选；按 name / path / 引擎值匹配一个 `diffusion` 模型。缺省时优先
+  `diffusion_models/` 里名称包含 `Singularity` 的第一个，否则取第一个可用模型。
+- `profile.checkpoints`：当前引擎可加载的主模型列表（`name` / `value` / `path` / `quant` /
+  `precision` / `ditLayout` / `experimental` / `selected`），`profile.defaultCheckpoint`
+  为当前选择。
 - `spec`：`default_spec(mode)` 叠加固定项后经 `prepare_spec` 归一化：
-  - checkpoint：`diffusion_models/` 里名称包含 `Singularity` 的第一个；
+  - checkpoint：当前选中的 `diffusion_models/` 模型；
   - LoRA：全能参考用 `pika_h3_flex_turbo_8step_hd_ref2va.safetensors`，其他模式用
     `pika_h3_flex_turbo_8step_hd_fl2va.safetensors`，均为 `branch` / strength `1.0`；
   - `sampler=euler`、`steps=8`、`latentUpscale={enabled:true, stage1Steps:5, scale:2}`；

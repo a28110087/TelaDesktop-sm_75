@@ -967,10 +967,23 @@ export interface MinimalFixed {
   durationS: number;
 }
 
+export interface MinimalCheckpoint {
+  name: string;
+  value: string;
+  path: string;
+  quant: string;
+  precision: string;
+  ditLayout?: string | null;
+  experimental: boolean;
+  selected: boolean;
+}
+
 export interface MinimalProfile {
   version: number;
   defaultMode: string;
   modes: MinimalModeMeta[];
+  checkpoints: MinimalCheckpoint[];
+  defaultCheckpoint: string;
   fixed: MinimalFixed;
   modelsRoot: string;
   dependencies: MinimalDependency[];

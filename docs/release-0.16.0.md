@@ -29,13 +29,14 @@
 
 ## 验证
 
-- 后端 `pytest`：1377 passed（新增 MV prompt / store / ffmpeg / service / API 测试）。
-- 前端 `tsc --noEmit` 通过；`pnpm build` 通过（1790 modules，`index-BSgr4NG9.js` 913.00 kB）。
+- 后端 `pytest`：1379 passed（新增 MV prompt / store / ffmpeg / service / API 测试与极简生成主模型选择测试）。
+- 前端 `tsc --noEmit` 通过；`pnpm build` 通过（1791 modules，`index-HHsO777_.js` 915.95 kB）。
 - UI 修订：菜单「MV 制作」位于「工作台」之后；取消生成改用 `X` 图标；按钮 loading 时用 spinner 替换前导图标并统一图标/文字对齐；分镜与成片 `<video>` 禁用下载菜单与画中画。MV 页面卡片统一为与「极简生成」一致的 `wb-card` 标题栏 + 内容区样式。
 - 交互修订：新建 MV 使用主按钮；最近项目卡片增加 hover/焦点样式；分镜预览阶段可直接编辑提示词，**失焦后自动校验并同步更新顶部“校验提示”/“结构化 JSON 已校验”状态**；项目页每镜可「编辑并重新生成」，只重跑该镜并自动重新合成。单条提示词含多个 `<d>` 标签时逐个检查语言标记，任一缺失都会告警。渲染设置在比例/分辨率下方显示实际输出 `WxH`（默认 16:9 / 0.5 MP 为 `928×544`），分辨率候选为 0.3 / 0.4 / 0.5 / 0.6 / 0.8 / 1.0 MP；SelfLift 默认启用（`5+3 / 2×`），可在首次成功生成前关闭。
+- 极简生成：主模型由固定 Singularity 改为可选列表（当前引擎可加载的 checkpoint，精度跟随模型），SelfLift 默认启用并可在「模型与采样」中关闭；模式切换保留主模型与 SelfLift 选择。
 - 应用冒烟：`python -m app.main --smoke-test` 返回 `ok: true`，`/api/health` 为 `version 0.16.0`。
-- 安装包：`build.ps1` 完整流水线通过，产出 `dist\TelaDesktop-Setup-0.16.0.exe`（23,045,971 字节，
-  SHA256 `27D19856005F17F0C5AEFC1C50CA75F568E5932D93C5D4C097F897A2C43C7AB5`），并同步到
+- 安装包：`build.ps1` 完整流水线通过，产出 `dist\TelaDesktop-Setup-0.16.0.exe`（23,046,168 字节，
+  SHA256 `7701F51DB1C305F14AE4BCC16C7A4A07B5AB47FB740C4B6D57B57FD37D7721BA`），并同步到
   `F:\TelaStudio-发布\TelaDesktop-Setup-0.16.0.exe`；`dist\TelaDesktop\TelaDesktop.exe` 的
   FileVersion/ProductVersion 均为 `0.16.0`。
 - 引擎冒烟：tela 0.5.22 使用 `--ref image + --ref audio + --audio forced` 渲染 73 帧成功，

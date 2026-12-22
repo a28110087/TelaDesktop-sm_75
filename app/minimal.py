@@ -106,6 +106,60 @@ def _find_containing(entries: list[dict[str, Any]], needle: str) -> dict[str, An
     return None
 
 
+def _entry_quant(entry: dict[str, Any] | None) -> str:
+    quant = str((entry or {}).get("quant") or "")
+    precision = str((entry or {}).get("precision") or "")
+    if quant in {"int8", "w4a8", "nvfp4"}:
+        return quant
+    if precision in {"int4", "w4a8"}:
+        return "w4a8"
+    if precision in {"nvfp4", "nvfp4a8"}:
+        return "nvfp4"
+    return QUANT_DIT
+
+
+def _select_checkpoint(
+    diffusion: list[dict[str, Any]], value: str = ""
+) -> dict[str, Any] | None:
+    """Resolve a requested checkpoint, then fall back to the default model."""
+    if value:
+        lowered = value.casefold()
+        for entry in diffusion:
+            names = {
+                str(entry.get("name") or "").casefold(),
+                str(entry.get("path") or "").casefold(),
+                _entry_value(entry).casefold(),
+            }
+            if lowered in names:
+                return entry
+    return _find_containing(diffusion, CHECKPOINT_MATCH) or (diffusion[0] if diffusion else None)
+
+
+def _checkpoints(catalog: dict[str, Any] | None, selected: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """List selectable diffusion checkpoints with engine-facing values."""
+    roles = (catalog or {}).get("roles") or {}
+    entries = list(roles.get("diffusion") or [])
+    selected_value = _entry_value(selected)
+    options: list[dict[str, Any]] = []
+    for entry in entries:
+        if entry.get("engineLoadable") is False:
+            continue
+        name = str(entry.get("name") or "")
+        options.append(
+            {
+                "name": name,
+                "value": _entry_value(entry),
+                "path": str(entry.get("path") or ""),
+                "quant": _entry_quant(entry),
+                "precision": str(entry.get("precision") or ""),
+                "ditLayout": entry.get("ditLayout"),
+                "experimental": "singularity" not in name.casefold(),
+                "selected": bool(selected_value and _entry_value(entry) == selected_value),
+            }
+        )
+    return options
+
+
 def _dependency(
     *,
     key: str,
@@ -150,13 +204,16 @@ def _dependency(
         "path": str((entry or {}).get("path") or ""),
         "sizeBytes": int((entry or {}).get("sizeBytes") or 0),
         "precision": str((entry or {}).get("precision") or ""),
+        "quant": str((entry or {}).get("quant") or ""),
         "ditLayout": (entry or {}).get("ditLayout"),
         "note": detail,
     }
 
 
 def _dependencies(
-    catalog: dict[str, Any] | None, mode: str = DEFAULT_MODE
+    catalog: dict[str, Any] | None,
+    mode: str = DEFAULT_MODE,
+    checkpoint: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     roles = (catalog or {}).get("roles") or {}
     diffusion = list(roles.get("diffusion") or [])
@@ -168,14 +225,19 @@ def _dependencies(
     video_vae_name = (ENGINE_FIXED_ASSETS.get("vae") or ("",))[0]
     text_encoder_name = (ENGINE_FIXED_ASSETS.get("text_encoder") or ("",))[0]
     use_ref2va_lora = mode == "ref2va-multi"
+    selected_checkpoint = checkpoint if checkpoint is not None else _select_checkpoint(diffusion)
 
     return [
         _dependency(
             key="checkpoint",
             label="主模型",
             role="diffusion",
-            expected=f"名称包含 {CHECKPOINT_MATCH} 的第一个文件",
-            entry=_find_containing(diffusion, CHECKPOINT_MATCH),
+            expected=(
+                f"当前选择：{selected_checkpoint.get('name')}"
+                if selected_checkpoint
+                else f"名称包含 {CHECKPOINT_MATCH} 的第一个文件"
+            ),
+            entry=selected_checkpoint,
         ),
         _dependency(
             key="lora",
@@ -278,7 +340,7 @@ def build_minimal_spec(
         "targetHeight": 0,
         "splitSigma": None,
     }
-    spec["quant"] = {"dit": QUANT_DIT}
+    spec["quant"] = {"dit": _entry_quant(checkpoint)}
     spec["output"].update(
         {
             "aspect": DEFAULT_ASPECT,
@@ -298,15 +360,24 @@ def build_minimal_spec(
     return normalized
 
 
-def build_minimal_profile(mode: str, catalog: dict[str, Any] | None) -> dict[str, Any]:
-    dependencies = _dependencies(catalog, mode)
+def build_minimal_profile(
+    mode: str, catalog: dict[str, Any] | None, checkpoint_value: str = ""
+) -> dict[str, Any]:
+    roles = (catalog or {}).get("roles") or {}
+    diffusion = list(roles.get("diffusion") or [])
+    selected_checkpoint = _select_checkpoint(diffusion, checkpoint_value)
+    dependencies = _dependencies(catalog, mode, selected_checkpoint)
     spec = build_minimal_spec(mode, catalog, dependencies)
+    checkpoints = _checkpoints(catalog, selected_checkpoint)
+    selected_value = _entry_value(selected_checkpoint)
     selected_lora = LORA_REF2VA_NAME if mode == "ref2va-multi" else LORA_FL2VA_NAME
     return {
         "profile": {
             "version": 1,
             "defaultMode": DEFAULT_MODE,
             "modes": [dict(item) for item in MINIMAL_MODES],
+            "checkpoints": checkpoints,
+            "defaultCheckpoint": selected_value,
             "fixed": {
                 "checkpointMatch": CHECKPOINT_MATCH,
                 "checkpointExpected": CHECKPOINT_EXPECTED,

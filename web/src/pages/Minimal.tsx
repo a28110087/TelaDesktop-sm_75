@@ -12,6 +12,7 @@ import {
   isNormalizationOf,
   mergeServerFixes,
   specKey,
+  withSelfLift,
 } from "../lib/spec";
 import { queueHash } from "../lib/router";
 import { toast } from "../stores/toasts";
@@ -21,6 +22,7 @@ import { PromptEditor } from "../components/workbench/PromptEditor";
 import { IssueModal, IssueSummary } from "../components/workbench/IssueList";
 import { MinimalModePicker } from "../components/minimal/MinimalModePicker";
 import { MinimalOutputFields } from "../components/minimal/MinimalOutputFields";
+import { MinimalModelFields } from "../components/minimal/MinimalModelFields";
 import { MinimalReadDialog } from "../components/minimal/MinimalReadDialog";
 
 const DEBOUNCE_MS = 350;
@@ -40,6 +42,7 @@ export function MinimalPage({
   const [loading, setLoading] = useState(true);
   const [initError, setInitError] = useState("");
   const [switching, setSwitching] = useState<string | null>(null);
+  const [checkpointBusy, setCheckpointBusy] = useState<string | null>(null);
   const [debounced, setDebounced] = useState<Spec | null>(null);
   const [readOpen, setReadOpen] = useState(false);
   const [issueOpen, setIssueOpen] = useState(false);
@@ -60,8 +63,8 @@ export function MinimalPage({
   }, []);
 
   const loadProfile = useCallback(
-    async (mode: string, previous: Spec | null) => {
-      const payload = await api.minimalProfile(mode);
+    async (mode: string, previous: Spec | null, checkpoint = "") => {
+      const payload = await api.minimalProfile(mode, checkpoint);
       const base = payload.spec;
       const next = previous ? composeSpec(base, previous) : base;
       setProfile(payload.profile);
@@ -123,9 +126,17 @@ export function MinimalPage({
 
   const modeMeta = profile?.modes.find((mode) => mode.id === spec?.mode);
   const audioMode = spec?.audio.mode ?? "generate";
+  const selfLiftEnabled = spec?.latentUpscale?.enabled ?? true;
   const dependencyProblems = useMemo(
-    () => blockingDependencies(profile?.dependencies ?? [], audioMode),
-    [profile, audioMode],
+    () => blockingDependencies(profile?.dependencies ?? [], audioMode, selfLiftEnabled),
+    [profile, audioMode, selfLiftEnabled],
+  );
+  const displayDependencies = useMemo(
+    () =>
+      (profile?.dependencies ?? []).filter(
+        (dep) => dep.key !== "latentUpscaler" || selfLiftEnabled,
+      ),
+    [profile, selfLiftEnabled],
   );
   const materialIssue = spec ? missingMaterial(spec) : "";
 
@@ -135,7 +146,7 @@ export function MinimalPage({
       if (!current || mode === current.mode || switching) return;
       setSwitching(mode);
       try {
-        const nextProfile = await loadProfile(mode, current);
+        const nextProfile = await loadProfile(mode, current, current.model.checkpoint);
         const next = specRef.current;
         const cleared =
           next !== null &&
@@ -151,6 +162,23 @@ export function MinimalPage({
       }
     },
     [loadProfile, switching],
+  );
+
+  const selectCheckpoint = useCallback(
+    async (value: string) => {
+      const current = specRef.current;
+      if (!current || value === current.model.checkpoint || checkpointBusy) return;
+      setCheckpointBusy(value);
+      try {
+        await loadProfile(current.mode, current, value);
+        toast.success("主模型已切换");
+      } catch (error) {
+        toast.error("切换主模型失败", error instanceof ApiError ? error.message : String(error));
+      } finally {
+        setCheckpointBusy(null);
+      }
+    },
+    [checkpointBusy, loadProfile],
   );
 
   const fixIssue = useCallback(
@@ -178,12 +206,15 @@ export function MinimalPage({
       startPending.current = true;
       setStarting(true);
       try {
-        // Re-read the profile at submit time: the checkpoint is resolved by
-        // "first name containing Singularity", so a model added or renamed
-        // after page load must not leave a stale path in the job.
-        const fresh = await api.minimalProfile(current.mode);
+        // Re-read the profile at submit time: the checkpoint list and paths can
+        // change after page load, and the user may have selected another model.
+        const fresh = await api.minimalProfile(current.mode, current.model.checkpoint);
         setProfile(fresh.profile);
-        const blocked = blockingDependencies(fresh.profile.dependencies, current.audio.mode);
+        const blocked = blockingDependencies(
+          fresh.profile.dependencies,
+          current.audio.mode,
+          current.latentUpscale?.enabled ?? true,
+        );
         if (blocked.length > 0) {
           toast.error(
             "固定依赖未就绪",
@@ -195,7 +226,7 @@ export function MinimalPage({
           ...current,
           model: fresh.spec.model,
           sampling: fresh.spec.sampling,
-          latentUpscale: fresh.spec.latentUpscale,
+          latentUpscale: withSelfLift(fresh.spec, current.latentUpscale?.enabled ?? true),
           quant: fresh.spec.quant,
         };
         applySpec(merged);
@@ -299,7 +330,7 @@ export function MinimalPage({
       </div>
 
       <div className="minimal-fixed-bar" aria-label="固定依赖">
-        {profile.dependencies.map((dep) => (
+        {displayDependencies.map((dep) => (
           <Tooltip key={dep.key} content={dependencyTooltip(dep.name || dep.expected, dep.dir, dep.note)}>
             <span className={`minimal-fixed-chip is-${dep.state}`}>
               <span className={`status-dot is-${dep.state === "ok" ? "ok" : dep.state === "missing" ? "error" : "warn"}`} />
@@ -337,6 +368,14 @@ export function MinimalPage({
           pending={switching}
           disabled={Boolean(switching) || starting}
           onSelect={(mode) => void switchMode(mode)}
+        />
+
+        <MinimalModelFields
+          profile={profile}
+          spec={spec}
+          busyCheckpoint={checkpointBusy}
+          onChange={applySpec}
+          onCheckpointChange={(value) => void selectCheckpoint(value)}
         />
 
         <MinimalOutputFields spec={spec} fixed={fixed} onChange={applySpec} />
@@ -478,6 +517,10 @@ function composeSpec(base: Spec, previous: Spec): Spec {
       mode: previous.audio?.mode ?? base.audio.mode,
       path: previous.audio?.path ?? base.audio.path,
     },
+    latentUpscale: withSelfLift(
+      base,
+      previous.latentUpscale?.enabled ?? base.latentUpscale?.enabled ?? true,
+    ),
     prompt: { ...base.prompt, text: previous.prompt.text },
   };
 }
@@ -485,10 +528,12 @@ function composeSpec(base: Spec, previous: Spec): Spec {
 function blockingDependencies(
   dependencies: MinimalDependency[],
   audioMode: string,
+  selfLiftEnabled = true,
 ): MinimalDependency[] {
   return dependencies.filter((dep) => {
     if (!dep.required) return false;
     if (dep.state === "ok") return false;
+    if (dep.key === "latentUpscaler" && !selfLiftEnabled) return false;
     // Audio VAE is only consumed when the render produces or reuses audio.
     if (dep.key === "audioVae" && audioMode === "none") return false;
     return true;

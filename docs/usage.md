@@ -8,19 +8,23 @@
 
 左侧「生成」是一个一级分组，包含三个二级页面：
 
-- **极简生成**（`#/generate/minimal`）：固定 8 步、euler、SelfLift `5+3 / 2×`，只允许改素材、
-  提示词、宽高比、分辨率（0.2–1.0 MP，步长 0.1，默认 0.5）和时长（1–15 秒）。
+- **极简生成**（`#/generate/minimal`）：固定 8 步、euler，SelfLift 默认启用（`5+3 / 2×`），
+  只允许改素材、提示词、主模型、SelfLift 开关、宽高比、分辨率（0.2–1.0 MP，步长 0.1，
+  默认 0.5）和时长（1–15 秒）。
 - **MV 制作**（`#/generate/mv`）：歌曲 → 结构化分镜 → 逐镜渲染 → 合成完整 MV。
 - **工作台**（`#/generate/workbench`，旧 `#/generate` 仍兼容）：完整参数页。
 
-极简生成的固定项：
+极简生成的可选项与固定项：
 
-- checkpoint：`diffusion_models/` 里名称包含 `Singularity` 的第一个文件；
+- checkpoint：默认选 `diffusion_models/` 里名称包含 `Singularity` 的第一个，
+  可在「模型与采样」中切换为其他当前引擎可加载的 checkpoint；精度跟随所选模型；
 - LoRA：`loras/pika_h3_flex_turbo_8step_hd_ref2va.safetensors`（仅全能参考）或
   `loras/pika_h3_flex_turbo_8step_hd_fl2va.safetensors`（其他模式），均为 `branch` / 1.0；
-- SelfLift：`latent_upscale_models/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors`，
-  S1=5、S2=3、2×；
-- 精度 `dit=int8`；默认模式「全能参考」，切换模式会保留提示词与基础信息，并清空不兼容素材。
+- SelfLift：默认启用，模型为
+  `latent_upscale_models/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors`，
+  S1=5、S2=3、2×；关闭后按单段采样；
+- 精度默认 `dit=int8`，切换主模型时跟随该模型的候选精度；默认模式「全能参考」，
+  切换模式会保留提示词、基础信息、已选主模型与 SelfLift 开关，并清空不兼容素材。
 
 页面顶部的 **「必读」** 列出默认参数、七项依赖（主模型 / Ref2VA LoRA / FL2VA LoRA / SelfLift / 文本编码器 /
 视频 VAE / **音频 VAE**）与模型目录结构。四个模式都默认生成语音，因此

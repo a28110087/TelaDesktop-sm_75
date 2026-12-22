@@ -44,7 +44,7 @@ export function MinimalReadDialog({
           <BookOpen size={18} /> 极简生成 · 必读
         </span>
       }
-      description="固定参数、依赖模型与目录结构。页面只允许改素材、提示词、宽高比、分辨率、时长和模式。"
+      description="模型与采样、依赖模型与目录结构。页面可改素材、提示词、主模型、SelfLift、宽高比、分辨率、时长和模式。"
       size="lg"
       footer={
         <>
@@ -62,16 +62,16 @@ export function MinimalReadDialog({
         <section>
           <h4>默认参数</h4>
           <dl className="minimal-read-grid">
-            <ReadItem label="主模型" value={`名称包含 ${fixed.checkpointMatch} 的第一个文件`} />
+            <ReadItem label="主模型" value={`默认名称包含 ${fixed.checkpointMatch} 的第一个；可在页面切换`} />
             <ReadItem label="LoRA" value={`${fixed.lora} · ${fixed.loraMode} · ${fixed.loraStrength}`} />
             <ReadItem label="LoRA 切换" value="全能参考 → Ref2VA；其他模式 → FL2VA" />
             <ReadItem label="采样器" value={fixed.sampler} />
             <ReadItem label="步数" value={`${fixed.steps}`} />
             <ReadItem
               label="SelfLift"
-              value={`${fixed.latentUpscaler} · ${fixed.stage1Steps}+${fixed.stage2Steps} · ${fixed.scale}×`}
+              value={`${fixed.latentUpscaler} · ${fixed.stage1Steps}+${fixed.stage2Steps} · ${fixed.scale}×（默认启用，可关闭）`}
             />
-            <ReadItem label="DiT 精度" value={`dit=${fixed.quantDit}`} />
+            <ReadItem label="DiT 精度" value={`跟随主模型（默认 dit=${fixed.quantDit}）`} />
             <ReadItem label="宽高比 / 分辨率" value={`${fixed.aspect} / ${fixed.megapixels} MP`} />
             <ReadItem label="时长" value={`${fixed.durationS} 秒`} />
             <ReadItem label="音频" value="generate（可改为沿用 / 无）" />
@@ -136,9 +136,10 @@ function ReadItem({ label, value }: { label: string; value: string }) {
 
 function directoryTree(profile: MinimalProfile): string {
   const byDir = new Map<string, string[]>();
+  const selectedCheckpoint =
+    profile.checkpoints.find((item) => item.selected)?.name || profile.fixed.checkpointExpected;
   for (const dep of profile.dependencies) {
-    const name =
-      dep.key === "checkpoint" ? profile.fixed.checkpointExpected : dep.expected;
+    const name = dep.key === "checkpoint" ? selectedCheckpoint : dep.expected;
     const list = byDir.get(dep.dir) ?? [];
     list.push(name);
     byDir.set(dep.dir, list);

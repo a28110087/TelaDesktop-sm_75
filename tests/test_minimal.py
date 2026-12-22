@@ -121,6 +121,29 @@ def test_profile_fixes_lora_to_branch(tmp_path: Path) -> None:
     ]
 
 
+def test_profile_lists_and_selects_checkpoints(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+    other = catalog["roles"]["diffusion"][0]
+    other["quant"] = "w4a8"
+    payload = build_minimal_profile("t2v", catalog, "other_int8.safetensors")
+
+    assert payload["spec"]["model"]["checkpoint"] == "other_int8.safetensors"
+    assert payload["spec"]["quant"] == {"dit": "w4a8"}
+    deps = {item["key"]: item for item in payload["profile"]["dependencies"]}
+    assert deps["checkpoint"]["name"] == "other_int8.safetensors"
+    options = {item["name"]: item for item in payload["profile"]["checkpoints"]}
+    assert set(options) == {"other_int8.safetensors", "Minimax-h3_Singularity_ref2va_v3_int8.safetensors"}
+    assert options["other_int8.safetensors"]["selected"] is True
+    assert options["other_int8.safetensors"]["quant"] == "w4a8"
+    assert payload["profile"]["defaultCheckpoint"] == "other_int8.safetensors"
+
+
+def test_profile_default_checkpoint_prefers_singularity(tmp_path: Path) -> None:
+    payload = build_minimal_profile("t2v", _catalog(tmp_path))
+    assert payload["spec"]["model"]["checkpoint"] == "Minimax-h3_Singularity_ref2va_v3_int8.safetensors"
+    assert payload["profile"]["defaultCheckpoint"] == "Minimax-h3_Singularity_ref2va_v3_int8.safetensors"
+
+
 def test_profile_reports_missing_checkpoint_and_audio_vae(tmp_path: Path) -> None:
     catalog = _catalog(tmp_path)
     catalog["roles"]["diffusion"] = []

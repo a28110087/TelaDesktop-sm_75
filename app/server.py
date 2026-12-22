@@ -2256,7 +2256,9 @@ def create_app(ctx: AppContext) -> FastAPI:
         return {"spec": default_spec(mode)}
 
     @app.get("/api/minimal/profile")
-    async def minimal_profile(mode: str = MINIMAL_DEFAULT_MODE) -> dict[str, Any]:
+    async def minimal_profile(
+        mode: str = MINIMAL_DEFAULT_MODE, checkpoint: str = ""
+    ) -> dict[str, Any]:
         """Fixed-parameter profile for the 极简生成 page.
 
         Read-only: it only scans the model roots and overlays the pinned
@@ -2265,7 +2267,7 @@ def create_app(ctx: AppContext) -> FastAPI:
         if mode not in MINIMAL_MODE_IDS:
             raise HTTPException(status_code=400, detail="不支持的极简生成模式")
         catalog = await run_in_threadpool(ctx.models.scan)
-        return build_minimal_profile(mode, catalog)
+        return build_minimal_profile(mode, catalog, checkpoint)
 
     @app.post("/api/spec/normalize")
     async def spec_normalize(payload: SpecPayload) -> dict[str, Any]:

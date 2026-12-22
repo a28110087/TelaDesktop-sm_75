@@ -524,3 +524,20 @@ function deletePath(target: Record<string, unknown>, path: string): void {
 }
 
 export const DRAFT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+/** Normalize a possibly-partial SelfLift block when toggling the switch. */
+export function withSelfLift(
+  spec: Spec,
+  enabled: boolean,
+): NonNullable<Spec["latentUpscale"]> {
+  const latent = spec.latentUpscale;
+  return {
+    enabled,
+    model: latent?.model ?? "",
+    stage1Steps: latent?.stage1Steps ?? 5,
+    scale: latent?.scale ?? 2,
+    targetWidth: latent?.targetWidth ?? 0,
+    targetHeight: latent?.targetHeight ?? 0,
+    splitSigma: latent?.splitSigma ?? null,
+  };
+}
