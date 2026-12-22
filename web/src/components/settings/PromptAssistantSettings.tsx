@@ -540,7 +540,9 @@ export function PromptAssistantSettings({ bootstrap }: { bootstrap: Bootstrap })
             </label>
           </div>
           <span className="field-hint">
-            图片统一转成 JPEG/PNG 后发送；视频抽 5–10 帧；音频只读取时长/采样率，不发送内容。
+            图片统一转成 JPEG/PNG 后发送：长边不超过这里的「图片最大边」，短边固定不超过
+            1024px，再 base64 编码，避免请求过大；视频抽 5–10 帧；音频只读取时长/采样率，
+            不发送内容。渲染仍使用原图。
           </span>
           {provider === "local" && (
             <span className="field-hint">

@@ -43,6 +43,11 @@ MAX_IMAGE_BYTES = 32 * 1024 * 1024
 MAX_IMAGE_EDGE_MIN = 512
 MAX_IMAGE_EDGE_MAX = 2048
 DEFAULT_IMAGE_EDGE = 1280
+# Chat/vision endpoints receive the image as base64 inside the JSON request.
+# Large photos (notably from phones) blow past provider request limits, so the
+# *short* edge is capped before encoding.  Rendering (tela ``--ref``) keeps
+# using the original file; this cap only applies to what goes to the LLM.
+CHAT_IMAGE_SHORT_EDGE = 1024
 MIN_VIDEO_FRAMES = 5
 MAX_VIDEO_FRAMES = 10
 DEFAULT_VIDEO_FRAMES = 6
@@ -137,6 +142,37 @@ def clamp_image_edge(value: Any) -> int:
     return max(MAX_IMAGE_EDGE_MIN, min(MAX_IMAGE_EDGE_MAX, number))
 
 
+def target_image_size(
+    width: Any,
+    height: Any,
+    *,
+    max_edge: int = DEFAULT_IMAGE_EDGE,
+    short_edge: int = CHAT_IMAGE_SHORT_EDGE,
+) -> tuple[int, int] | None:
+    """Return the chat-upload size for an image, or ``None`` when unknown.
+
+    Both limits apply: the long edge stays within ``max_edge`` (the existing
+    "图片最大边" setting) and the short edge never exceeds ``short_edge``.
+    Images already within both limits are returned unchanged.
+    """
+    try:
+        width = int(width)
+        height = int(height)
+    except (TypeError, ValueError):
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    long_side = max(width, height)
+    short_side = min(width, height)
+    try:
+        scale = min(1.0, float(max_edge) / long_side, float(short_edge) / short_side)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    if scale >= 1.0:
+        return width, height
+    return max(1, round(width * scale)), max(1, round(height * scale))
+
+
 def clamp_video_frames(value: Any) -> int:
     try:
         number = int(value)
@@ -198,11 +234,12 @@ def _prepare_image(path: Path, *, ffmpeg: str | Path | None, max_edge: int) -> P
     suffix = path.suffix.lower()
     dimensions = read_image_size(path) or (0, 0)
     width, height = dimensions
+    chat_size = (
+        target_image_size(width, height, max_edge=max_edge) if width and height else None
+    )
     if (
         suffix in _PASSTHROUGH_IMAGE_EXTS
-        and width
-        and height
-        and max(width, height) <= max_edge
+        and chat_size == (width, height)
         and size <= 2 * 1024 * 1024
     ):
         try:
@@ -222,7 +259,10 @@ def _prepare_image(path: Path, *, ffmpeg: str | Path | None, max_edge: int) -> P
                 meta={"width": width or None, "height": height or None, "converted": True},
             )
 
-    data = _gdiplus_png(path, max_edge=max_edge)
+    thumb_edge = (
+        max(chat_size) if chat_size else min(max_edge, CHAT_IMAGE_SHORT_EDGE)
+    )
+    data = _gdiplus_png(path, max_edge=thumb_edge)
     if data and data.startswith(_PNG_MAGIC):
         return PreparedAsset(
             images=[{"data": data, "mime": "image/png", "at": None}],
@@ -284,11 +324,18 @@ def _ffmpeg_jpeg(
     *,
     ffmpeg: str | Path,
     max_edge: int,
+    short_edge: int = CHAT_IMAGE_SHORT_EDGE,
     seek: float | None = None,
 ) -> bytes | None:
+    # Two aspect-preserving passes: cap the long edge at ``max_edge`` and then
+    # the short edge at ``short_edge`` (the second pass is a no-op when it is
+    # already smaller).  Both are expressions over the *decoded* frame size, so
+    # EXIF-rotated photos are handled without knowing the orientation here.
     scale = (
         f"scale='min({max_edge},iw)':'min({max_edge},ih)':"
-        "force_original_aspect_ratio=decrease"
+        "force_original_aspect_ratio=decrease:flags=lanczos,"
+        f"scale=w='if(gte(iw,ih),-2,min({short_edge},iw))':"
+        f"h='if(gte(iw,ih),min({short_edge},ih),-2)':flags=lanczos"
     )
     argv = [str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
     if seek is not None:

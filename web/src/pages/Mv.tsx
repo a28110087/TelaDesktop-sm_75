@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clapperboard,
   Film,
+  FolderOpen,
   ListChecks,
   Loader2,
   Music,
@@ -39,6 +40,7 @@ import {
   Badge,
   Button,
   ConfirmDialog,
+  CopyButton,
   EmptyState,
   Field,
   InlineAlert,
@@ -98,6 +100,10 @@ function fileStem(name: string): string {
 
 function shotNumber(key: string): number {
   return Number(key.replace(/[^0-9]/g, "")) || 0;
+}
+
+function usesSingerImage(prompt: string): boolean {
+  return prompt.includes("<Picture 1>") || prompt.includes("<Subject 1>");
 }
 
 function timeLabel(value: string): string {
@@ -460,6 +466,15 @@ export function MvPage({
     }
   };
 
+  const revealFinal = async () => {
+    if (!project?.final.path) return;
+    try {
+      await api.reveal(project.final.path);
+    } catch (err) {
+      toast.error("无法定位成片", errorText(err));
+    }
+  };
+
   const resetRender = async () => {
     if (!project) return;
     setBusy("reset");
@@ -516,6 +531,14 @@ export function MvPage({
   });
   const headerIssues = editedIssues;
   const headerWarnings = [...baselineWarnings, ...editedWarnings];
+  const draftSingerShots = draft
+    ? Object.entries(draft.storyboard)
+        .filter(([, shot]) => usesSingerImage(shot.prompt))
+        .map(([key]) => key)
+    : [];
+  const projectSingerShots = project
+    ? project.shots.filter((shot) => usesSingerImage(shot.prompt)).length
+    : 0;
   const outputSizeLabel = (aspect: string, megapixels: number) => {
     const dims = options?.dimensions?.find(
       (item) => item.aspect === aspect && Math.abs(item.megapixels - megapixels) < 0.0001,
@@ -769,6 +792,21 @@ export function MvPage({
                 </ul>
               </InlineAlert>
             )}
+            {draft.singerImage?.sent && (
+              <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+                歌手参考图 <span className="mono">{draft.singerImage.name}</span> 已随分镜请求发送
+                {draftSingerShots.length > 0
+                  ? ` · ${draftSingerShots.length} 个分镜引用 <Picture 1>，逐镜渲染会携带歌手图`
+                  : " · 当前没有分镜引用 <Picture 1>"}
+              </p>
+            )}
+            {inputs.imagePath && draftSingerShots.length === 0 && (
+              <InlineAlert tone="warn" title="分镜未引用歌手参考图">
+                逐镜渲染只有在提示词引用 <code>&lt;Picture 1&gt;</code>（或{" "}
+                <code>&lt;Subject 1&gt;</code>）时才会把歌手图传给引擎；请在至少一个分镜的{" "}
+                <code>subject_definitions</code> 中补上引用，否则成片不会携带歌手形象。
+              </InlineAlert>
+            )}
           </MvCard>
 
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.17fr) minmax(300px, 0.77fr)", gap: 16 }}>
@@ -926,6 +964,13 @@ export function MvPage({
               <p className="muted" style={{ margin: 0, fontSize: 12 }}>
                 <Loader2 size={13} className="spin" /> 正在逐镜生成，每完成一镜就会落盘并出现在下方。
               </p>
+            )}
+            {projectSingerShots === 0 && (
+              <InlineAlert tone="warn" title="所有分镜都未引用歌手参考图">
+                逐镜渲染不会把 <code>{project.inputs.imagePath}</code> 传给引擎，成片不会携带歌手形象。
+                可在下方任一镜头「编辑并重新生成」时把 <code>&lt;Picture 1&gt;</code> 写进{" "}
+                <code>subject_definitions</code>。
+              </InlineAlert>
             )}
           </MvCard>
 
@@ -1110,7 +1155,24 @@ export function MvPage({
               </MvCard>
 
               {project.final.path && (
-                <MvCard title="完整 MV" icon={<Film size={15} />} hint="完整歌曲音轨">
+                <MvCard
+                  title="完整 MV"
+                  icon={<Film size={15} />}
+                  hint="完整歌曲音轨"
+                  actions={
+                    <>
+                      <CopyButton value={project.final.path} label="路径" size="sm" />
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon={<FolderOpen size={13} />}
+                        onClick={() => void revealFinal()}
+                      >
+                        定位
+                      </Button>
+                    </>
+                  }
+                >
                   <video
                       key={`${project.final.path}-${project.updatedAt}`}
                       controls
@@ -1124,6 +1186,13 @@ export function MvPage({
                     <p className="muted" style={{ margin: "8px 0 0", fontSize: 12 }}>
                       成片 {project.final.videoDurationS.toFixed(2)}s · 歌曲 {project.final.audioDurationS.toFixed(2)}s
                       （以较短者为准）
+                    </p>
+                    <p
+                      className="muted mono"
+                      style={{ margin: "4px 0 0", fontSize: 12, wordBreak: "break-all" }}
+                      title={project.final.path}
+                    >
+                      {project.final.path}
                     </p>
                 </MvCard>
               )}
@@ -1295,6 +1364,11 @@ function StoryboardShotCard({
       title={`镜头 ${shotIndex}`}
       icon={<Film size={15} />}
       hint={`${timeLabel(shot.start_time)} → ${timeLabel(shot.end_time)} · ${shot.duration.toFixed(3)}s`}
+      actions={
+        <Badge tone={usesSingerImage(shot.prompt) ? "info" : "neutral"}>
+          {usesSingerImage(shot.prompt) ? "引用歌手图" : "不含歌手图"}
+        </Badge>
+      }
     >
       <details style={{ marginTop: 2 }}>
         <summary className="muted" style={{ cursor: "pointer", fontSize: 12 }}>
@@ -1357,7 +1431,14 @@ function ShotCard({
       title={`镜头 ${shot.index}`}
       icon={<Film size={15} />}
       hint={`${msLabel(shot.startMs)} · ${shot.durationS.toFixed(3)}s · ${shot.keepFrames}f`}
-      actions={<Badge tone={statusTone(shot.status)}>{STATUS_LABEL[shot.status] || shot.status}</Badge>}
+      actions={
+        <>
+          <Badge tone={usesSingerImage(shot.prompt) ? "info" : "neutral"}>
+            {usesSingerImage(shot.prompt) ? "引用歌手图" : "不含歌手图"}
+          </Badge>
+          <Badge tone={statusTone(shot.status)}>{STATUS_LABEL[shot.status] || shot.status}</Badge>
+        </>
+      }
     >
       {shot.error && (
         <p style={{ color: "var(--danger-text)", fontSize: 12, margin: 0 }}>{shot.error}</p>

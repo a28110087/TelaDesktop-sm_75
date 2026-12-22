@@ -338,6 +338,12 @@ def build_mv_messages(
             "也不要声称歌手在做口型同步；歌手仍可出镜，<Picture 1> 至少在一个分镜中使用。"
         )
     user_lines.append(
+        "歌手参考图要求：随本消息附带的图片就是歌手形象参考图，在分镜提示词里固定写作"
+        "<Picture 1>。必须至少有一个分镜在 subject_definitions 中引用 <Picture 1>"
+        "（或 <Subject 1>）让歌手出镜；逐镜渲染只会给引用了 <Picture 1> 的镜头传这张图，"
+        "所有分镜都不引用会导致成片完全不携带歌手参考图。"
+    )
+    user_lines.append(
         "画面文字要求：第一个分镜必须包含歌名与歌手名的展示动效；两个名称逐字使用原文，"
         "放在英文双引号内。"
     )
@@ -653,21 +659,26 @@ def normalize_mv_storyboard(
             "提供了时间轴歌词，但所有分镜都没有 <d> 歌词标签",
             "",
         )
-    if not lyrics_timeline:
-        if any_dialogue:
-            _add(
-                result.warnings,
-                "MV_UNEXPECTED_DIALOGUE_TAG",
-                "没有时间轴歌词，但 prompt 中出现 <d> 标签",
-                "",
-            )
-        if not any_picture:
-            _add(
-                result.defects,
-                "MV_SINGER_NOT_USED",
-                "没有时间轴歌词时，歌手参考图至少应在一个分镜中出现",
-                "",
-            )
+    if not lyrics_timeline and any_dialogue:
+        _add(
+            result.warnings,
+            "MV_UNEXPECTED_DIALOGUE_TAG",
+            "没有时间轴歌词，但 prompt 中出现 <d> 标签",
+            "",
+        )
+    # The MV page always requires a singer image, and the per-shot render only
+    # attaches it to shots whose prompt references ``<Picture 1>`` / ``<Subject 1>``.
+    # A storyboard that never references it therefore renders every shot without
+    # the singer reference, which looks exactly like "the image was not sent" in
+    # the final video.  This must hold with or without timestamped lyrics.
+    if not any_picture:
+        _add(
+            result.defects,
+            "MV_SINGER_NOT_USED",
+            "所有分镜都没有引用歌手参考图（<Picture 1> / <Subject 1>），"
+            "逐镜渲染不会携带歌手图；请至少在一个分镜中引用",
+            "",
+        )
 
     first = result.storyboard.get("shot_1")
     if first and first.get("prompt"):

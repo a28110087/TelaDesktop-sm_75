@@ -105,6 +105,32 @@ def test_chat_shapes_request_and_parses_usage(tmp_path: Path) -> None:
     assert request["json"]["max_tokens"] == 321
 
 
+def test_chat_passes_multimodal_content_through(tmp_path: Path) -> None:
+    # Regression guard for MV storyboards: the image content block must survive
+    # the provider layer unchanged, otherwise cloud runs silently lose the
+    # singer reference even though the service built the messages correctly.
+    response = FakeResponse(
+        200,
+        {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]},
+    )
+    provider, client = _provider(tmp_path, response)
+    data_url = "data:image/png;base64,aGk="
+    provider.chat(
+        [
+            {"role": "system", "content": "skill"},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "describe"},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            },
+        ]
+    )
+    sent = client.requests[0]["json"]["messages"][1]["content"]
+    assert sent[1] == {"type": "image_url", "image_url": {"url": data_url}}
+
+
 def test_auth_error_maps(tmp_path: Path) -> None:
     provider, _client = _provider(tmp_path, FakeResponse(401, "bad key"))
     with pytest.raises(LlmError) as excinfo:

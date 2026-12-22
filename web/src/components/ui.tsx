@@ -444,6 +444,7 @@ export function Modal({
   footer,
   size = "md",
   preventClose = false,
+  closeOnOverlayClick = true,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -453,6 +454,13 @@ export function Modal({
   footer?: ReactNode;
   size?: "sm" | "md" | "lg" | "xl";
   preventClose?: boolean;
+  /**
+   * Clicking the dimmed backdrop dismisses the dialog by default. Long-running
+   * forms (prompt generation) opt out so a stray click cannot cancel the work;
+   * the explicit close / cancel buttons and Escape still work unless
+   * ``preventClose`` is set.
+   */
+  closeOnOverlayClick?: boolean;
 }) {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(next) => (preventClose ? undefined : onOpenChange(next))}>
@@ -464,7 +472,7 @@ export function Modal({
             if (preventClose) event.preventDefault();
           }}
           onPointerDownOutside={(event) => {
-            if (preventClose) event.preventDefault();
+            if (preventClose || !closeOnOverlayClick) event.preventDefault();
           }}
         >
           <div className="dialog-head">

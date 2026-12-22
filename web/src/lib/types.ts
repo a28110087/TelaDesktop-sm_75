@@ -1717,6 +1717,14 @@ export interface MvStoryboardRequest {
   lyrics: string;
 }
 
+export interface MvSingerImageInfo {
+  name: string;
+  sent: boolean;
+  bytes: number;
+  mime: string;
+  referencedShots: string[];
+}
+
 export interface MvStoryboardResponse {
   requestId: string;
   storyboard: Record<string, MvStoryboardShot>;
@@ -1724,6 +1732,7 @@ export interface MvStoryboardResponse {
   meta: Record<string, unknown>;
   durationS: number;
   shotCount: number;
+  singerImage: MvSingerImageInfo;
 }
 
 export interface MvPromptIssue {

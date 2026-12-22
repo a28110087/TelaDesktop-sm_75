@@ -126,7 +126,19 @@ def test_generate_mv_storyboard_returns_valid_json(tmp_path: Path) -> None:
     system = cloud.calls[0][0]["content"]
     assert "Return exactly ONE JSON object" in system
     user = cloud.calls[0][1]["content"]
-    assert any(part.get("type") == "image_url" for part in user)
+    image_parts = [part for part in user if part.get("type") == "image_url"]
+    assert image_parts
+    # The singer reference must reach the provider as a real base64 payload,
+    # not just a file name in the text: cloud gateways silently ignore missing
+    # image blocks and still return a valid-looking storyboard.
+    assert image_parts[0]["image_url"]["url"] == "data:image/png;base64,aW1hZ2U="
+    assert result["singerImage"] == {
+        "name": "singer.png",
+        "sent": True,
+        "bytes": 5,
+        "mime": "image/png",
+        "referencedShots": ["shot_1"],
+    }
 
 
 def test_generate_mv_storyboard_repairs_invalid_reply(tmp_path: Path) -> None:
@@ -135,6 +147,10 @@ def test_generate_mv_storyboard_repairs_invalid_reply(tmp_path: Path) -> None:
     assert result["meta"]["attempts"] == 2
     assert len(cloud.calls) == 2
     assert "failed validation" in cloud.calls[1][-1]["content"]
+    # The repair turn keeps the original user message (and its image) so the
+    # model does not lose the singer reference between attempts.
+    for call in cloud.calls:
+        assert any(part.get("type") == "image_url" for part in call[1]["content"])
 
 
 def test_generate_mv_storyboard_requires_vision(tmp_path: Path) -> None:

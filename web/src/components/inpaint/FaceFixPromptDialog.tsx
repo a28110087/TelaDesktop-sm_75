@@ -92,6 +92,7 @@ export function FaceFixPromptDialog({
       description="按 tela 官方示例的写法改写：一句「细节 + matching …」短语，只描述遮罩区域内要出现的内容（身份、五官、自然皮肤纹理），匹配画布光照 / 色温 / 颗粒；不要写运镜、背景、遮罩或 before/after。输出语言可选中文或 English；FaceFix 官方配方用 --denoise 0.65。"
       size="lg"
       preventClose={pending}
+      closeOnOverlayClick={false}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={pending}>

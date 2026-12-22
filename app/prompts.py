@@ -323,6 +323,12 @@ class PromptService:
             meta["attempts"] = attempts
             meta["shotCount"] = best.shot_count
             meta["warnings"] = best.warnings
+            referenced = [
+                key
+                for key, shot in best.storyboard.items()
+                if "<Picture 1>" in str(shot.get("prompt") or "")
+                or "<Subject 1>" in str(shot.get("prompt") or "")
+            ]
             return {
                 "requestId": request_id,
                 "storyboard": best.storyboard,
@@ -330,6 +336,13 @@ class PromptService:
                 "meta": meta,
                 "durationS": round(float(duration), 3),
                 "shotCount": best.shot_count,
+                "singerImage": {
+                    "name": Path(image_path).name,
+                    "sent": True,
+                    "bytes": len(prepared.images[0].get("data") or b""),
+                    "mime": str(prepared.images[0].get("mime") or ""),
+                    "referencedShots": referenced,
+                },
             }
         finally:
             self._active_id = ""

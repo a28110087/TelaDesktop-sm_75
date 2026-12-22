@@ -182,11 +182,14 @@ export function PromptAssistantPanel({
   spec = null,
   onApply,
   onOpenSettings,
+  onBusyChange,
   variant = "page",
 }: {
   spec?: Spec | null;
   onApply?: (text: string) => void;
   onOpenSettings: () => void;
+  /** Lets a host dialog block close actions while generation is running. */
+  onBusyChange?: (busy: boolean) => void;
   variant?: "page" | "dialog";
 }) {
   const isDialog = variant === "dialog";
@@ -292,6 +295,14 @@ export function PromptAssistantPanel({
   const understandingBusy =
     understandingAll ||
     derivedLabels.some((item) => Boolean(understanding[assetKey(item)]?.pending));
+
+  // The workbench renders this panel inside a dialog. Report the busy state so
+  // the dialog can hide close affordances instead of letting a stray click
+  // abort a generation request mid-flight.
+  useEffect(() => {
+    onBusyChange?.(pending || understandingBusy);
+  }, [pending, understandingBusy, onBusyChange]);
+
   const readyCount = derivedLabels.filter((item) =>
     (understanding[assetKey(item)]?.text || "").trim(),
   ).length;

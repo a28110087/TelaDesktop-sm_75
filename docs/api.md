@@ -850,7 +850,7 @@ MV 项目保存在 `<data_root>/mv/<projectId>/`：`project.json` 记录输入�
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/mv/options` | 可用的 Ref2VA 基础模型（含 `quant` / `precision` / `ditLayout` / `experimental`）、比例与分辨率候选、以及每个比例×分辨率的实际 `dimensions`（`width` / `height`） |
-| POST | `/api/mv/storyboard` | `{ audioPath, imagePath, songName, singerName, style, lyrics }` → 图像输入 + 技能 + JSON 契约；返回 `{ storyboard, warnings, meta, durationS, shotCount }`，**不落盘** |
+| POST | `/api/mv/storyboard` | `{ audioPath, imagePath, songName, singerName, style, lyrics }` → 图像输入 + 技能 + JSON 契约；返回 `{ storyboard, warnings, meta, durationS, shotCount, singerImage }`，`singerImage` 记录参考图 `name` / `sent` / `bytes` / `mime` 与实际引用 `<Picture 1>` 的 `referencedShots`；**不落盘** |
 | POST | `/api/mv/prompt/validate` | `{ prompt, shotIndex, songName, singerName, lyrics }`：校验单条提示词的六段式、`<Audio 1>`、首镜歌名/歌手名；返回 `{ issues, warnings }`，供编辑框失焦时调用 |
 | POST | `/api/mv/storyboard/cancel` | 取消正在生成的分镜请求 |
 | GET | `/api/mv/projects` | `{ projects }`：最近项目摘要（歌名 / 歌手 / 状态 / 完成镜数 / 更新时间） |
@@ -872,7 +872,9 @@ MV 项目保存在 `<data_root>/mv/<projectId>/`：`project.json` 记录输入�
   `shot.mp4`；全部完成后 `final/concat.mp4` 重编码拼接，再由 `final/mv.mp4` 用完整歌曲替换音轨
   （`-shortest`，以视频/歌曲较短者为准）。
 - 每个分镜的 spec 复用 `ref2va-multi`：`<Picture 1>` 仅在该镜提示词引用歌手时传入；音频切片
-  始终作为 `<Audio 1>` 参考，`audio.mode = forced`，不生成新音频。
+  始终作为 `<Audio 1>` 参考，`audio.mode = forced`，不生成新音频。分镜生成会强制检查至少一个
+  镜头引用 `<Picture 1>` / `<Subject 1>`：全部不引用时按 `MV_SINGER_NOT_USED` 回给模型修订，
+  否则逐镜渲染会静默丢掉歌手参考图。
 - 重启后 `rendering/queued` 会被对账为 `stopped/interrupted`，点「继续生成」只重投未完成镜头。
 - 前端 1.5 秒轮询项目详情；当前镜的实时进度/采样预览仍走 `/api/jobs/{id}` 与
   `/api/jobs/{id}/preview`。

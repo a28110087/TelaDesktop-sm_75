@@ -92,6 +92,7 @@ export function DubPromptDialog({
       description="按 tela --dub 规范改写：只写声音层，台词用 <d>[语言] … </d>，每秒 2–3 个词；输出语言可选中文或 English。"
       size="lg"
       preventClose={pending}
+      closeOnOverlayClick={false}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={pending}>

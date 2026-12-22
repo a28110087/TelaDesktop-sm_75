@@ -196,6 +196,65 @@ def test_prepare_image_passthrough(tmp_path: Path) -> None:
     assert prepared.images[0]["data"] == PNG_1X1
 
 
+def test_target_image_size_caps_short_edge_and_long_edge() -> None:
+    # 4:3 photo: the short edge lands on 1024 even when the long-edge limit is 2048.
+    assert assetvision.target_image_size(4000, 3000, max_edge=2048) == (1365, 1024)
+    # The existing "图片最大边" setting still wins when it is the stricter limit.
+    assert assetvision.target_image_size(4000, 3000, max_edge=1280) == (1280, 960)
+    # Small images stay untouched, and unknown dimensions are reported as None.
+    assert assetvision.target_image_size(800, 600, max_edge=1280) == (800, 600)
+    assert assetvision.target_image_size(0, 0) is None
+    assert assetvision.target_image_size("bad", 10) is None
+
+
+def test_prepare_image_converts_when_short_edge_exceeds_cap(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # A square 2048x2048 image is within the old long-edge-only rule but its
+    # short edge (2048) must still be downscaled for the chat payload.
+    path = _image(tmp_path)
+    monkeypatch.setattr(assetvision, "read_image_size", lambda _path: (2048, 2048))
+    monkeypatch.setattr(
+        assetvision,
+        "_ffmpeg_jpeg",
+        lambda *_args, **_kwargs: b"\xff\xd8\xff\xe0fake-jpeg",
+    )
+    prepared = assetvision.prepare_asset(
+        {"label": "<Picture 1>", "kind": "image", "path": str(path), "name": path.name},
+        ffmpeg="ffmpeg.exe",
+        max_edge=2048,
+    )
+    assert prepared.images[0]["mime"] == "image/jpeg"
+    assert prepared.meta["converted"] is True
+
+
+def test_ffmpeg_filter_caps_short_edge(tmp_path: Path, monkeypatch) -> None:
+    path = _image(tmp_path)
+    captured: dict[str, list[str]] = {}
+
+    def fake_run(argv: list[str]) -> bytes:
+        captured["argv"] = argv
+        return b"\xff\xd8\xff\xe0frame"
+
+    monkeypatch.setattr(assetvision, "_run_bytes", fake_run)
+    assetvision._ffmpeg_jpeg(path, ffmpeg="ffmpeg.exe", max_edge=2048)
+    argv = captured["argv"]
+    vf = argv[argv.index("-vf") + 1]
+    assert "min(2048,iw)" in vf
+    assert "min(1024,iw)" in vf
+    assert "min(1024,ih)" in vf
+
+
+def test_prepare_image_passthrough_keeps_small_image(tmp_path: Path) -> None:
+    path = _image(tmp_path)
+    prepared = assetvision.prepare_asset(
+        {"label": "<Picture 1>", "kind": "image", "path": str(path), "name": path.name},
+        ffmpeg=None,
+        max_edge=1280,
+    )
+    assert prepared.meta["converted"] is False
+
+
 def test_prepare_image_converts_incompatible_format(tmp_path: Path, monkeypatch) -> None:
     path = tmp_path / "hero.bmp"
     path.write_bytes(b"not-a-real-bmp")

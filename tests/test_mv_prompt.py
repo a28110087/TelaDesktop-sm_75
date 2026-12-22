@@ -206,6 +206,33 @@ def test_normalize_empty_lyrics_rejects_dialogue_and_missing_singer() -> None:
     assert "MV_UNEXPECTED_DIALOGUE_TAG" in warnings
 
 
+def test_normalize_requires_singer_image_even_with_timed_lyrics() -> None:
+    # Timed lyrics used to skip the singer-reference check, so a cloud model
+    # that never wrote ``<Picture 1>`` produced a storyboard whose every shot
+    # rendered without the singer image.
+    data = {
+        "shot_1": _shot(
+            "00:00.000",
+            "00:03.000",
+            _prompt(picture=False, dialogue=True),
+            duration=3,
+        )
+    }
+    result = mv_prompt.normalize_mv_storyboard(
+        data,
+        duration_ms=3_000,
+        lyrics_timeline=True,
+        song_name="测试歌名",
+        singer_name="网络歌手",
+    )
+    codes = {item["code"] for item in result.defects}
+    assert "MV_SINGER_NOT_USED" in codes
+    message = next(
+        item["message"] for item in result.defects if item["code"] == "MV_SINGER_NOT_USED"
+    )
+    assert "Picture 1" in message
+
+
 def test_normalize_reports_title_names() -> None:
     data = {
         "shot_1": _shot(
@@ -267,6 +294,8 @@ def test_build_mv_messages_injects_skill_and_image() -> None:
     assert user[1]["type"] == "image_url"
     encoded = user[1]["image_url"]["url"].split(",", 1)[1]
     assert base64.b64decode(encoded) == b"\x89PNG\r\n"
+    assert "歌手参考图要求" in text
+    assert "<Picture 1>" in text
 
 
 def test_build_mv_messages_empty_lyrics_override() -> None:
