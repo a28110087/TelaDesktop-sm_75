@@ -249,6 +249,39 @@ def test_mv_options_reports_resolution_dimensions(api) -> None:
     assert (entry["width"], entry["height"]) == expected
 
 
+def test_mv_options_exposes_engine_value_for_comfyui_models(api, monkeypatch) -> None:
+    client, ctx, tmp, _song, _image = api
+    name = "minimax_h3_ref2va_int8_convrot.safetensors"
+    path = tmp / "ComfyUI" / "models" / "diffusion_models" / name
+    catalog = {
+        "root": str(tmp / "models"),
+        "roots": [str(tmp / "models"), str(tmp / "ComfyUI" / "models")],
+        "roles": {
+            "diffusion": [
+                {
+                    "name": name,
+                    "path": str(path),
+                    "root": str(tmp / "ComfyUI" / "models"),
+                    "relPath": f"diffusion_models/{name}",
+                    "quant": "int8",
+                    "precision": "int8",
+                    "ditLayout": "unpruned",
+                    "engineLoadable": True,
+                    "isPrimary": False,
+                    "engineResolvable": False,
+                }
+            ]
+        },
+    }
+    monkeypatch.setattr(ctx.models, "scan", lambda refresh=False: catalog)
+    response = client.get("/api/mv/options")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["defaultCheckpoint"] == str(path)
+    assert payload["models"][0]["value"] == str(path)
+    assert payload["models"][0]["external"] is True
+
+
 def test_mv_prompt_validate_route(api) -> None:
     client, _ctx, _tmp, _song, _image = api
     ok = client.post(

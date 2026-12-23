@@ -33,8 +33,18 @@ absolute path is pure ASCII, the render is pointed at an ASCII ``-o`` target,
 and ``finalize()`` moves the finished file to the name and directory the user
 actually asked for.
 
-ASCII paths never build a workspace, so the common case keeps the exact argv it
-always had. The one exception is the enumeration trap above: an ASCII target can
+The same workspace also shields paths that are technically ASCII but still
+"unconventional": ffmpeg's image2 demuxer interprets ``%`` as a sequence
+pattern (a real file named ``100%03d.png`` makes ``ffprobe`` fail with
+"Could find no file ... in the range 0-4"), and punctuation such as ``&``,
+``'``, ``#`` or parentheses is easy to break when a command is copied out of
+the app.  Only letters, digits, spaces and the structurally necessary path
+punctuation (``._-\\/:``) take the fast path; everything else is aliased.
+Spaces remain safe because the engine quotes argv correctly and they are
+common on Windows.
+
+Safe paths never build a workspace, so the common case keeps the exact argv it
+always had. The one exception is the enumeration trap above: a safe target can
 still need isolation when its directory holds an unmappable sibling name, which
 ``output_needs_isolation()`` detects up front.
 """
@@ -62,11 +72,28 @@ _MAX_SUFFIX = 12
 
 
 class AliasError(RuntimeError):
-    """A non-ASCII path could not be mapped onto an ASCII stand-in."""
+    """A path could not be mapped onto an ASCII-safe stand-in."""
 
 
 def is_ascii(text: str) -> bool:
     return all(ord(char) < 128 for char in str(text))
+
+
+# "Safe" is deliberately narrower than ASCII.  ``%`` is the one character that
+# changes meaning even when the engine quotes argv correctly: ffmpeg's image2
+# demuxer reads a ``%``-pattern in an image path as a file sequence.  The rest
+# of the excluded ASCII punctuation is not needed for normal Windows paths and
+# is exactly what tends to get mangled when a command is copied elsewhere.
+_SAFE_PATH_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyz"
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    "0123456789"
+    "._- /\\:"
+)
+
+
+def is_safe_path(text: str) -> bool:
+    return all(char in _SAFE_PATH_CHARS for char in str(text))
 
 
 # ``WideCharToMultiByte`` substitutes ``?`` unless asked to fail, and only
@@ -177,13 +204,13 @@ def engine_paths(spec: dict[str, Any]) -> list[str]:
 
 
 def needed(spec: dict[str, Any], destination: str | None) -> bool:
-    if destination and not is_ascii(destination):
+    if destination and not is_safe_path(destination):
         return True
-    # An all-ASCII spec still has to be diverted when the target name is taken
+    # An all-safe spec still has to be diverted when the target name is taken
     # and a sibling name would break the engine's directory enumeration.
     if output_needs_isolation(destination):
         return True
-    return any(not is_ascii(item) for item in engine_paths(spec))
+    return any(not is_safe_path(item) for item in engine_paths(spec))
 
 
 # -- workspace -----------------------------------------------------------
@@ -201,7 +228,7 @@ def _writable(directory: Path) -> bool:
 
 
 def default_candidates() -> list[Path]:
-    """Places that are ASCII even when the user's profile name is not.
+    """Places that are safe even when the user's profile name is not.
 
     ``%ProgramData%`` matters: a frozen build lives under
     ``%LOCALAPPDATA%\\TelaStudio`` and the model/output defaults under the user
@@ -231,10 +258,10 @@ def default_candidates() -> list[Path]:
 
 
 def scratch_root(candidates: Iterable[Path] | None = None) -> Path | None:
-    """First candidate that is both pure ASCII and actually writable."""
+    """First candidate that is both ASCII-safe and actually writable."""
     for candidate in candidates if candidates is not None else default_candidates():
         try:
-            if not is_ascii(str(candidate)):
+            if not is_safe_path(str(candidate)):
                 continue
             candidate.mkdir(parents=True, exist_ok=True)
         except OSError:
@@ -260,7 +287,7 @@ class AliasPlan:
     # -- paths -----------------------------------------------------------
     def alias(self, source: str) -> str:
         """ASCII path for ``source``; keys off the original so repeats share."""
-        if not source or is_ascii(source):
+        if not source or is_safe_path(source):
             return source
         known = self._linked.get(source)
         if known:
@@ -269,9 +296,9 @@ class AliasPlan:
         if not src.is_file():
             raise AliasError(f"素材文件不存在或不可读：{source}")
         suffix = src.suffix
-        if not is_ascii(suffix) or len(suffix) > _MAX_SUFFIX:
+        if not is_safe_path(suffix) or len(suffix) > _MAX_SUFFIX:
             if not self._warned_suffix:
-                log.info("dropping non-ASCII extension of %s for the alias", source)
+                log.info("dropping unsafe extension of %s for the alias", source)
                 self._warned_suffix = True
             suffix = ""
         self._count += 1
@@ -290,15 +317,15 @@ class AliasPlan:
     def alias_output(self, destination: str | None) -> str | None:
         if not destination:
             return None
-        # An ASCII destination normally keeps the fast path, but when its name
+        # A safe destination normally keeps the fast path, but when its name
         # is already taken next to an unmappable sibling the engine would
         # enumerate that directory and abort with 1113. Rendering into the
         # workspace sidesteps the enumeration entirely; ``finalize`` still
         # moves the result onto the user's real path afterwards.
-        if is_ascii(destination) and not output_needs_isolation(destination):
+        if is_safe_path(destination) and not output_needs_isolation(destination):
             return destination
         suffix = Path(destination).suffix
-        if not is_ascii(suffix) or len(suffix) > _MAX_SUFFIX:
+        if not is_safe_path(suffix) or len(suffix) > _MAX_SUFFIX:
             suffix = ".mp4"
         self._output_aliased = True
         return str(self.workspace / f"out{suffix}")
@@ -326,14 +353,14 @@ def _discard(workspace: Path) -> None:
 def _isolate_only(spec: dict[str, Any], destination: str | None) -> bool:
     """True when the only reason to build a workspace is output isolation.
 
-    Every path in the spec is already ASCII, so falling back to a direct render
+    Every path in the spec is already safe, so falling back to a direct render
     merely restores the old behaviour instead of handing the engine a path it
-    cannot read. That is *not* true for a non-ASCII input or destination, which
+    cannot read. That is *not* true for an unsafe input or destination, which
     has to fail loudly rather than silently produce the cryptic ffprobe error.
     """
-    if destination and not is_ascii(destination):
+    if destination and not is_safe_path(destination):
         return False
-    return all(is_ascii(item) for item in engine_paths(spec))
+    return all(is_safe_path(item) for item in engine_paths(spec))
 
 
 def plan(
@@ -343,7 +370,7 @@ def plan(
     destination: str | None,
     root: Path | None,
 ) -> AliasPlan | None:
-    """Rewrite every encoder-facing path, or return ``None`` when all are ASCII."""
+    """Rewrite every encoder-facing path, or return ``None`` when all are safe."""
     if not needed(spec, destination):
         return None
     if root is None:
@@ -359,7 +386,7 @@ def plan(
             )
             return None
         raise AliasError(
-            "找不到可写的纯 ASCII 临时目录，中文素材路径无法兼容。"
+            "找不到可写的纯 ASCII 临时目录，非常规素材路径无法兼容。"
             "请把数据目录或设置里的输出目录改到纯英文路径后重试。"
         )
     workspace = Path(root) / str(job_id)

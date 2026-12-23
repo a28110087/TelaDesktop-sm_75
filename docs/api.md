@@ -882,7 +882,7 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/mv/options` | 可用的 Ref2VA 基础模型（含 `quant` / `precision` / `ditLayout` / `experimental`）、比例与分辨率候选、以及每个比例×分辨率的实际 `dimensions`（`width` / `height`） |
+| GET | `/api/mv/options` | 可用的 Ref2VA 基础模型（每项含引擎可直接使用的 `value`、`external`、`quant` / `precision` / `ditLayout` / `experimental`）、`defaultCheckpoint`（同样是 `value`）、比例与分辨率候选、以及每个比例×分辨率的实际 `dimensions`（`width` / `height`） |
 | POST | `/api/mv/storyboard` | `{ audioPath, imagePath, songName, singerName, style, lyrics }` → 图像输入 + 技能 + JSON 契约；返回 `{ storyboard, warnings, meta, durationS, shotCount, singerImage }`，`singerImage` 记录参考图 `name` / `sent` / `bytes` / `mime` 与实际引用 `<Picture 1>` 的 `referencedShots`；**不落盘** |
 | POST | `/api/mv/prompt/validate` | `{ prompt, shotIndex, songName, singerName, lyrics }`：校验单条提示词的六段式、`<Audio 1>`、首镜歌名/歌手名；返回 `{ issues, warnings }`，供编辑框失焦时调用 |
 | POST | `/api/mv/storyboard/cancel` | 取消正在生成的分镜请求 |
@@ -901,6 +901,7 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 
 - `duration < 14` 时生成 `floor(duration) + 1` 秒，`duration >= 14` 时按 15 秒；生成帧数吸附到
   `5 + 17k`，最终只保留 `ceil(duration * 24)` 帧并加上该时间段的原音频。
+- 基础模型的 `value` 是引擎能直接打开的值：主模型根顶层文件用裸文件名，ComfyUI 等外部根或子目录文件用绝对路径；`external` 标记后者。旧项目里若仍保存裸文件名，提交任务时 `build_shot_spec()` 也会按当前模型目录把它改写成绝对路径。
 - 每镜先在数据根 `raw/<NNN>/` 下接收引擎原始产物，经 ffmpeg 截帧/加音频后写到
   `<output_dir>/mv/<id>/shots/shot_<NNN>.mp4`；全部完成后在数据根 `final/concat.mp4` 重编码拼接，
   再由 `<output_dir>/mv/<id>/mv.mp4` 用完整歌曲替换音轨（`-shortest`，以视频/歌曲较短者为准）。
@@ -1062,8 +1063,11 @@ Windows 设备名或以点结尾。
     `vae_approx/taeh3_decoder_int8.safetensors`，约 9.9 MB），设置页可一键下载。
   - `--preview` / `--preview-scale` 仍是 runner 运行时追加，不出现在命令预览或导出的脚本里。
 - 导出端点用 `JobStore.list()`（不带 spec）拿列表，再逐条 `get()` 回填 spec；两次读取之间被删掉的任务直接不导出。
-- **非 ASCII 素材 / 输出路径**（`app/pathalias.py`）：入队时把参考素材、首尾帧、`--audio`、
-  画布 / 遮罩与 `-o` 改写成任务私有 ASCII 工作区的路径（同卷硬链接、跨卷复制），
+- **非 ASCII / 非常规字符素材与输出路径**（`app/pathalias.py`）：入队时把参考素材、首尾帧、
+  `--audio`、画布 / 遮罩与 `-o` 改写成任务私有 ASCII 工作区的路径（同卷硬链接、跨卷复制），
+  只要路径里有字母、数字、空格与 `._-\\/:` 之外的字符就会走别名（包括 `%`、`&`、`'`、`#`、
+  括号等）。`%` 不只是编码问题：ffmpeg 的 image2 解复用器会把图片路径里的 `%03d` 当成序列
+  模板，真实存在的 `100%03d.png` 会让 ffprobe 报 "Could find no file ... in the range 0-4"。
   `argv` 里是执行用的别名路径，`display` 里仍是用户原本的中文路径；成功后成品移回
   `spec.output.dir`（为空则用设置里的输出目录）与渲染出的文件名，工作区随即删除。
   任务详情因此多一个可选字段：

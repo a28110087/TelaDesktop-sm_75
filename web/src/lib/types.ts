@@ -1731,7 +1731,11 @@ export interface MvProjectSummary {
 
 export interface MvModelOption {
   name: string;
+  /** Engine-facing value: bare name in the primary root, absolute path elsewhere. */
+  value: string;
   path: string;
+  /** True when the file is outside the primary root's top-level role directory. */
+  external: boolean;
   quant: string;
   precision: string;
   ditLayout?: string | null;

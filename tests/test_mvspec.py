@@ -87,3 +87,57 @@ def test_spec_requires_audio_segment() -> None:
         assert getattr(exc, "code", "") == "MV_SHOT_AUDIO_MISSING"
     else:
         raise AssertionError("expected MV_SHOT_AUDIO_MISSING")
+
+
+def test_external_checkpoint_is_rewritten_to_absolute_path() -> None:
+    project = _project()
+    name = "minimax_h3_ref2va_int8_convrot.safetensors"
+    project["render"]["checkpoint"] = name
+    catalog = {
+        "root": "C:/models",
+        "roots": ["C:/models", "C:/ComfyUI/models"],
+        "roles": {
+            "diffusion": [
+                {
+                    "name": name,
+                    "path": f"C:/ComfyUI/models/diffusion_models/{name}",
+                    "root": "C:/ComfyUI/models",
+                    "relPath": f"diffusion_models/{name}",
+                    "isPrimary": False,
+                    "engineResolvable": False,
+                    "engineLoadable": True,
+                }
+            ]
+        },
+    }
+    spec, _issues = mvspec.build_shot_spec(
+        project, _shot("subject_definitions:\n<Audio 1>"), catalog=catalog
+    )
+    assert spec["model"]["checkpoint"] == f"C:/ComfyUI/models/diffusion_models/{name}"
+
+
+def test_primary_checkpoint_keeps_bare_name() -> None:
+    project = _project()
+    name = "custom-ref2va-int8.safetensors"
+    project["render"]["checkpoint"] = name
+    catalog = {
+        "root": "C:/models",
+        "roots": ["C:/models"],
+        "roles": {
+            "diffusion": [
+                {
+                    "name": name,
+                    "path": f"C:/models/diffusion_models/{name}",
+                    "root": "C:/models",
+                    "relPath": f"diffusion_models/{name}",
+                    "isPrimary": True,
+                    "engineResolvable": True,
+                    "engineLoadable": True,
+                }
+            ]
+        },
+    }
+    spec, _issues = mvspec.build_shot_spec(
+        project, _shot("subject_definitions:\n<Audio 1>"), catalog=catalog
+    )
+    assert spec["model"]["checkpoint"] == name

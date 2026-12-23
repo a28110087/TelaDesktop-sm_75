@@ -46,6 +46,18 @@ def test_is_ascii() -> None:
     assert not pathalias.is_ascii("C:/work/成片.mp4")
 
 
+def test_safe_path_is_narrower_than_ascii() -> None:
+    assert pathalias.is_safe_path("C:/work/out 01.mp4")
+    assert pathalias.is_safe_path("C:/work/成片.mp4") is False
+    # ffmpeg's image2 demuxer treats `%` as a sequence pattern, so a file
+    # named `100%03d.png` makes ffprobe look for a range of files instead.
+    assert not pathalias.is_safe_path("C:/work/100%03d.png")
+    # Shell-ish punctuation is not needed for normal paths; alias it too.
+    assert not pathalias.is_safe_path("C:/work/rock&roll.png")
+    assert not pathalias.is_safe_path("C:/work/it's.png")
+    assert not pathalias.is_safe_path("C:/work/a(1).png")
+
+
 def test_needed_covers_every_encoder_facing_slot(tmp_path: Path) -> None:
     assert not pathalias.needed({}, None)
     assert not pathalias.needed({"refs": [{"path": "C:/a/b.png"}]}, "C:/out/x.mp4")
@@ -73,6 +85,7 @@ def test_scratch_root_skips_non_ascii_candidates(tmp_path: Path) -> None:
 
 def test_scratch_root_returns_none_when_nothing_is_usable(tmp_path: Path) -> None:
     assert pathalias.scratch_root([tmp_path / "中文"]) is None
+    assert pathalias.scratch_root([tmp_path / "100% temp"]) is None
 
 
 # -- plan ---------------------------------------------------------------
@@ -104,6 +117,30 @@ def test_plan_is_a_noop_for_ascii_paths(tmp_path: Path) -> None:
     spec = {"refs": [{"path": str(_media(tmp_path / "in" / "a.png"))}]}
     assert pathalias.plan(spec, job_id=JOB_ID, destination=None, root=tmp_path / "alias") is None
     assert not (tmp_path / "alias").exists()
+
+
+def test_plan_aliases_unsafe_ascii_inputs_and_output(tmp_path: Path) -> None:
+    asset = _media(tmp_path / "100% rock & roll" / "it's (1).png")
+    destination = str(tmp_path / "out 100%" / "clip.mp4")
+    spec = {
+        "mode": "ref2va-multi",
+        "refs": [{"path": str(asset)}],
+        "audio": {"mode": "file", "path": str(_media(tmp_path / "song%03d.wav"))},
+        "output": {"dir": str(tmp_path / "out 100%"), "name": "clip.mp4"},
+    }
+    assert pathalias.needed(spec, destination)
+    alias = pathalias.plan(spec, job_id=JOB_ID, destination=destination, root=tmp_path / "alias")
+    assert alias is not None
+    ref = alias.spec["refs"][0]["path"]
+    audio = alias.spec["audio"]["path"]
+    assert pathalias.is_safe_path(ref)
+    assert pathalias.is_safe_path(audio)
+    assert Path(ref).read_bytes() == asset.read_bytes()
+    assert alias.output is not None and pathalias.is_safe_path(alias.output)
+
+    # The generated target must not carry the original `%` or `&`; otherwise
+    # the image2 pattern failure would simply follow the file into the alias.
+    assert "%" not in ref and "&" not in ref
 
 
 def test_plan_prefers_a_link_and_falls_back_to_a_copy(tmp_path: Path, monkeypatch) -> None:

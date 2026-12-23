@@ -6,6 +6,7 @@ from pathlib import Path
 
 from app.models import (
     ModelCatalog,
+    engine_model_value,
     find_model,
     lora_targets_adaln,
     missing_models,
@@ -35,6 +36,7 @@ def test_find_model_matches_name_and_absolute_path(tmp_path: Path) -> None:
     catalog = scan_models(tmp_path)
     assert find_model(catalog, "h3.safetensors", "diffusion")["path"] == str(model)
     assert find_model(catalog, str(model), "diffusion")["name"] == "h3.safetensors"
+    assert engine_model_value(find_model(catalog, "h3.safetensors", "diffusion")) == "h3.safetensors"
 
 
 def test_missing_models_reports_checkpoint_lora_and_vae(tmp_path: Path) -> None:
@@ -277,3 +279,5 @@ def test_top_level_file_in_secondary_root_is_not_engine_resolvable(tmp_path: Pat
 
     spec, _ = prepare_spec({"mode": "t2v", "model": {"checkpoint": str(external)}})
     assert missing_models(spec, catalog) == []
+    entry = find_model(catalog, "h3.safetensors", "diffusion")
+    assert engine_model_value(entry) == str(external)

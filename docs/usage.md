@@ -67,6 +67,12 @@
   关闭后按单段采样。基础模型只列支持 Ref2VA 的模型，精度按模型自动取
   `int8 / w4a8 / nvfp4`。比例与分辨率下方会显示**实际输出分辨率 `WxH`**，
   切换后即时更新。首次有镜头成功后参数锁定，改参数需「重置渲染」（清空分镜视频、保留分镜 JSON）。
+- 基础模型可以来自主模型根，也可以来自 ComfyUI 只读目录；外部目录里的模型会以绝对路径交给
+  引擎（下拉框标「外部目录」），不会因为只存裸文件名而在提交任务时被入队校验拦下。
+  此前保存的旧项目若仍是裸文件名，提交时也会自动改写成绝对路径。
+- 歌曲、歌手图、成片路径可以包含中文、空格或 `%`、`&`、`'`、括号等非常规字符：这些路径在
+  交给引擎 ffprobe/ffmpeg 前会由 `pathalias` 映射到任务私有的 ASCII 别名，成功后成品再移回
+  原路径（见「已知限制」中的路径说明）。
 - 项目元数据与中间产物保存在 `<data_root>/mv/<id>/`（源码模式为 `.devdata/mv/`：`project.json`、
   `audio/`、`raw/`、`final/concat.mp4`）；分镜视频与成片按 `TELA_OUTPUT_DIR` 输出到
   `<output_dir>/mv/<id>/`（`shots/shot_<NNN>.mp4`、`mv.mp4`），与其它渲染产物一起被作品库索引。
@@ -1067,8 +1073,8 @@ curl.exe -H "X-Tela-Access: <口令>" -H "X-Tela-Token: <会话令牌>" http://1
   判断模型是否就绪一律以 `ModelCatalog` 扫描注入根的结果为准。doctor 的 `models` 只在
   两者目录一致时用于补充判断「引擎要的固定文件名与实际文件是否对得上」。
 - **复用 ComfyUI 目录有边界**：把模型根直接指向 `ComfyUI\models` 通常出不了片。引擎对
-  `--checkpoint` / `--lora` / `--image-vae` 接受绝对路径，所以工作台会把外部目录里的
-  DiT / LoRA 以绝对路径传过去；但文本编码器与视频 VAE 是**按固定文件名从模型根读取**的，
+  `--checkpoint` / `--lora` / `--image-vae` 接受绝对路径，所以工作台、极简生成与 MV 都会把
+  外部目录里的 DiT / LoRA 以绝对路径传过去；但文本编码器与视频 VAE 是**按固定文件名从模型根读取**的，
   不递归子目录、也不跨根查找，常见缺失是
   `vae\minimax_h3_video_vae_int8_convrot.safetensors`。入队前的校验会拦下这类情况
   （`V22_MODEL_ROOT_SCOPE` / `V22_MODEL_NAME_MISMATCH`），修复方式是把该文件复制或

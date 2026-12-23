@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from .minimal import build_minimal_spec
+from .models import engine_model_value, find_model
 from .mv import MvError, shot_frames
 from .spec import prepare_spec
 
@@ -53,6 +54,14 @@ def build_shot_spec(
     model = spec.setdefault("model", {})
     checkpoint = str(render.get("checkpoint") or "").strip()
     if checkpoint:
+        # A project saved before this normalisation may still hold the bare
+        # filename of a checkpoint that lives in ComfyUI's read-only root.
+        # The engine cannot resolve that name, so rewrite it to the absolute
+        # path at submission time (the MV settings page now stores that value
+        # directly).
+        entry = find_model(catalog, checkpoint, "diffusion") if catalog else None
+        if entry:
+            checkpoint = engine_model_value(entry)
         model["checkpoint"] = checkpoint
     lora = str(render.get("lora") or "").strip()
     if lora:

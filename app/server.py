@@ -80,7 +80,7 @@ from .minimal import (
     build_minimal_profile,
 )
 from .modelplan import missing_for_spec
-from .models import DIT_LAYOUT_UNPRUNED, ModelCatalog
+from .models import DIT_LAYOUT_UNPRUNED, ModelCatalog, engine_model_value
 from .mv import MvError, MvStore
 from .mv_prompt import MvPromptError, lyrics_have_timeline, validate_shot_prompt
 from .mvservice import MvService
@@ -2962,7 +2962,11 @@ def create_app(ctx: AppContext) -> FastAPI:
             models.append(
                 {
                     "name": name,
+                    "value": engine_model_value(entry),
                     "path": str(entry.get("path") or ""),
+                    "external": not (
+                        entry.get("isPrimary") and entry.get("engineResolvable")
+                    ),
                     "quant": quant,
                     "precision": precision,
                     "ditLayout": entry.get("ditLayout"),
@@ -2997,7 +3001,7 @@ def create_app(ctx: AppContext) -> FastAPI:
                     )
         return {
             "models": models,
-            "defaultCheckpoint": default["name"] if default else "",
+            "defaultCheckpoint": default["value"] if default else "",
             "aspects": aspects,
             "resolutions": resolutions,
             "dimensions": dimensions,

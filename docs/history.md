@@ -16,6 +16,23 @@
 
 ---
 
+## 0.17.1 MV 非常规路径与 ComfyUI 模型修复（2026-12-23）
+
+> 版本：`0.17.1`。`app/pathalias.py` 的安全判断从「纯 ASCII」收窄为
+> `[A-Za-z0-9._- 空格 /\\:]`，其余字符（中文、emoji、`%`、`&`、`'`、`#`、括号等）都走
+> 别名工作区；修复 ffmpeg image2 把图片路径里的 `%03d` 当成序列模板的真实失败。
+> MV 的 `/api/mv/options` 增加引擎可直接使用的 `value`（外部根用绝对路径）与 `external`，
+> `defaultCheckpoint` 改用 `value`；`build_shot_spec()` 会把旧项目里的裸文件名按当前模型
+> 目录改写为绝对路径。`engine_model_value()` 抽到 `app/models.py`，工作台 / 极简生成 / MV
+> 共用。详情见 `docs/release-0.17.1.md`。
+>
+> 验证：`pytest` **1423 passed**；`tsc --noEmit` 0 error；`build.ps1 -Version 0.17.1`
+> 完整流水线通过，冒烟 `/api/health` 为 `version 0.17.1`；安装包
+> `TelaDesktop-Setup-0.17.1.exe` 23,096,683 字节，
+> SHA256 `BA671FEE59AE9C1381909860575EF3B886C76640E802293B584FDD67270FC7AA`。
+
+---
+
 ## 0.15.0 素材拖拽、提示词 @ 引用、标签着色与点击插入（2026-12-21）
 
 > 版本：`0.15.0`。新增 WebView2 原生文件拖放桥（`app/native_drop.py` + 页面侧

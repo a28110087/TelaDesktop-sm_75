@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .models import ENGINE_FIXED_ASSETS, ROLE_DIRS
+from .models import ENGINE_FIXED_ASSETS, ROLE_DIRS, engine_model_value
 from .spec import default_spec, frames_for_duration, prepare_spec
 
 # The page/route is called 极简生成. Keep the ids identical to ``MODE_IDS`` so
@@ -77,17 +77,8 @@ _FIXED_ASSET_LABELS = {
 
 
 def _entry_value(entry: dict[str, Any] | None) -> str:
-    """Engine-facing model value for a catalog entry.
-
-    The engine resolves bare names only from the primary root's top-level role
-    directory; everything else has to be an absolute path.
-    """
-    if not entry:
-        return ""
-    name = str(entry.get("name") or "")
-    if entry.get("isPrimary") and entry.get("engineResolvable"):
-        return name
-    return str(entry.get("path") or name)
+    """Engine-facing model value for a catalog entry."""
+    return engine_model_value(entry)
 
 
 def _find_exact(entries: list[dict[str, Any]], name: str) -> dict[str, Any] | None:

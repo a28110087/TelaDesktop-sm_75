@@ -858,7 +858,7 @@ export function MvPage({
                     <Select
                       value={settings.checkpoint || ""}
                       onChange={(event) => {
-                        const selected = options?.models.find((item) => item.name === event.target.value);
+                        const selected = options?.models.find((item) => item.value === event.target.value);
                         setSettings((current) => ({
                           ...current,
                           checkpoint: event.target.value,
@@ -867,9 +867,17 @@ export function MvPage({
                       }}
                     >
                       <option value="">请选择</option>
+                      {settings.checkpoint &&
+                        !options?.models.some((item) => item.value === settings.checkpoint) && (
+                          <option value={settings.checkpoint}>
+                            {settings.checkpoint}（旧值，请重新选择）
+                          </option>
+                        )}
                       {options?.models.map((model) => (
-                        <option key={model.path} value={model.name}>
-                          {model.name}{model.experimental ? "（实验）" : ""}
+                        <option key={model.path} value={model.value}>
+                          {model.name}
+                          {model.external ? "（外部目录）" : ""}
+                          {model.experimental ? "（实验）" : ""}
                         </option>
                       ))}
                     </Select>
@@ -1011,7 +1019,7 @@ export function MvPage({
                         <Select
                           value={settings.checkpoint || ""}
                           onChange={(event) => {
-                            const selected = options?.models.find((item) => item.name === event.target.value);
+                            const selected = options?.models.find((item) => item.value === event.target.value);
                             setSettings((current) => ({
                               ...current,
                               checkpoint: event.target.value,
@@ -1020,9 +1028,17 @@ export function MvPage({
                           }}
                         >
                           <option value="">请选择</option>
+                          {settings.checkpoint &&
+                            !options?.models.some((item) => item.value === settings.checkpoint) && (
+                              <option value={settings.checkpoint}>
+                                {settings.checkpoint}（旧值，请重新选择）
+                              </option>
+                            )}
                           {options?.models.map((model) => (
-                            <option key={model.path} value={model.name}>
-                              {model.name}{model.experimental ? "（实验）" : ""}
+                            <option key={model.path} value={model.value}>
+                              {model.name}
+                              {model.external ? "（外部目录）" : ""}
+                              {model.experimental ? "（实验）" : ""}
                             </option>
                           ))}
                         </Select>

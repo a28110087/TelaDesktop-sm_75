@@ -59,6 +59,22 @@ def infer_quant(name: str) -> str:
     return ""
 
 
+def engine_model_value(entry: dict[str, Any] | None) -> str:
+    """The value the engine can actually open for a scanned model entry.
+
+    The engine resolves a bare name only from the primary root's top-level role
+    directory; everything else (a borrowed ComfyUI root, or a nested file) has
+    to be passed as an absolute path.  Keep this decision in one place so the
+    MV page, the minimal page and the workbench picker agree.
+    """
+    if not entry:
+        return ""
+    name = str(entry.get("name") or "")
+    if entry.get("isPrimary") and entry.get("engineResolvable"):
+        return name
+    return str(entry.get("path") or name)
+
+
 # tela's int8 loader accepts exactly one quant descriptor. ComfyUI stores it as
 # the payload of per-layer ``*.comfy_quant`` tensors (not file metadata), so the
 # check has to read those tiny tensors — a few hundred bytes each.
