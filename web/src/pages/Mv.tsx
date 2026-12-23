@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   ArrowLeft,
+  BookOpen,
   CheckCircle2,
   Clapperboard,
   Film,
@@ -24,6 +25,7 @@ import { api, ApiError } from "../lib/api";
 import type {
   AssetProbe,
   LlmStatus,
+  MinimalProfile,
   MvInputs,
   MvOptions,
   MvProject,
@@ -49,8 +51,15 @@ import {
   Select,
   Spinner,
   Switch,
+  Tooltip,
   usePageMeta,
 } from "../components/ui";
+import {
+  dependencyProblems,
+  ModelDependencyChips,
+  ModelDependencyWarning,
+} from "../components/models/ModelDependencyStatus";
+import { MvReadDialog } from "../components/mv/MvReadDialog";
 import { toast } from "../stores/toasts";
 
 const EMPTY_INPUTS: MvInputs = {
@@ -149,6 +158,8 @@ export function MvPage({
   });
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [readOpen, setReadOpen] = useState(false);
+  const [dependencyProfile, setDependencyProfile] = useState<MinimalProfile | null>(null);
   const [confirm, setConfirm] = useState<"reset" | "delete" | null>(null);
   const [promptValidations, setPromptValidations] = useState<
     Record<string, MvPromptValidation | null>
@@ -178,6 +189,25 @@ export function MvPage({
       })
       .catch((err) => setError(errorText(err)));
   }, [refreshProjects]);
+
+  useEffect(() => {
+    // Every shot is a fixed ref2va-multi minimal spec, so the dependency state
+    // is the same model probe 极简生成 uses, evaluated for the selected model.
+    if (stage !== "storyboard" && stage !== "project") return;
+    if (!options && !settings.checkpoint) return;
+    let cancelled = false;
+    api
+      .minimalProfile("ref2va-multi", settings.checkpoint || "")
+      .then((result) => {
+        if (!cancelled) setDependencyProfile(result.profile);
+      })
+      .catch(() => {
+        // Dependency chips are advisory; a failed probe must not break the page.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [options, settings.checkpoint, stage]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -531,6 +561,28 @@ export function MvPage({
     ? settings.selfLift?.enabled ?? true
     : project?.render.selfLift?.enabled !== false;
   const draftSelfLiftEnabled = settings.selfLift?.enabled ?? true;
+  const dependencySelfLiftEnabled =
+    stage === "project" ? selfLiftEnabled : draftSelfLiftEnabled;
+  const mvDependencies = useMemo(
+    () => (dependencyProfile?.dependencies ?? []).filter((dep) => dep.key !== "loraFl2va"),
+    [dependencyProfile],
+  );
+  const dependencyIssues = useMemo(
+    () =>
+      dependencyProblems(mvDependencies, {
+        audioRequired: true,
+        selfLiftEnabled: dependencySelfLiftEnabled,
+      }),
+    [dependencySelfLiftEnabled, mvDependencies],
+  );
+  const visibleDependencies = useMemo(
+    () =>
+      mvDependencies.filter(
+        (dep) => dep.key !== "latentUpscaler" || dependencySelfLiftEnabled,
+      ),
+    [dependencySelfLiftEnabled, mvDependencies],
+  );
+  const renderBlocked = dependencyIssues.length > 0;
   const currentJobId = project?.shots.find((shot) => shot.status === "rendering")?.jobId || "";
   const editedIssues = Object.values(promptValidations).flatMap((item) => item?.issues ?? []);
   const editedWarnings = Object.values(promptValidations).flatMap((item) => item?.warnings ?? []);
@@ -852,8 +904,28 @@ export function MvPage({
                 title="渲染设置"
                 icon={<SlidersHorizontal size={15} />}
                 hint="首镜成功后锁定"
+                actions={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<BookOpen size={14} />}
+                    onClick={() => setReadOpen(true)}
+                    disabled={!dependencyProfile}
+                  >
+                    必读
+                  </Button>
+                }
               >
                 <div style={{ display: "grid", gap: 12 }}>
+                  <div style={{ display: "grid", gap: 6 }}>
+                    <span className="muted small">模型依赖</span>
+                    <ModelDependencyChips dependencies={visibleDependencies} />
+                  </div>
+                  <ModelDependencyWarning
+                    dependencies={dependencyIssues}
+                    onRead={() => setReadOpen(true)}
+                    onOpenAssets={() => onNavigate("#/assets")}
+                  />
                   <Field label="基础模型" hint="只列出支持 Ref2VA 的模型">
                     <Select
                       value={settings.checkpoint || ""}
@@ -1012,8 +1084,28 @@ export function MvPage({
                 title="渲染设置"
                 icon={<SlidersHorizontal size={15} />}
                 hint="首镜成功后锁定"
+                actions={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<BookOpen size={14} />}
+                    onClick={() => setReadOpen(true)}
+                    disabled={!dependencyProfile}
+                  >
+                    必读
+                  </Button>
+                }
               >
                 <div style={{ display: "grid", gap: 12 }}>
+                    <div style={{ display: "grid", gap: 6 }}>
+                      <span className="muted small">模型依赖</span>
+                      <ModelDependencyChips dependencies={visibleDependencies} />
+                    </div>
+                    <ModelDependencyWarning
+                      dependencies={dependencyIssues}
+                      onRead={() => setReadOpen(true)}
+                      onOpenAssets={() => onNavigate("#/assets")}
+                    />
                     <Field label="基础模型">
                       {canEditSettings ? (
                         <Select
@@ -1141,15 +1233,22 @@ export function MvPage({
                           终止生成
                         </Button>
                       ) : (
-                        <Button
-                          variant="primary"
-                          icon={<Play size={16} />}
-                          onClick={() => void startRender()}
-                          loading={busy === "render"}
-                          disabled={project.status === "done" || Boolean(busy)}
+                        <Tooltip
+                          content={renderBlocked ? "先补齐固定依赖模型" : "开始逐镜生成"}
                         >
-                          {finished > 0 && finished < total ? "继续生成" : "开始生成"}
-                        </Button>
+                          <span style={{ display: "block", width: "100%" }}>
+                            <Button
+                              variant="primary"
+                              icon={<Play size={16} />}
+                              onClick={() => void startRender()}
+                              loading={busy === "render"}
+                              disabled={project.status === "done" || Boolean(busy) || renderBlocked}
+                              style={{ width: "100%" }}
+                            >
+                              {finished > 0 && finished < total ? "继续生成" : "开始生成"}
+                            </Button>
+                          </span>
+                        </Tooltip>
                       )}
                       <Button
                         variant="warning"
@@ -1231,6 +1330,16 @@ export function MvPage({
         <MvCard title="正在读取项目" icon={<Loader2 size={15} className="spin" />}>
           <Spinner /> 正在读取项目…
         </MvCard>
+      )}
+
+      {dependencyProfile && (
+        <MvReadDialog
+          open={readOpen}
+          onOpenChange={setReadOpen}
+          profile={dependencyProfile}
+          settings={settings}
+          onOpenAssets={() => onNavigate("#/assets")}
+        />
       )}
 
       <ConfirmDialog

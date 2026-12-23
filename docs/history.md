@@ -26,10 +26,15 @@
 > 目录改写为绝对路径。`engine_model_value()` 抽到 `app/models.py`，工作台 / 极简生成 / MV
 > 共用。详情见 `docs/release-0.17.1.md`。
 >
+> 同版本重打包进一步把模型依赖信息（含「必读」弹窗）展示到 MV 制作「渲染设置」步骤：
+> 分镜页与项目页复用极简生成的依赖探测，展示主模型 / Ref2VA LoRA / SelfLift / 文本编码器 /
+> 视频 VAE / 音频 VAE 状态，依赖缺失时阻断开始与继续生成；公共依赖展示与必读弹窗抽到
+> `web/src/components/models/`。
+>
 > 验证：`pytest` **1423 passed**；`tsc --noEmit` 0 error；`build.ps1 -Version 0.17.1`
 > 完整流水线通过，冒烟 `/api/health` 为 `version 0.17.1`；安装包
-> `TelaDesktop-Setup-0.17.1.exe` 23,096,683 字节，
-> SHA256 `BA671FEE59AE9C1381909860575EF3B886C76640E802293B584FDD67270FC7AA`。
+> `TelaDesktop-Setup-0.17.1.exe` 23,098,912 字节，
+> SHA256 `5639A86DB404D7E249343C980903806F35464D95BB96286B03A5C9FDBD03522C`。
 
 ---
 

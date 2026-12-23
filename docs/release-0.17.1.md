@@ -12,6 +12,9 @@
 - **修复 ComfyUI 模型「开始生成」直接报错**：MV 分镜页选择 ComfyUI 只读目录里的
   `minimax_h3_ref2va_int8_convrot.safetensors` 等模型后，项目会保存引擎可直接打开的绝对路径；
   旧项目若仍保存裸文件名，提交任务时也会按当前模型目录自动改写，不再被入队校验拦下。
+- **MV「渲染设置」展示模型依赖**：分镜页与项目页的渲染设置新增依赖状态条与「必读」弹窗，
+  复用极简生成的固定参数、六项依赖模型与目录结构；依赖缺失时阻断「开始生成 / 继续生成」，
+  切换基础模型后会重新探测。同一版本重新构建安装包。
 
 ## MV 素材路径
 
@@ -43,7 +46,7 @@ ASCII 标点也一并纳入兜底。别名层覆盖参考素材、首尾帧、`-
 - 前端 `tsc --noEmit`：0 error。
 - `build.ps1 -Version 0.17.1` 完整流水线通过：前端、PyInstaller、冒烟、NSIS 均成功。
 - 冒烟 `/api/health` 返回 `version 0.17.1`（RTX 5090 / 驱动 621.47、引擎 installable）。
-- 前端生产构建产物：`index-BJcAlka3.js` 939.42 kB / `index-lD8ny4pL.css` 126.98 kB。
+- 前端生产构建产物：`index-Xk0Yt2um.js` 942.78 kB / `index-lD8ny4pL.css` 126.98 kB。
 - 真机复现：ffmpeg / ffprobe 对 `100%03d.png` 报 image2 序列找不到；同一文件经别名工作区
   变成 `in-1.png` 后可正常探测。
 - 自动化覆盖：非常规 ASCII 路径的检测与别名、ComfyUI 模型转绝对路径、旧项目裸文件名
@@ -55,7 +58,7 @@ ASCII 标点也一并纳入兜底。别名层覆盖参考素材、首尾帧、`-
 
 | 产物 | 大小 | SHA256 |
 | --- | --- | --- |
-| `dist\TelaDesktop-Setup-0.17.1.exe` | 23,096,683 B | `BA671FEE59AE9C1381909860575EF3B886C76640E802293B584FDD67270FC7AA` |
+| `dist\TelaDesktop-Setup-0.17.1.exe` | 23,098,912 B | `5639A86DB404D7E249343C980903806F35464D95BB96286B03A5C9FDBD03522C` |
 
 安装包同时同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.17.1.exe`（SHA256 相同）。
 安装包未内置 tela 引擎、audio.cpp 依赖与任何模型。

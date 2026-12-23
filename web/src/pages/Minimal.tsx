@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, Play, TriangleAlert } from "lucide-react";
 import { api, ApiError } from "../lib/api";
-import type { Bootstrap, MinimalDependency, MinimalProfile, Spec } from "../lib/types";
+import type { Bootstrap, MinimalProfile, Spec } from "../lib/types";
 import { useServe, useValidation } from "../lib/queries";
 import {
   applyFix,
@@ -24,6 +24,11 @@ import { MinimalModePicker } from "../components/minimal/MinimalModePicker";
 import { MinimalOutputFields } from "../components/minimal/MinimalOutputFields";
 import { MinimalModelFields } from "../components/minimal/MinimalModelFields";
 import { MinimalReadDialog } from "../components/minimal/MinimalReadDialog";
+import {
+  dependencyProblems,
+  ModelDependencyChips,
+  ModelDependencyWarning,
+} from "../components/models/ModelDependencyStatus";
 
 const DEBOUNCE_MS = 350;
 const INITIAL_MODE = "ref2va-multi";
@@ -127,8 +132,12 @@ export function MinimalPage({
   const modeMeta = profile?.modes.find((mode) => mode.id === spec?.mode);
   const audioMode = spec?.audio.mode ?? "generate";
   const selfLiftEnabled = spec?.latentUpscale?.enabled ?? true;
-  const dependencyProblems = useMemo(
-    () => blockingDependencies(profile?.dependencies ?? [], audioMode, selfLiftEnabled),
+  const dependencyIssues = useMemo(
+    () =>
+      dependencyProblems(profile?.dependencies ?? [], {
+        audioRequired: audioMode !== "none",
+        selfLiftEnabled,
+      }),
     [profile, audioMode, selfLiftEnabled],
   );
   const displayDependencies = useMemo(
@@ -210,11 +219,10 @@ export function MinimalPage({
         // change after page load, and the user may have selected another model.
         const fresh = await api.minimalProfile(current.mode, current.model.checkpoint);
         setProfile(fresh.profile);
-        const blocked = blockingDependencies(
-          fresh.profile.dependencies,
-          current.audio.mode,
-          current.latentUpscale?.enabled ?? true,
-        );
+        const blocked = dependencyProblems(fresh.profile.dependencies, {
+          audioRequired: current.audio.mode !== "none",
+          selfLiftEnabled: current.latentUpscale?.enabled ?? true,
+        });
         if (blocked.length > 0) {
           toast.error(
             "固定依赖未就绪",
@@ -301,7 +309,7 @@ export function MinimalPage({
     );
   }
 
-  const ctaBlocked = dependencyProblems.length > 0 || Boolean(materialIssue);
+  const ctaBlocked = dependencyIssues.length > 0 || Boolean(materialIssue);
   const fixed = profile.fixed;
 
   return (
@@ -329,37 +337,13 @@ export function MinimalPage({
         </div>
       </div>
 
-      <div className="minimal-fixed-bar" aria-label="固定依赖">
-        {displayDependencies.map((dep) => (
-          <Tooltip key={dep.key} content={dependencyTooltip(dep.name || dep.expected, dep.dir, dep.note)}>
-            <span className={`minimal-fixed-chip is-${dep.state}`}>
-              <span className={`status-dot is-${dep.state === "ok" ? "ok" : dep.state === "missing" ? "error" : "warn"}`} />
-              {dep.label}
-            </span>
-          </Tooltip>
-        ))}
-      </div>
+      <ModelDependencyChips dependencies={displayDependencies} label="固定依赖" />
 
-      {dependencyProblems.length > 0 && (
-        <div className="minimal-warning">
-          <TriangleAlert size={16} />
-          <div className="minimal-warning-text">
-            <strong>固定依赖未就绪</strong>
-            <span className="muted small">
-              {dependencyProblems
-                .map((dep) => `${dep.label}（${stateText(dep.state)}）`)
-                .join(" · ")}
-            </span>
-          </div>
-          <span className="spacer" />
-          <Button variant="ghost" size="sm" onClick={() => setReadOpen(true)}>
-            查看必读
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => onNavigate("#/assets")}>
-            打开资产页
-          </Button>
-        </div>
-      )}
+      <ModelDependencyWarning
+        dependencies={dependencyIssues}
+        onRead={() => setReadOpen(true)}
+        onOpenAssets={() => onNavigate("#/assets")}
+      />
 
       <div className="minimal-stack">
         <MinimalModePicker
@@ -431,7 +415,7 @@ export function MinimalPage({
         )}
         <Tooltip
           content={
-            dependencyProblems.length > 0
+            dependencyIssues.length > 0
               ? "先补齐固定依赖模型"
               : materialIssue
                 ? materialIssue
@@ -525,21 +509,6 @@ function composeSpec(base: Spec, previous: Spec): Spec {
   };
 }
 
-function blockingDependencies(
-  dependencies: MinimalDependency[],
-  audioMode: string,
-  selfLiftEnabled = true,
-): MinimalDependency[] {
-  return dependencies.filter((dep) => {
-    if (!dep.required) return false;
-    if (dep.state === "ok") return false;
-    if (dep.key === "latentUpscaler" && !selfLiftEnabled) return false;
-    // Audio VAE is only consumed when the render produces or reuses audio.
-    if (dep.key === "audioVae" && audioMode === "none") return false;
-    return true;
-  });
-}
-
 function missingMaterial(spec: Spec): string {
   if (spec.mode === "i2v" && !spec.firstFrame) return "首帧生视频需要首帧图";
   if (spec.mode === "fl2va-keyframes" && (!spec.firstFrame || !spec.lastFrame)) {
@@ -552,25 +521,6 @@ function missingMaterial(spec: Spec): string {
     return "全能参考至少需要 1 个图片或视频参考";
   }
   return "";
-}
-
-function stateText(state: string): string {
-  switch (state) {
-    case "missing":
-      return "缺失";
-    case "unsupported":
-      return "布局不支持";
-    case "unreachable":
-      return "目录层级不对";
-    case "external":
-      return "不在主模型根";
-    default:
-      return state;
-  }
-}
-
-function dependencyTooltip(name: string, dir: string, note: string): string {
-  return `${name}${dir ? ` · ${dir}/` : ""}${note ? ` · ${note}` : ""}`;
 }
 
 function estimateSeconds(seconds: number): string {
