@@ -8899,9 +8899,20 @@ html[data-reduce-motion="true"] *::after {
 }
 
 /* Audio pages: speech recognition and voice cloning */
+/*
+ * At the page's 1480px max width this was 1124px (content) + 16px gap +
+ * 340px (side).  The side grows by 10% to 374px; the content column is meant
+ * to shrink by 10% as well, so the page cap drops by the resulting 78px.
+ * Below the cap the side still grows and the flexible left column absorbs
+ * the difference.
+ */
+.audio-page {
+  max-width: 1402px;
+}
+
 .audio-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+  grid-template-columns: minmax(0, 1fr) minmax(308px, 374px);
   gap: 16px;
   align-items: start;
 }
