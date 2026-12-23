@@ -45,10 +45,20 @@ log = logging.getLogger(__name__)
 
 LLAMA = "llama"
 FFMPEG = "ffmpeg"
+AUDIO = "audio"
 
 LLAMA_REPO = "ggml-org/llama.cpp"
+AUDIO_REPO = "0xShug0/audio.cpp"
 LLAMA_ASSET_RE = re.compile(r"^llama-b(\d+)-bin-win-cuda-(\d+\.\d+)-x64\.zip$")
 CUDART_ASSET_RE = re.compile(r"^cudart-llama-bin-win-cuda-(\d+\.\d+)-x64\.zip$")
+# audio.cpp releases: audio-v0.9.9-bin-windows-x64-cuda13.3.zip and the
+# matching audio-v0.9.9-cudart-windows-x64-cuda13.3.zip.
+AUDIO_ASSET_RE = re.compile(
+    r"^audio-v(\d+\.\d+\.\d+)-bin-windows-x64-(cpu|cuda(\d+\.\d+))\.zip$"
+)
+AUDIO_CUDART_RE = re.compile(
+    r"^audio-v(\d+\.\d+\.\d+)-cudart-windows-x64-cuda(\d+\.\d+)\.zip$"
+)
 FFMPEG_URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
 FFMPEG_FALLBACK_URL = (
     "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/"
@@ -68,10 +78,10 @@ class DependencyError(Exception):
 
 DepEmit = Callable[..., None]
 
-DEP_LABELS = {LLAMA: "llama.cpp", FFMPEG: "FFmpeg"}
-# FFmpeg is required for rendering; llama.cpp is only needed by the local
-# prompt assistant, so a missing copy must not block onboarding.
-DEP_REQUIRED = {LLAMA: False, FFMPEG: True}
+DEP_LABELS = {LLAMA: "llama.cpp", FFMPEG: "FFmpeg", AUDIO: "audio.cpp"}
+# FFmpeg is required for rendering; llama.cpp and audio.cpp are optional
+# features, so a missing copy must not block onboarding.
+DEP_REQUIRED = {LLAMA: False, FFMPEG: True, AUDIO: False}
 
 _VERSION_RE = re.compile(r"version:\s*(\S+)\s+\(build\s+(\d+)")
 _BUILD_ONLY_RE = re.compile(r"build\s+(\d+)")
@@ -79,6 +89,9 @@ _COMPILER_RE = re.compile(r"built with\s+(.+?)\s+for\s+Windows", re.I)
 _DIR_BUILD_RE = re.compile(r"llama-b(\d+)", re.I)
 _FFMPEG_VERSION_RE = re.compile(r"ffmpeg version\s+(\S+)", re.I)
 _FFPROBE_VERSION_RE = re.compile(r"ffprobe version\s+(\S+)", re.I)
+_AUDIO_VERSION_RE = re.compile(r"audio\.cpp\s+v?(\d+\.\d+\.\d+)", re.I)
+_AUDIO_BACKENDS_RE = re.compile(r"backends:\s*([^\r\n]+)", re.I)
+_AUDIO_DEVICE_RE = re.compile(r"^\s*(CUDA|CPU):?(\d+):?\s+(.+)$", re.I)
 _DEVICE_RE = re.compile(r"^\s*(CUDA\d+):\s*(.+)$", re.I)
 _FFMPEG_FEATURES = (
     ("libx264", "--enable-libx264"),
@@ -162,6 +175,7 @@ class DependencyManager:
         return {
             LLAMA: self.resolve(LLAMA, refresh=refresh, deep=deep),
             FFMPEG: self.resolve(FFMPEG, refresh=refresh, deep=deep),
+            AUDIO: self.resolve(AUDIO, refresh=refresh, deep=deep),
         }
 
     def public(self, *, refresh: bool = False, deep: bool = False) -> dict[str, Any]:
@@ -179,7 +193,12 @@ class DependencyManager:
                 self.DEEP_CACHE_TTL_S if deep else self.CACHE_TTL_S
             ):
                 return cached[1]
-        info = self._discover_llama(deep=deep) if key == LLAMA else self._discover_ffmpeg()
+        if key == LLAMA:
+            info = self._discover_llama(deep=deep)
+        elif key == FFMPEG:
+            info = self._discover_ffmpeg()
+        else:
+            info = self._discover_audio(deep=deep)
         self._cache[(key, deep)] = (self._clock(), info)
         return info
 
@@ -313,6 +332,106 @@ class DependencyManager:
             return
         info.extra["backend"] = "CUDA"
 
+    # -- audio.cpp ------------------------------------------------------
+    def _discover_audio(self, *, deep: bool) -> DepInfo:
+        info = DepInfo(
+            key=AUDIO,
+            label=DEP_LABELS[AUDIO],
+            required=DEP_REQUIRED[AUDIO],
+            checked_at=_now_iso(),
+        )
+        override = str(self.settings.section("tools").get("audioPath") or "").strip()
+        if override:
+            info.source = "override"
+            path = Path(override).expanduser()
+            if path.is_dir():
+                path = path / "audiocpp_cli.exe"
+            return self._probe_audio(path, info, deep=deep, strict=True)
+
+        global_path = self._which("audiocpp_cli")
+        if global_path:
+            path = Path(global_path)
+            managed = _is_under(path, self._managed_audio_dirs())
+            info.source = "managed" if managed else "path"
+            info.managed = managed
+            return self._probe_audio(path, info, deep=deep)
+
+        managed_exe = self._find_managed_audio()
+        if managed_exe:
+            info.source = "managed"
+            info.managed = True
+            return self._probe_audio(managed_exe, info, deep=deep)
+
+        for candidate in _common_audio_paths():
+            if candidate.is_file():
+                info.source = "path"
+                return self._probe_audio(candidate, info, deep=deep)
+        return info
+
+    def _probe_audio(self, path: Path, info: DepInfo, *, deep: bool, strict: bool = False) -> DepInfo:
+        info.path = str(path)
+        if not path.is_file():
+            info.state = "broken"
+            info.detail = "指定的 audiocpp_cli.exe 不存在"
+            return info
+        code, output = self._run([str(path), "--version"], timeout=15)
+        text = output or ""
+        match = _AUDIO_VERSION_RE.search(text)
+        if code != 0 or not match:
+            info.state = "broken"
+            info.detail = text.strip()[-400:] or f"audiocpp_cli --version 返回 {code}"
+            return info
+        info.installed = True
+        info.state = "ok"
+        info.version = match.group(1)
+        backends_match = _AUDIO_BACKENDS_RE.search(text)
+        backends = [
+            item.strip().lower()
+            for item in (backends_match.group(1).split(",") if backends_match else [])
+            if item.strip()
+        ]
+        info.extra = {
+            "backends": backends,
+            "backend": "CUDA" if "cuda" in backends else ("CPU" if "cpu" in backends else ""),
+            "devices": [],
+        }
+        if deep:
+            self._probe_audio_devices(path, info)
+        if strict and info.state == "broken":
+            return info
+        return info
+
+    def _probe_audio_devices(self, path: Path, info: DepInfo) -> None:
+        _code, output = self._run([str(path), "--list-devices"], timeout=60)
+        devices: list[str] = []
+        for line in (output or "").splitlines():
+            match = _AUDIO_DEVICE_RE.match(line)
+            if match:
+                devices.append(f"{match.group(1)}{match.group(2)}: {match.group(3).strip()}")
+        info.extra["devices"] = devices
+        if not devices:
+            info.state = "broken"
+            info.detail = (output or "").strip()[-400:] or "audio.cpp 未检测到可用设备"
+            return
+        if any(item.upper().startswith("CUDA") for item in devices):
+            info.extra["backend"] = "CUDA"
+
+    def _managed_audio_dirs(self) -> list[Path]:
+        root = paths.audio_tools_dir()
+        if not root.is_dir():
+            return []
+        return [child for child in root.iterdir() if child.is_dir() and not child.name.startswith(".")]
+
+    def _find_managed_audio(self) -> Path | None:
+        candidates = [
+            child / "audiocpp_cli.exe"
+            for child in self._managed_audio_dirs()
+            if (child / "audiocpp_cli.exe").is_file()
+        ]
+        if not candidates:
+            return None
+        return max(candidates, key=lambda path: _version_key(path.parent.name))
+
     # -- ffmpeg ---------------------------------------------------------
     def _discover_ffmpeg(self) -> DepInfo:
         info = DepInfo(
@@ -404,6 +523,8 @@ class DependencyManager:
             self._install_llama(emit, cancel, force)
         elif key == FFMPEG:
             self._install_ffmpeg(emit, cancel, force)
+        elif key == AUDIO:
+            self._install_audio(emit, cancel, force)
         else:
             raise DependencyError("DEP_NOT_FOUND", f"未知依赖：{key}")
         self.invalidate()
@@ -420,6 +541,9 @@ class DependencyManager:
         if key == LLAMA:
             remove_tree_safe(Path(info.path).parent)
             (paths.llama_tools_dir() / "state.json").unlink(missing_ok=True)
+        elif key == AUDIO:
+            remove_tree_safe(Path(info.path).parent)
+            (paths.audio_tools_dir() / "state.json").unlink(missing_ok=True)
         else:
             remove_tree_safe(paths.ffmpeg_tools_dir())
             (paths.ffmpeg_tools_dir() / "state.json").unlink(missing_ok=True)
@@ -510,6 +634,186 @@ class DependencyManager:
         except Exception as exc:  # noqa: BLE001 - map to a user-facing error
             remove_tree_safe(staging)
             raise DependencyError("DEP_INSTALL_FAILED", "llama.cpp 安装失败", str(exc)) from exc
+
+    def _install_audio(self, emit: DepEmit, cancel: Any | None, force: bool) -> None:
+        release = self._latest_audio_release()
+        version = str(release["version"])
+        target = paths.audio_tools_dir() / version
+        if target.exists():
+            if not force:
+                raise DependencyError(
+                    "DEP_ALREADY_INSTALLED",
+                    f"audio.cpp {version} 已安装",
+                    "传 force=true 可重新安装",
+                )
+            remove_tree_safe(target)
+
+        downloads = paths.tools_downloads_dir()
+        downloads.mkdir(parents=True, exist_ok=True)
+        staging = paths.audio_tools_dir() / ".staging" / f"{int(time.time())}-{uuid.uuid4().hex[:8]}"
+        try:
+            emit("download", f"下载 audio.cpp {version}…", 0, version=version)
+            main_zip = downloads / release["asset"]["name"]
+            self._download(
+                release["asset"]["browser_download_url"],
+                main_zip,
+                _digest(release["asset"]),
+                emit,
+                cancel,
+            )
+            safe_extract_zip(main_zip, staging, cancelled=_cancelled(cancel))
+            exe = _find_file(staging, "audiocpp_cli.exe")
+            if exe is None:
+                raise DependencyError(
+                    "DEP_EXTRACT_FAILED",
+                    "audio.cpp 安装包中没有 audiocpp_cli.exe",
+                )
+
+            cudart = release.get("cudart")
+            if cudart:
+                emit("download", "下载 CUDA 运行库…", 0)
+                cudart_zip = downloads / cudart["name"]
+                self._download(
+                    cudart["browser_download_url"],
+                    cudart_zip,
+                    _digest(cudart),
+                    emit,
+                    cancel,
+                )
+                cudart_dir = staging / ".cudart"
+                safe_extract_zip(cudart_zip, cudart_dir, cancelled=_cancelled(cancel))
+                for dll in cudart_dir.rglob("*.dll"):
+                    shutil.copy2(dll, exe.parent / dll.name)
+                # The DLLs now live beside the CLI; do not carry a second copy
+                # into the versioned install directory.
+                remove_tree_safe(cudart_dir)
+
+            emit("probe", "验证 audio.cpp…", None)
+            probe = DepInfo(
+                key=AUDIO,
+                label=DEP_LABELS[AUDIO],
+                required=False,
+                path=str(exe),
+            )
+            self._probe_audio(exe, probe, deep=True)
+            if probe.state != "ok":
+                raise DependencyError("DEP_INSTALL_FAILED", "audio.cpp 无法启动", probe.detail)
+
+            payload = exe.parent
+            emit("activate", f"安装 audio.cpp {version}…", 90)
+            self._activate_dir(payload, target)
+            self._write_state(
+                paths.audio_tools_dir(),
+                {
+                    "schema": 1,
+                    "version": version,
+                    "source": "managed",
+                    "installedAt": now_iso(),
+                    "asset": release["asset"]["name"],
+                    "cudart": cudart["name"] if cudart else "",
+                    "variant": release["variant"],
+                },
+            )
+            remove_tree_safe(staging)
+            emit("done", f"audio.cpp {version} 安装完成", 100, version=version)
+        except DependencyError:
+            remove_tree_safe(staging)
+            raise
+        except Exception as exc:  # noqa: BLE001 - map to a user-facing error
+            remove_tree_safe(staging)
+            raise DependencyError("DEP_INSTALL_FAILED", "audio.cpp 安装失败", str(exc)) from exc
+
+    def _latest_audio_release(self) -> dict[str, Any]:
+        url = f"https://api.github.com/repos/{AUDIO_REPO}/releases?per_page=20"
+        try:
+            with self._client() as client:
+                response = client.get(
+                    url,
+                    headers={
+                        "Accept": "application/vnd.github+json",
+                        "User-Agent": "TelaDesktop/deps",
+                    },
+                )
+        except Exception as exc:  # noqa: BLE001
+            raise DependencyError("DEP_DOWNLOAD_FAILED", "无法连接 GitHub 检查 audio.cpp", str(exc)) from exc
+        if response.status_code == 403 and "rate limit" in response.text.lower():
+            raise DependencyError(
+                "DEP_RATE_LIMIT",
+                "GitHub API 速率限制，请稍后再试",
+                response.text[:400],
+            )
+        if response.status_code != 200:
+            raise DependencyError(
+                "DEP_DOWNLOAD_FAILED",
+                f"检查 audio.cpp 发布失败（HTTP {response.status_code}）",
+                response.text[:400],
+            )
+        releases = response.json()
+        if not isinstance(releases, list):
+            raise DependencyError("DEP_DOWNLOAD_FAILED", "audio.cpp 发布响应格式异常")
+
+        hardware = self._hardware_provider() or {}
+        gpu = hardware.get("gpu") or {}
+        ceiling = str(hardware.get("driverCudaCeiling") or "12.4")
+        has_gpu = bool(gpu.get("present"))
+        for release in releases:
+            assets = release.get("assets") or []
+            candidates: list[dict[str, Any]] = []
+            for asset in assets:
+                match = AUDIO_ASSET_RE.match(str(asset.get("name") or ""))
+                if match:
+                    candidates.append(
+                        {
+                            **asset,
+                            "version": match.group(1),
+                            "variant": match.group(2),
+                            "cuda": match.group(3) or "",
+                        }
+                    )
+            if not candidates:
+                continue
+            version = max((item["version"] for item in candidates), key=_version_key)
+            same_version = [item for item in candidates if item["version"] == version]
+            cuda_versions = sorted(
+                {item["cuda"] for item in same_version if item["cuda"]}, key=_version_key
+            )
+            chosen = "cpu"
+            cudart = None
+            if has_gpu and cuda_versions:
+                chosen_cuda = _choose_cuda(cuda_versions, ceiling)
+                # CUDA minor-version compatibility lets a 13.3 runtime run on a
+                # 13.1 driver; only a major-version mismatch is disqualifying.
+                same_major = _version_key(chosen_cuda)[0] == _version_key(ceiling)[0]
+                if same_major or _version_key(chosen_cuda) <= _version_key(ceiling):
+                    for asset in assets:
+                        match = AUDIO_CUDART_RE.match(str(asset.get("name") or ""))
+                        if match and match.group(1) == version and match.group(2) == chosen_cuda:
+                            cudart = asset
+                            break
+                    if cudart is not None:
+                        chosen = f"cuda{chosen_cuda}"
+            asset = next(
+                (item for item in same_version if item["variant"] == chosen),
+                None,
+            )
+            if asset is None:
+                # No CPU asset or no compatible CUDA asset: fall back to CPU.
+                asset = next((item for item in same_version if item["variant"] == "cpu"), None)
+                chosen = "cpu"
+                cudart = None
+            if asset is None:
+                continue
+            return {
+                "version": version,
+                "variant": chosen,
+                "asset": asset,
+                "cudart": cudart,
+            }
+        raise DependencyError(
+            "DEP_AUDIO_RELEASE_MISSING",
+            "没有找到可用的 Windows audio.cpp 发布",
+            "GitHub release 资产名可能已变化；可手动指定 audiocpp_cli.exe",
+        )
 
     def _install_ffmpeg(self, emit: DepEmit, cancel: Any | None, force: bool) -> None:
         target = paths.ffmpeg_bin_dir()
@@ -845,6 +1149,26 @@ def _common_llama_paths() -> list[Path]:
             if not base.is_dir():
                 continue
             results.extend(sorted(base.glob("llama-*/llama-server.exe"), reverse=True))
+        except OSError:
+            continue
+    return results
+
+
+def _common_audio_paths() -> list[Path]:
+    home = Path.home()
+    local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    results = [
+        local / "Programs" / "audio.cpp" / "audiocpp_cli.exe",
+        home / "audio.cpp" / "audiocpp_cli.exe",
+        Path("C:/audio.cpp/audiocpp_cli.exe"),
+        Path("C:/Program Files/audio.cpp/audiocpp_cli.exe"),
+    ]
+    for letter in "CDEFGH":
+        base = Path(f"{letter}:/UserApps")
+        try:
+            if not base.is_dir():
+                continue
+            results.extend(sorted(base.glob("audio-*/audiocpp_cli.exe"), reverse=True))
         except OSError:
             continue
     return results

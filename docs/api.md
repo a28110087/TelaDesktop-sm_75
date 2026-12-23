@@ -346,12 +346,12 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
   `{ zipPath }` 的本地导入同样被拒绝。`check` 不受影响（只读的 GitHub 调用）。
 - 安装是后台线程 + SSE 推送，HTTP 请求立即返回 `{ install }`。
 
-### 3.1 运行时依赖（llama.cpp / FFmpeg）
+### 3.1 运行时依赖（llama.cpp / audio.cpp / FFmpeg）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/deps?refresh=1&deep=1` | 两个依赖的快照 + 安装状态；`deep` 会跑 `llama-server --list-devices` |
-| POST | `/api/deps/install` | 启动安装：`{ name: "llama" \| "ffmpeg", force? }`，返回 `{ install }` |
+| GET | `/api/deps?refresh=1&deep=1` | 三个依赖的快照 + 安装状态；`deep` 会跑 `llama-server --list-devices` / `audiocpp_cli --list-devices` |
+| POST | `/api/deps/install` | 启动安装：`{ name: "llama" \| "ffmpeg" \| "audio", force? }`，返回 `{ install }` |
 | POST | `/api/deps/install/cancel` | 取消当前依赖安装 |
 | DELETE | `/api/deps/{name}` | 仅卸载应用托管的版本；全局/手动指定返回 `DEP_NOT_MANAGED` |
 
@@ -363,17 +363,47 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
     "llama": {"state": "ok", "source": "path", "version": "b13171", "build": 13171,
               "path": "D:\\...\\llama-server.exe", "devices": ["CUDA0: ..."], "managed": false},
     "ffmpeg": {"state": "ok", "source": "path", "version": "8.0.1", "managed": false,
-               "ffprobePath": "...", "ffprobeVersion": "8.0.1"}
+               "ffprobePath": "...", "ffprobeVersion": "8.0.1"},
+    "audio": {"state": "ok", "source": "override", "version": "0.9.9", "managed": false,
+              "path": "F:\\...\\audiocpp_cli.exe", "backends": ["cpu", "cuda"],
+              "devices": ["CUDA0: ..."]}
   },
   "install": {"state": "idle", "name": null, "phase": null, "message": "", "pct": null, "busy": false}
 }
 ```
 
 来源优先级：显式覆盖 > 全局 `PATH` > 应用托管 `tools/` > 常见位置；显式覆盖失败时
-`state=broken`，不回退。安装成功后应用会把 `tools/ffmpeg/bin` 与
-`tools/llama/<build>` 前置到自身与子进程的 `PATH`。
+`state=broken`，不回退。`tools.audioPath` 可指向 `audiocpp_cli.exe`，也可直接指向
+解压后的 audio.cpp 包目录。audio.cpp 是可选依赖（`required: false`）：安装到
+`tools/audio/<version>/`，下载 GitHub Release 的 Windows 包，按驱动选择 CUDA
+（13.3 / 12.4，同主版本按 CUDA 次版本兼容规则）或 CPU，并一并下载对应的 cudart 包；
+没有匹配的 cudart 时回退 CPU。安装成功后的托管目录同样会加入工具 `PATH`。
+安装成功后应用会把 `tools/ffmpeg/bin` 与 `tools/llama/<build>` 前置到自身与子进程的 `PATH`。
 
-### 3.2 提示词助手（云端 / 本地）
+### 3.2 音频（audio.cpp：语音识别 / 音色克隆）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/audio/status` | audio.cpp 依赖（浅探测，60 秒缓存；不启动 CUDA）、音频模型状态、`renderBusy` / `serveRunning` |
+| POST | `/api/audio/asr` | `{ sourcePath, language, outputFormat: "text" \| "srt", title? }` → `{ job }`；音频或视频（视频先由 FFmpeg 抽取 16 kHz 单声道 WAV），SRT 需要 `Qwen3-ForcedAligner-0.6B-GGUF` 且语言不能是 `auto` |
+| POST | `/api/audio/clone` | `{ referencePath, text ≤ 1000 字, language, title?, seed? }` → `{ job }`；参考音频统一转 WAV 后由 IndexTTS2.5 合成 |
+| GET | `/api/audio/jobs/{job_id}/files/{name}` | 读取本任务产物：`source.wav` / `reference.wav` / `transcript.txt` / `transcript.srt` / `output.wav` / `meta.json`；仅允许白名单文件名，未知任务或非音频任务 404 |
+| POST | `/api/audio/jobs/{job_id}/save` | `{ name, path }`：把指定产物复制到用户通过原生保存对话框选择的位置（WebView2 不触发 `<a download>`）；缺扩展名时补上产物扩展名，返回 `{ ok, path, sizeBytes }` |
+
+音频模型固定扫描 `{TELA_MODELS}/audio_models/`：
+
+- `Qwen3-ASR-1.7B-GGUF`（语音识别）
+- `Qwen3-ForcedAligner-0.6B-GGUF`（SRT 时间轴，可选）
+- `IndexTTS2.5-GGUF`（音色克隆）
+
+`POST` 先校验依赖、模型、源文件与输出目录，再入队；音频任务与 tela 渲染共享同一个
+GPU 串行锁（同一个 `JobStore` 与 SSE 事件流，`mode` 为 `audio-asr` / `audio-clone`）。
+取消与重试继续走 `/api/jobs/{id}/cancel`、`/api/jobs/{id}/retry`，服务端按任务 `spec.kind`
+分派到音频执行器。产物落在 `{TELA_OUTPUT_DIR}/audio/{asr,clone}/<jobId>/`；任务详情与
+进度仍通过 `/api/jobs/{id}` 读取。SRT 由应用把词级 JSON 分组生成（UTF-8 BOM + CRLF），
+CLI 只负责输出 ASR 文本与词时间戳。
+
+### 3.3 提示词助手（云端 / 本地）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -455,7 +485,7 @@ H3 路径会做一次解析归一化：接受中文/空格分隔的字段名（�
 `ASSET_UNDERSTANDING_EMPTY`、`ASSET_PATH_FORBIDDEN`。
 `LLM_RENDER_BUSY` 只在本地 provider 且渲染运行/排队时出现；云端不受影响。
 
-### 3.3 客户端自更新（Tela Desktop 本体）
+### 3.4 客户端自更新（Tela Desktop 本体）
 
 应用本体的更新通道是 `mailzwj/TelaDesktop` 的 GitHub Release；安装包资产名
 `TelaDesktop-Setup-<version>.exe`，资产 `digest`（`sha256:...`）用于校验。与第 3 节的
@@ -491,7 +521,7 @@ tela 引擎更新完全独立。
   `UPDATE_BUSY`（409）；`UPDATE_NOT_AVAILABLE`、`UPDATE_NOT_READY`、
   `UPDATE_UNSUPPORTED`（400）。
 
-### 3.4 本地服务（`tela serve`）
+### 3.5 本地服务（`tela serve`）
 
 `app/serve.py` 的 `ServeManager` 拥有一个常驻子进程；控制台页面是 `#/serve`。
 进程随应用退出（先 `POST /free`，3 秒优雅后强杀）。
@@ -1008,6 +1038,9 @@ Windows 设备名或以点结尾。
   未知值 → `400 JOB_POLICY_INVALID`。
 - `nameTemplate` 写入 `spec.output.nameTemplate`，入队时由 `default_output_path()` 渲染成最终文件名（见 §4 规则 29）。
 - `POST /api/queue/import` 的坏 spec 是**单条跳过**：该条进 `skipped`，其余照常入队，不整批失败。
+  音频任务（`spec.kind` 为 `audio-asr` / `audio-clone`，`mode` 同名）同样可以导出；导入时
+  服务端按 `kind` 分派到音频执行器，不会交给 tela 的 `prepare_spec`。取消 / 重试也按
+  `spec.kind` 分派（见 §3.2）。
 - **采样实时预览（TAEH3）**：`render` 任务运行中，runner 解码 tela 的预览流成 PNG，
   **约 4 帧/秒**（同一采样步内可多次），写入 `<jobDir>/preview.png`，任务详情带
   `preview: { seq, step, total, width, height, source, transport, fps, at }`：

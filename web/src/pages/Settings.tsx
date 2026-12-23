@@ -55,7 +55,7 @@ const TABS: TabDef[] = [
     label: "依赖",
     icon: <PackageCheck size={16} />,
     title: "运行时依赖",
-    description: "llama.cpp 与 FFmpeg 的检测、一键安装与路径覆盖。",
+    description: "llama.cpp、audio.cpp 与 FFmpeg 的检测、一键安装与路径覆盖。",
   },
   {
     key: "prompt",

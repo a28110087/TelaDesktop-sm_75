@@ -2,6 +2,9 @@ import type {
   AccessInfo,
   ApiErrorBody,
   AppUpdateEnvelope,
+  AudioAsrRequest,
+  AudioCloneRequest,
+  AudioStatusEnvelope,
   AssetProbe,
   AssetUnderstanding,
   AssetUnderstandRequest,
@@ -192,15 +195,27 @@ export const api = {
         ...(deep ? { deep: "1" } : {}),
       })}`,
     ),
-  installDep: (name: "llama" | "ffmpeg", force = false) =>
+  installDep: (name: "llama" | "ffmpeg" | "audio", force = false) =>
     request<{ install: DepsEnvelope["install"] }>("/api/deps/install", {
       method: "POST",
       body: JSON.stringify({ name, force }),
     }),
   cancelDepInstall: () =>
     request<{ install: DepsEnvelope["install"] }>("/api/deps/install/cancel", { method: "POST" }),
-  removeDep: (name: "llama" | "ffmpeg") =>
+  removeDep: (name: "llama" | "ffmpeg" | "audio") =>
     request<DepsEnvelope>(`/api/deps/${name}`, { method: "DELETE" }),
+  audioStatus: () => request<AudioStatusEnvelope>("/api/audio/status"),
+  audioAsr: (payload: AudioAsrRequest) =>
+    request<{ job: Job }>("/api/audio/asr", { method: "POST", body: JSON.stringify(payload) }),
+  audioClone: (payload: AudioCloneRequest) =>
+    request<{ job: Job }>("/api/audio/clone", { method: "POST", body: JSON.stringify(payload) }),
+  audioFileUrl: (jobId: string, name: string) =>
+    `/api/audio/jobs/${encodeURIComponent(jobId)}/files/${encodeURIComponent(name)}`,
+  saveAudioFile: (jobId: string, name: string, path: string) =>
+    request<{ ok: boolean; path: string; sizeBytes: number }>(
+      `/api/audio/jobs/${encodeURIComponent(jobId)}/save`,
+      { method: "POST", body: JSON.stringify({ name, path }) },
+    ),
   llm: () => request<LlmStatus>("/api/llm"),
   startLlm: () => request<{ local: LlmStatus["local"] }>("/api/llm/start", { method: "POST" }),
   stopLlm: () => request<{ local: LlmStatus["local"] }>("/api/llm/stop", { method: "POST" }),

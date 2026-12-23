@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import {
+  AudioLines,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -272,6 +273,11 @@ export function Onboarding({
                 ok={depsQuery.data?.deps.llama.state === "ok"}
               />
               <SummaryRow
+                label="audio.cpp"
+                value={depsQuery.data?.deps.audio.version || "未安装"}
+                ok={depsQuery.data?.deps.audio.state === "ok"}
+              />
+              <SummaryRow
                 label="FFmpeg"
                 value={depsQuery.data?.deps.ffmpeg.version || "未安装"}
                 ok={depsQuery.data?.deps.ffmpeg.state === "ok"}
@@ -380,7 +386,7 @@ function DependencyStep({
         <div>
           <h3>检查运行时依赖</h3>
           <p className="muted">
-            llama.cpp 用于本地提示词助手，FFmpeg 用于渲染与素材探测。已全局安装会直接复用。
+            llama.cpp 用于本地提示词助手，audio.cpp 用于语音识别与音色克隆，FFmpeg 用于渲染、音频提取与素材探测。已全局安装会直接复用。
           </p>
         </div>
         <span className="spacer" />
@@ -407,6 +413,12 @@ function DependencyStep({
           required={false}
           icon={<ServerCog size={16} />}
           info={data?.deps.llama}
+        />
+        <DependencyRow
+          label="audio.cpp"
+          required={false}
+          icon={<AudioLines size={16} />}
+          info={data?.deps.audio}
         />
         <DependencyRow
           label="FFmpeg"

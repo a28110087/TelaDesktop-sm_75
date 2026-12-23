@@ -5,6 +5,10 @@ export type Route =
   | { name: "generate" }
   /** 极简生成: fixed 8-step profile, no workbench surface. */
   | { name: "minimal" }
+  /** 音频：语音识别。 */
+  | { name: "audio-asr" }
+  /** 音频：音色克隆。 */
+  | { name: "audio-clone" }
   /** MV 工作台: song inputs → storyboard JSON → per-shot render → final MV. */
   | { name: "mv"; projectId: string }
   | { name: "queue"; jobId: string }
@@ -33,6 +37,12 @@ export function parseHash(hash: string): Route {
   const clean = hash.replace(/^#/, "") || "/";
   const parts = clean.split("/").filter(Boolean);
   if (parts.length === 0) return { name: "overview" };
+  if (parts[0] === "audio") {
+    if (parts[1] === "clone") return { name: "audio-clone" };
+    // `#/audio` and unknown audio subpaths land on speech recognition; the
+    // group header itself is not a route.
+    return { name: "audio-asr" };
+  }
   if (parts[0] === "generate") {
     // The workbench and 极简生成 are two second-level pages under the 生成
     // group. `#/generate` and `#/generate/workbench` both open the workbench so
@@ -86,6 +96,12 @@ export function mvHash(projectId = ""): string {
 
 /** Canonical workbench hash; `#/generate` remains a legacy alias. */
 export const WORKBENCH_HASH = "#/generate/workbench";
+
+/** Audio speech recognition page (second-level under the 音频 group). */
+export const AUDIO_ASR_HASH = "#/audio/asr";
+
+/** Audio voice cloning page (second-level under the 音频 group). */
+export const AUDIO_CLONE_HASH = "#/audio/clone";
 
 /** Storyboard tool entry (second-level hub page under 工具). */
 export const STORYBOARD_HOME_HASH = "#/tools/storyboard";
@@ -166,6 +182,10 @@ export function rememberableHash(route: Route): string | null {
       return MINIMAL_HASH;
     case "mv":
       return MV_HASH;
+    case "audio-asr":
+      return AUDIO_ASR_HASH;
+    case "audio-clone":
+      return AUDIO_CLONE_HASH;
     case "queue":
       return "#/queue";
     case "library":

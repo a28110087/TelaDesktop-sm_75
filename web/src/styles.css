@@ -8897,3 +8897,109 @@ html[data-reduce-motion="true"] *::after {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* Audio pages: speech recognition and voice cloning */
+.audio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+  gap: 16px;
+  align-items: start;
+}
+
+.audio-main,
+.audio-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.audio-form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.audio-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.audio-model-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.audio-model-row > div {
+  min-width: 0;
+}
+
+.audio-model-row .mono {
+  overflow-wrap: anywhere;
+}
+
+.audio-job-running {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.audio-status-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.audio-status-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.audio-status-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.audio-status-heading .card-subtitle {
+  margin-top: 3px;
+}
+
+.audio-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.audio-transcript {
+  margin: 0;
+  max-height: 420px;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1100px) {
+  .audio-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

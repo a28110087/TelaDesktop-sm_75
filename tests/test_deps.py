@@ -240,3 +240,135 @@ def test_cache_is_used_until_invalidated(tmp_path: Path) -> None:
     assert calls["count"] == 1
     manager.resolve(deps.LLAMA, refresh=True)
     assert calls["count"] == 2
+
+
+def test_missing_audio_dependency_is_optional(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(deps, "_common_audio_paths", lambda: [])
+    manager = deps.DependencyManager(
+        _settings(tmp_path),
+        which=_which_factory({}),
+        run=_run_factory({}),
+    )
+    info = manager.resolve(deps.AUDIO)
+    assert info.state == "missing"
+    assert info.required is False
+
+
+def test_audio_dependency_accepts_a_directory_override(tmp_path: Path) -> None:
+    package = tmp_path / "audio"
+    package.mkdir()
+    exe = package / "audiocpp_cli.exe"
+    exe.write_text("fake", encoding="utf-8")
+    manager = deps.DependencyManager(
+        _settings(tmp_path, audioPath=str(package)),
+        which=_which_factory({"audiocpp_cli": exe}),
+        run=_run_factory(
+            {
+                "audiocpp_cli.exe": (
+                    "audio.cpp 0.9.9\n"
+                    "build: Release, msvc 19.44, Windows AMD64\n"
+                    "backends: cpu,cuda\n"
+                )
+            }
+        ),
+    )
+    info = manager.resolve(deps.AUDIO)
+    assert info.state == "ok"
+    assert info.source == "override"
+    assert info.version == "0.9.9"
+    assert info.extra["backend"] == "CUDA"
+
+
+def test_audio_deep_probe_reads_devices(tmp_path: Path) -> None:
+    exe = tmp_path / "audiocpp_cli.exe"
+    exe.write_text("fake", encoding="utf-8")
+
+    def fake_run(argv, **_kwargs):
+        if argv[1] == "--version":
+            return 0, "audio.cpp 0.9.9\nbackends: cpu,cuda\n"
+        return 0, (
+            'CUDA:0 "NVIDIA GeForce RTX 5090" [GPU]\n'
+            'CPU:0 "Intel(R) Core(TM) i5-14600KF" [CPU]\n'
+        )
+
+    manager = deps.DependencyManager(
+        _settings(tmp_path, audioPath=str(exe)),
+        which=_which_factory({}),
+        run=fake_run,
+    )
+    info = manager.resolve(deps.AUDIO, deep=True)
+    assert info.extra["devices"] == [
+        'CUDA0: "NVIDIA GeForce RTX 5090" [GPU]',
+        'CPU0: "Intel(R) Core(TM) i5-14600KF" [CPU]',
+    ]
+    assert info.extra["backend"] == "CUDA"
+
+
+class _FakeResponse:
+    def __init__(self, assets: list[dict]) -> None:
+        self.status_code = 200
+        self.text = ""
+        self._assets = assets
+
+    def json(self):
+        return [{"tag_name": "v0.9.9", "assets": self._assets}]
+
+
+class _FakeClient:
+    def __init__(self, assets: list[dict]) -> None:
+        self._assets = assets
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def get(self, *_args, **_kwargs):
+        return _FakeResponse(self._assets)
+
+
+def _audio_assets(*, with_cudart: bool) -> list[dict]:
+    assets = [
+        {
+            "name": "audio-v0.9.9-bin-windows-x64-cuda13.3.zip",
+            "browser_download_url": "https://example.invalid/cuda13.3.zip",
+            "digest": "sha256:aaa",
+        },
+        {
+            "name": "audio-v0.9.9-bin-windows-x64-cpu.zip",
+            "browser_download_url": "https://example.invalid/cpu.zip",
+            "digest": "sha256:bbb",
+        },
+    ]
+    if with_cudart:
+        assets.append(
+            {
+                "name": "audio-v0.9.9-cudart-windows-x64-cuda13.3.zip",
+                "browser_download_url": "https://example.invalid/cudart13.3.zip",
+                "digest": "sha256:ccc",
+            }
+        )
+    return assets
+
+
+def test_audio_release_keeps_same_major_cuda_with_cudart(tmp_path: Path) -> None:
+    manager = deps.DependencyManager(
+        _settings(tmp_path),
+        client_factory=lambda: _FakeClient(_audio_assets(with_cudart=True)),
+        hardware_provider=lambda: {"gpu": {"present": True}, "driverCudaCeiling": "13.1"},
+    )
+    release = manager._latest_audio_release()
+    assert release["variant"] == "cuda13.3"
+    assert release["cudart"]["name"].endswith("cudart-windows-x64-cuda13.3.zip")
+
+
+def test_audio_release_falls_back_to_cpu_without_cudart(tmp_path: Path) -> None:
+    manager = deps.DependencyManager(
+        _settings(tmp_path),
+        client_factory=lambda: _FakeClient(_audio_assets(with_cudart=False)),
+        hardware_provider=lambda: {"gpu": {"present": True}, "driverCudaCeiling": "13.1"},
+    )
+    release = manager._latest_audio_release()
+    assert release["variant"] == "cpu"
+    assert release["cudart"] is None

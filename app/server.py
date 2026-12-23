@@ -42,6 +42,8 @@ from .auth import (
     is_loopback_request,
     resolve_access_secret,
 )
+from .audio import models_public
+from .audiorunner import AUDIO_JOB_FILES, ASR_KIND, CLONE_KIND, AudioRunner
 from .batchplan import BatchPlanError, batch_title, expand_matrix
 from .command import (
     MAX_SHOT_PROMPT,
@@ -168,6 +170,26 @@ class InstallPayload(BaseModel):
 class DepInstallPayload(BaseModel):
     name: str
     force: bool = False
+
+
+class AudioAsrPayload(BaseModel):
+    sourcePath: str = ""
+    language: str = "auto"
+    outputFormat: str = "text"
+    title: str = ""
+
+
+class AudioClonePayload(BaseModel):
+    referencePath: str = ""
+    text: str = ""
+    language: str = "auto"
+    title: str = ""
+    seed: int | None = None
+
+
+class AudioSavePayload(BaseModel):
+    name: str = ""
+    path: str = ""
 
 
 class CredentialsPayload(BaseModel):
@@ -906,9 +928,11 @@ class AppContext:
             # A provider, not a snapshot: the settings toggle applies immediately.
             sidecar=settings.sidecar_enabled,
         )
+        self.gpu_lock = threading.Lock()
         self.runner = JobRunner(
             store=self.jobs,
             bus=bus,
+            gpu_lock=self.gpu_lock,
             engine_provider=self._engine_target,
             env_provider=settings.env_for_engine,
             output_dir_provider=settings.output_dir,
@@ -920,6 +944,16 @@ class AppContext:
             taskbar=taskbar.TaskbarProgress(),
             before_render_provider=self._before_render,
             preview_enabled_provider=settings.sampling_preview_enabled,
+        )
+        self.audio = AudioRunner(
+            store=self.jobs,
+            bus=bus,
+            deps=self.deps,
+            settings=settings,
+            ffmpeg_provider=lambda: _ffmpeg_for_thumbs(self),
+            ffprobe_provider=lambda: _ffprobe_for_ctx(self),
+            gpu_lock=self.gpu_lock,
+            before_start=self._before_render,
         )
         self.prompts.render_busy = self._render_busy
         self.mv = MvStore(
@@ -1092,13 +1126,24 @@ class AppContext:
         return {"exePath": exe, "version": str(active.get("version") or "")}
 
     def _render_busy(self) -> bool:
-        """Whether a render is running or queued; local LLM must stay unloaded."""
-        return bool(self.runner.active_job_id()) or self.jobs.count_queued() > 0
+        """Whether a render/audio job is running or queued; local LLM stays unloaded."""
+        return (
+            bool(self.runner.active_job_id())
+            or bool(self.audio.active_job_id())
+            or self.jobs.count_queued() > 0
+        )
 
     def _before_render(self) -> None:
         """Release the local prompt model before tela starts on the same GPU."""
         self.prompts.cancel_active("渲染任务开始")
         self.llm.stop_for_render()
+
+    def is_audio_job(self, job_id: str) -> bool:
+        try:
+            spec = self.jobs.get(job_id).get("spec") or {}
+        except JobError:
+            return False
+        return str(spec.get("kind") or "") in {ASR_KIND, CLONE_KIND}
 
     def _job_validation_context(self) -> ValidationContext:
         return ValidationContext(
@@ -1449,6 +1494,7 @@ def create_app(ctx: AppContext) -> FastAPI:
     @app.on_event("shutdown")
     async def _stop_runner() -> None:
         await run_in_threadpool(lambda: ctx.runner.shutdown(timeout=10.0))
+        await run_in_threadpool(lambda: ctx.audio.shutdown(timeout=10.0))
         # The service process holds VRAM and a port; never leave it orphaned.
         await run_in_threadpool(ctx.serve.shutdown)
         # Model downloads keep their .part files on disk, so stopping the
@@ -2085,7 +2131,7 @@ def create_app(ctx: AppContext) -> FastAPI:
     @app.post("/api/deps/install")
     async def deps_install(payload: DepInstallPayload) -> dict[str, Any]:
         name = (payload.name or "").strip().lower()
-        if name not in {"llama", "ffmpeg"}:
+        if name not in {"llama", "ffmpeg", "audio"}:
             raise DependencyError("DEP_NOT_FOUND", f"未知依赖：{payload.name}", "")
         ctx.depservice.guard_idle()
         current = await run_in_threadpool(lambda: ctx.deps.resolve(name, refresh=True))
@@ -2105,7 +2151,7 @@ def create_app(ctx: AppContext) -> FastAPI:
     @app.delete("/api/deps/{name}")
     async def deps_remove(name: str) -> dict[str, Any]:
         key = (name or "").strip().lower()
-        if key not in {"llama", "ffmpeg"}:
+        if key not in {"llama", "ffmpeg", "audio"}:
             raise DependencyError("DEP_NOT_FOUND", f"未知依赖：{name}", "")
         ctx.depservice.guard_idle()
         await run_in_threadpool(ctx.deps.uninstall, key)
@@ -2113,6 +2159,103 @@ def create_app(ctx: AppContext) -> FastAPI:
             "deps": await run_in_threadpool(ctx.deps.public),
             "install": ctx.depservice.snapshot(),
         }
+
+    # ------------------------------------------------------------------
+    # audio.cpp: speech recognition and voice cloning
+    # ------------------------------------------------------------------
+    @app.get("/api/audio/status")
+    async def audio_status() -> dict[str, Any]:
+        # Cached and shallow on purpose: this endpoint is polled by both audio
+        # pages, and a deep probe starts the CUDA runtime.  install/uninstall
+        # and settings saves clear the cache; the dependency panel can still
+        # ask for ``deep=1`` when the user opens it.
+        dep = await run_in_threadpool(lambda: ctx.deps.resolve("audio"))
+        models = await run_in_threadpool(lambda: models_public(ctx.settings.models_dir()))
+        return {
+            "dependency": dep.as_dict(),
+            "models": models,
+            "renderBusy": ctx._render_busy(),
+            "serveRunning": ctx.serve.is_running(),
+        }
+
+    @app.post("/api/audio/asr")
+    async def audio_asr(payload: AudioAsrPayload) -> dict[str, Any]:
+        if ctx.serve.is_running():
+            raise JobError("tela serve 正在运行，请先在「服务」页停止后再使用音频功能", "AUDIO_SERVE_BUSY")
+        job = await run_in_threadpool(
+            lambda: ctx.audio.submit_asr(
+                payload.sourcePath,
+                language=payload.language,
+                output_format=payload.outputFormat,
+                title=payload.title,
+            )
+        )
+        return {"job": job}
+
+    @app.post("/api/audio/clone")
+    async def audio_clone(payload: AudioClonePayload) -> dict[str, Any]:
+        if ctx.serve.is_running():
+            raise JobError("tela serve 正在运行，请先在「服务」页停止后再使用音频功能", "AUDIO_SERVE_BUSY")
+        job = await run_in_threadpool(
+            lambda: ctx.audio.submit_clone(
+                payload.referencePath,
+                payload.text,
+                language=payload.language,
+                title=payload.title,
+                seed=payload.seed,
+            )
+        )
+        return {"job": job}
+
+    @app.get("/api/audio/jobs/{job_id}/files/{name}")
+    async def audio_file(job_id: str, name: str, request: Request):
+        job = await run_in_threadpool(ctx.jobs.get, job_id)
+        spec = job.get("spec") or {}
+        if str(spec.get("kind") or "") not in {ASR_KIND, CLONE_KIND}:
+            raise HTTPException(status_code=404, detail="不是音频任务")
+        if name not in AUDIO_JOB_FILES:
+            raise HTTPException(status_code=404, detail="文件不存在")
+        target = Path(str(job.get("outputPath") or "")).parent / name
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="文件尚未生成")
+        if target.suffix.lower() == ".json":
+            return JSONResponse(content=json.loads(target.read_text(encoding="utf-8-sig")))
+        return _range_response(request, target)
+
+    @app.post("/api/audio/jobs/{job_id}/save")
+    async def audio_save(job_id: str, payload: AudioSavePayload) -> dict[str, Any]:
+        """Copy one audio product to a user-chosen path.
+
+        WebView2 does not surface ``<a download>`` clicks reliably, so the UI
+        opens the native save dialog and asks the backend to write the file,
+        mirroring the storyboard JSON export path.
+        """
+        job = await run_in_threadpool(ctx.jobs.get, job_id)
+        spec = job.get("spec") or {}
+        if str(spec.get("kind") or "") not in {ASR_KIND, CLONE_KIND}:
+            raise HTTPException(status_code=404, detail="不是音频任务")
+        name = str(payload.name or "").strip()
+        if name not in AUDIO_JOB_FILES:
+            raise HTTPException(status_code=404, detail="文件不存在")
+        source = Path(str(job.get("outputPath") or "")).parent / name
+        if not source.is_file():
+            raise HTTPException(status_code=404, detail="文件尚未生成")
+        raw_path = str(payload.path or "").strip()
+        if not raw_path:
+            raise HTTPException(status_code=400, detail="缺少保存路径")
+        target = Path(os.path.expandvars(os.path.expanduser(raw_path)))
+        if target.is_dir():
+            raise HTTPException(status_code=400, detail="保存路径必须是一个文件")
+        if not target.suffix:
+            target = target.with_suffix(source.suffix)
+        if not target.parent.is_dir():
+            raise HTTPException(status_code=400, detail=f"目标目录不存在：{target.parent}")
+        try:
+            if target.resolve() != source.resolve():
+                shutil.copy2(source, target)
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"无法保存文件：{exc}") from exc
+        return {"ok": True, "path": str(target), "sizeBytes": target.stat().st_size}
 
     # ------------------------------------------------------------------
     # prompt assistant
@@ -3406,12 +3549,15 @@ def create_app(ctx: AppContext) -> FastAPI:
         skipped: list[dict[str, Any]] = []
         for index, entry in enumerate(planned, start=1):
             name = entry["title"] or f"导入 · #{index}"
+
+            def submit_entry(entry: dict[str, Any] = entry, name: str = name) -> dict[str, Any]:
+                spec = entry["spec"]
+                if str(spec.get("kind") or "") in {ASR_KIND, CLONE_KIND}:
+                    return ctx.audio.submit_spec(spec, title=name)
+                return ctx.runner.submit(spec, title=name, extra_args=None, failure_policy=policy)
+
             try:
-                job = await run_in_threadpool(
-                    lambda entry=entry, name=name: ctx.runner.submit(
-                        entry["spec"], title=name, extra_args=None, failure_policy=policy
-                    )
-                )
+                job = await run_in_threadpool(submit_entry)
             except JobError as exc:
                 # One bad spec must not throw away the rest of the file.
                 skipped.append({"index": index, "title": name, "code": exc.code, "message": exc.message})
@@ -3469,12 +3615,18 @@ def create_app(ctx: AppContext) -> FastAPI:
 
     @app.post("/api/jobs/{job_id}/cancel")
     async def jobs_cancel(job_id: str) -> dict[str, Any]:
-        running = await run_in_threadpool(ctx.runner.cancel, job_id)
+        if await run_in_threadpool(ctx.is_audio_job, job_id):
+            running = await run_in_threadpool(ctx.audio.cancel, job_id)
+        else:
+            running = await run_in_threadpool(ctx.runner.cancel, job_id)
         return {"job": running}
 
     @app.post("/api/jobs/{job_id}/retry")
     async def jobs_retry(job_id: str) -> dict[str, Any]:
-        job = await run_in_threadpool(ctx.runner.retry, job_id)
+        if await run_in_threadpool(ctx.is_audio_job, job_id):
+            job = await run_in_threadpool(ctx.audio.retry, job_id)
+        else:
+            job = await run_in_threadpool(ctx.runner.retry, job_id)
         return {"job": job}
 
     @app.post("/api/jobs/{job_id}/reveal")
@@ -3649,9 +3801,12 @@ def create_app(ctx: AppContext) -> FastAPI:
             raise HTTPException(status_code=400, detail="settings 必须是对象")
         _guard_llm_model_switch(ctx, patch)
         data = await run_in_threadpool(ctx.settings.update, patch)
-        # The model root may have just changed; doctor's verdict describes the
-        # old one. Drop every root-dependent cache so the next read is honest.
+        # The model root or a tool path may have just changed; doctor's verdict
+        # describes the old one. Drop every root-dependent cache so the next
+        # read is honest (this also makes a newly pinned audio.cpp path appear
+        # without restarting).
         ctx.doctor.invalidate()
+        ctx.deps.invalidate()
         ctx.models.scan(refresh=True)
         return {"settings": data, "resolved": ctx.settings.public()["resolved"], "env": ctx.settings.env_for_engine()}
 

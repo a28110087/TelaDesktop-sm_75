@@ -1,5 +1,7 @@
 import clsx from "clsx";
 import {
+  AudioLines,
+  AudioWaveform,
   Bookmark,
   Boxes,
   ChevronDown,
@@ -10,6 +12,7 @@ import {
   Images,
   LayoutDashboard,
   ListVideo,
+  Mic,
   Server,
   Settings,
   Sparkles,
@@ -19,7 +22,14 @@ import {
 import { useState, type ReactNode } from "react";
 import type { Bootstrap } from "../lib/types";
 import type { Route } from "../lib/router";
-import { MINIMAL_HASH, MV_HASH, WORKBENCH_HASH, settingsHash } from "../lib/router";
+import {
+  AUDIO_ASR_HASH,
+  AUDIO_CLONE_HASH,
+  MINIMAL_HASH,
+  MV_HASH,
+  WORKBENCH_HASH,
+  settingsHash,
+} from "../lib/router";
 import { gb } from "../lib/format";
 import { useUiStore } from "../stores/ui";
 import { BrandMark } from "./Logo";
@@ -40,6 +50,12 @@ const generateChildren: NavEntry[] = [
   { key: "minimal", label: "极简生成", icon: <WandSparkles size={15} />, href: MINIMAL_HASH, sub: true },
   { key: "generate", label: "工作台", icon: <Sparkles size={15} />, href: WORKBENCH_HASH, sub: true },
   { key: "mv", label: "MV 制作", icon: <Film size={15} />, href: MV_HASH, sub: true },
+];
+
+/** Second-level pages under the non-clickable 音频 group. */
+const audioChildren: NavEntry[] = [
+  { key: "audio-asr", label: "语音识别", icon: <Mic size={15} />, href: AUDIO_ASR_HASH, sub: true },
+  { key: "audio-clone", label: "音色克隆", icon: <AudioWaveform size={15} />, href: AUDIO_CLONE_HASH, sub: true },
 ];
 
 const workspaceNav: NavEntry[] = [
@@ -67,9 +83,11 @@ export function Sidebar({
   const collapsed = useUiStore((state) => state.sidebarCollapsed);
   const toggle = useUiStore((state) => state.toggleSidebar);
   const [generateOpen, setGenerateOpen] = useState(true);
+  const [audioOpen, setAudioOpen] = useState(true);
   const engine = bootstrap.engine.active;
   const readiness = bootstrap.hardware.readiness;
   const generateActive = route.name === "generate" || route.name === "minimal" || route.name === "mv";
+  const audioActive = route.name === "audio-asr" || route.name === "audio-clone";
 
   const renderItem = (item: NavEntry) => {
     // Workspace entries are either their own route name (generate / queue /
@@ -155,12 +173,12 @@ export function Sidebar({
                 else setGenerateOpen((value) => !value);
               }}
               aria-expanded={collapsed ? true : generateOpen}
-              aria-label="生成"
+              aria-label="视频生成"
             >
               <span className="nav-icon">
                 <Sparkles size={17} />
               </span>
-              {!collapsed && <span className="nav-label">生成</span>}
+              {!collapsed && <span className="nav-label">视频生成</span>}
               {!collapsed && (
                 <ChevronDown
                   size={14}
@@ -171,6 +189,38 @@ export function Sidebar({
             </button>
             {(generateOpen || collapsed) && (
               <div className="nav-children">{generateChildren.map(renderItem)}</div>
+            )}
+          </div>
+
+          <div className={clsx("nav-parent-group", audioActive && "is-active-group")}>
+            <button
+              type="button"
+              className={clsx(
+                "nav-item nav-parent",
+                collapsed && "is-icon-only",
+                audioActive && "is-parent-active",
+              )}
+              onClick={() => {
+                if (collapsed) toggle();
+                else setAudioOpen((value) => !value);
+              }}
+              aria-expanded={collapsed ? true : audioOpen}
+              aria-label="音频"
+            >
+              <span className="nav-icon">
+                <AudioLines size={17} />
+              </span>
+              {!collapsed && <span className="nav-label">音频</span>}
+              {!collapsed && (
+                <ChevronDown
+                  size={14}
+                  className={clsx("nav-chevron", !audioOpen && "is-closed")}
+                  aria-hidden
+                />
+              )}
+            </button>
+            {(audioOpen || collapsed) && (
+              <div className="nav-children">{audioChildren.map(renderItem)}</div>
             )}
           </div>
 

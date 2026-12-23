@@ -158,6 +158,20 @@ def ffmpeg_bin_dir() -> Path:
     return ffmpeg_tools_dir() / "bin"
 
 
+def audio_tools_dir() -> Path:
+    """Application-managed audio.cpp runtime (optional dependency)."""
+    return tools_dir() / "audio"
+
+
+def audio_work_dir() -> Path:
+    """Per-job scratch space for audio inputs/outputs.
+
+    Kept under the data root, not under the user's output tree: the final
+    ``audio/`` products are copied out only after a job succeeds.
+    """
+    return data_root() / "audio" / "work"
+
+
 def tools_downloads_dir() -> Path:
     return downloads_dir() / "tools"
 
@@ -261,6 +275,8 @@ def ensure_runtime_dirs() -> None:
         tools_dir(),
         llama_tools_dir(),
         ffmpeg_tools_dir(),
+        audio_tools_dir(),
+        audio_work_dir(),
         tools_downloads_dir(),
         mv_dir(),
     ):

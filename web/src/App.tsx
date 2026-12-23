@@ -41,6 +41,8 @@ import { StoryboardHomePage } from "./pages/StoryboardHome";
 import { StoryboardRecentPage } from "./pages/StoryboardRecent";
 import { StoryboardPage } from "./pages/Storyboard";
 import { PromptAssistantPage } from "./pages/PromptAssistant";
+import { AudioAsrPage } from "./pages/AudioAsr";
+import { AudioClonePage } from "./pages/AudioClone";
 
 export default function App() {
   const bootstrapQuery = useBootstrap();
@@ -235,6 +237,10 @@ export default function App() {
         return <GeneratePage bootstrap={bootstrap} onNavigate={navigate} />;
       case "minimal":
         return <MinimalPage bootstrap={bootstrap} onNavigate={navigate} />;
+      case "audio-asr":
+        return <AudioAsrPage onNavigate={navigate} />;
+      case "audio-clone":
+        return <AudioClonePage onNavigate={navigate} />;
       case "mv":
         return <MvPage key={route.projectId} projectId={route.projectId} onNavigate={navigate} />;
       case "queue":

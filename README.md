@@ -23,6 +23,15 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解
 [`design.md`](design.md)（架构与里程碑）· [`features.md`](features.md)（功能清单与 MVP 边界）·
 [`docs/history.md`](docs/history.md)（逐条交付与验证日志）· [`AGENTS.md`](AGENTS.md)（开发约定与不变量）
 
+## 安装必读
+
+- **Release 安装包只包含 GUI 应用本身**：不包含运行所需的依赖（如 llama.cpp、audio.cpp、FFmpeg 等），也不包含任何模型。首次使用仍需按应用引导安装依赖并准备模型文件。
+- 作者整理了一套上手资源整合包（包含上述依赖与起步模型），可前往 [夸克网盘](https://pan.quark.cn/s/1fd797694789) 获取。**声明**：虽然整合包中的资产都是开源资产，但不代表可以完全自由使用；适用范围请严格遵守对应项目的开源协议，本应用不能作为授权凭据。
+- 依赖项目原始链接：
+  - [llama.cpp](https://github.com/ggml-org/llama.cpp)
+  - [audio.cpp](https://github.com/0xShug0/audio.cpp)
+  - [FFmpeg](https://github.com/FFmpeg/FFmpeg)
+
 ## 一眼能做什么
 
 - **引擎**：发现、检查更新、断点续传下载、SHA256 校验、安全解压、`--version` 冒烟、原子落位，
@@ -38,6 +47,9 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解
   作品自动索引、缩略图缓存、一键复现与 RenderSpec 1:1 回放。
 - **专业工具页**：故事板编辑器、提示词助手（云端 / 本地 llama.cpp，含素材理解）、RefMod 构建器、
   配音（`--dub`）、局部重绘 / FaceFix，各有整页编辑器。
+- **音频**：`#/audio/asr` 语音识别（音频 / 视频抽取 → 纯文本或 SRT，Qwen3-ASR + ForcedAligner）、
+  `#/audio/clone` 音色克隆（参考音色 + 最多 1000 字 → WAV，IndexTTS2.5）；模型位于
+  `{TELA_MODELS}/audio_models/`，产物隔离在 `{TELA_OUTPUT_DIR}/audio/{asr,clone}/`。
 - **平台化**：`tela serve` 控制台、客户端自更新、三套皮肤（夜幕 / 晨曦 / 霓虹）、诊断包、
   Windows 通知与任务栏进度。
 
@@ -243,15 +255,17 @@ app/                     Python 后端
   assetvision.py         参考素材理解：图片转码、视频抽帧、音频元数据、缓存
   llm_cloud.py / llm_local.py / llm_common.py    LLM 双通道与 llama-server 生命周期
   updater.py / updateservice.py  客户端自更新检查、下载、安装编排
-  deps.py / depservice.py        llama.cpp / FFmpeg 检测与一键安装
+  deps.py / depservice.py        llama.cpp / audio.cpp / FFmpeg 检测与一键安装
+  audio.py / audiorunner.py      audio.cpp 模型解析、SRT 生成、音频任务串行执行
   hardware.py / netutil.py / nvsmi.py / pathalias.py   环境探测与兼容层
   config.py / paths.py / secrets.py / util.py          设置、数据目录、密钥、通用工具
 tests/                   pytest（不依赖真实引擎或 GPU）
 web/                     React 18 + TypeScript + Vite 前端
-  src/pages/             Overview / Generate / Queue / Library / Assets / Presets / Tools /
-                         Storyboard / RefMod / Inpaint / Dub / PromptAssistant / Serve / Settings
+  src/pages/             Overview / Generate / AudioAsr / AudioClone / Queue / Library / Assets /
+                         Presets / Tools / Storyboard / RefMod / Inpaint / Dub / PromptAssistant /
+                         Serve / Settings
   src/components/        AppShell、workbench/、queue/、library/、storyboard/、refmod/、
-                         inpaint/、prompt/、assets/、settings/
+                         inpaint/、prompt/、audio/、assets/、settings/
   src/lib/               api、queries、spec、router、useEvents、theme、mask、promptLanguage
   src/stores/            Zustand：ui / live / toasts / workbench / update
 resources/models/manifest.json   内置模型下载清单
@@ -278,6 +292,8 @@ main.py                  PyInstaller 入口（窗口版异常落盘）
 | `#/library`、`#/library/<itemId>` | 作品库 |
 | `#/assets`、`#/assets/downloads` | 模型资产（后者展开下载中心） |
 | `#/presets` | 配方库 |
+| `#/audio/asr`、`#/audio` | 音频 · 语音识别（音频 / 视频 → 纯文本或 SRT） |
+| `#/audio/clone` | 音频 · 音色克隆（参考音色 + 文本 → WAV） |
 | `#/tools` | 工具页（故事板、提示词助手、RefMod、配音、局部重绘均可用） |
 | `#/tools/storyboard` | 故事板工具入口（新建 / 最近的故事板） |
 | `#/tools/storyboard/new`、`#/tools/storyboard/recent` | 新建故事板 / 最近的故事板列表 |
@@ -420,7 +436,9 @@ AdaLN 投影成 rank-8，不增加运行时显存。选择 checkpoint 时应用�
 | ✅ | 提示词库：工作台提示词卡「提示词库」，保存片段 / 整段、标签与搜索、追加或替换插入、导入导出 JSON，内置 7 条只读模板（含「配音 · 声音层」） |
 | ✅ | 配音：`#/tools/dub` 单视频 + 提示词，只重生成音频；提示词区「AI 优化」按 `--dub` 规范改写（只写声音层、`<d>[语言]` 台词、2–3 词/秒），规范见 [`docs/usage.md`](docs/usage.md) |
 | ✅ | AI 优化输出语言：H3 / 配音 / FaceFix 均可选中 / English，设置里可保存默认值，`meta.outputLanguage` 回显 |
-| ✅ | 运行时依赖：首次向导与设置页检测 llama.cpp / FFmpeg，全局已装直接复用，未装可一键安装到应用目录 |
+| ✅ | 运行时依赖：首次向导与设置页检测 llama.cpp / audio.cpp / FFmpeg，全局已装直接复用，未装可一键安装到应用目录；audio.cpp 支持指定本地目录 / `audiocpp_cli.exe` |
+| ✅ | 音频 · 语音识别（`#/audio/asr`）：选择音频或视频（视频先经 FFmpeg 提取 16 kHz 音轨），用 audio.cpp 的 Qwen3-ASR 转写；支持纯文本与 SRT 字幕（Qwen3-ForcedAligner 词级时间轴），SRT 需显式选择语言 |
+| ✅ | 音频 · 音色克隆（`#/audio/clone`）：参考音色 + 最多 1000 字目标文本，IndexTTS2.5 分段合成并输出 WAV 到 `{TELA_OUTPUT_DIR}/audio/clone/<jobId>/` 与任务产物 |
 | ✅ | RefMod：`#/tools/refmod` 三步构建向导（参考 → 概念/保留度 → 预检），已有列表支持重命名 / 回收站 / 定位；生成页可挂载多个 RefMod（strength / copies） |
 | ✅ | RefMod 批量创建（一图一任务，最多 50）与外部 `.safetensors` 导入（校验 `refmod_meta`，同名可覆盖） |
 | ✅ | 局部重绘 / FaceFix（`#/tools/inpaint`）：图片 / 视频画布（跟随画布几何）、遮罩导入与 `invert/grow/feather`、`denoise` / `diff-diffusion`、FaceFix、原音轨保留、结果对比；规则 `V34`。**未做**：画刷绘制、逐帧视频遮罩、latent 画布 UI |
@@ -525,6 +543,7 @@ Tela Desktop 本身不打包 tela 引擎（除非构建时显式传入 `-EngineD
 | React、TypeScript、Vite、Tailwind CSS v4、Radix Primitives、TanStack Query、Zustand、lucide-react | 各自的 MIT 协议 |
 | Microsoft Edge WebView2 Runtime | Microsoft Edge WebView2 Runtime 许可条款 |
 | llama.cpp | MIT（按需下载，未内置） |
+| audio.cpp | Apache 2.0（按需下载，未内置；音频模型另行放置，未随应用分发） |
 | FFmpeg | LGPL 2.1+ 核心 / GPL 构建（按需下载，未内置） |
 | h3-prompt-writing 技能文本 | 随应用分发，来源见 `resources/skills/h3-prompt-writing/SOURCE.md` |
 

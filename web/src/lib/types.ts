@@ -236,7 +236,7 @@ export interface SettingsFile {
   schema: number;
   paths: { models: string; comfyui: string; cache: string; output: string };
   engine: { keepZip: boolean };
-  tools: { llamaPath: string; ffmpegPath: string; preferManaged: boolean };
+  tools: { llamaPath: string; ffmpegPath: string; audioPath: string; preferManaged: boolean };
   promptAssistant: {
     provider: "off" | "cloud" | "local";
     cloud: {
@@ -282,7 +282,7 @@ export type DepState = "ok" | "missing" | "broken";
 export type DepSource = "override" | "path" | "managed" | "none";
 
 export interface DepInfo {
-  key: "llama" | "ffmpeg";
+  key: "llama" | "ffmpeg" | "audio";
   label: string;
   required: boolean;
   installed: boolean;
@@ -296,6 +296,7 @@ export interface DepInfo {
   build?: number;
   compiler?: string;
   backend?: string;
+  backends?: string[];
   devices?: string[];
   ffprobePath?: string;
   ffprobeVersion?: string;
@@ -304,7 +305,7 @@ export interface DepInfo {
 
 export interface DepInstallState {
   state: "idle" | "running" | "succeeded" | "failed" | "cancelled";
-  name: "llama" | "ffmpeg" | null;
+  name: "llama" | "ffmpeg" | "audio" | null;
   phase: string | null;
   message: string;
   pct: number | null;
@@ -316,8 +317,45 @@ export interface DepInstallState {
 }
 
 export interface DepsEnvelope {
-  deps: { llama: DepInfo; ffmpeg: DepInfo };
+  deps: { llama: DepInfo; ffmpeg: DepInfo; audio: DepInfo };
   install: DepInstallState;
+}
+
+export interface AudioModelStatus {
+  key: string;
+  name: string;
+  directory: string;
+  path: string;
+  installed: boolean;
+  files: string[];
+}
+
+export interface AudioStatusEnvelope {
+  dependency: DepInfo;
+  models: {
+    root: string;
+    rootExists: boolean;
+    asr: AudioModelStatus;
+    aligner: AudioModelStatus;
+    clone: AudioModelStatus;
+  };
+  renderBusy: boolean;
+  serveRunning: boolean;
+}
+
+export interface AudioAsrRequest {
+  sourcePath: string;
+  language: string;
+  outputFormat: "text" | "srt";
+  title?: string;
+}
+
+export interface AudioCloneRequest {
+  referencePath: string;
+  text: string;
+  language: string;
+  title?: string;
+  seed?: number | null;
 }
 
 
@@ -353,7 +391,7 @@ export interface Bootstrap {
   /** TAEH3 preview decoder + transport facts for the settings card. */
   preview: PreviewInfo;
   engineInstall: InstallState;
-  deps: { llama: DepInfo; ffmpeg: DepInfo };
+  deps: { llama: DepInfo; ffmpeg: DepInfo; audio: DepInfo };
   depInstall: DepInstallState;
   settings: SettingsPublic;
   doctor: {

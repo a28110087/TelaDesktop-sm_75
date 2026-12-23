@@ -25,6 +25,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         # Explicit overrides; empty means "detect global, then managed".
         "llamaPath": "",
         "ffmpegPath": "",
+        # Optional audio.cpp runtime. May point at the package folder or at
+        # audiocpp_cli.exe; empty means detect the managed/global copy.
+        "audioPath": "",
         "preferManaged": False,
     },
     "download": {

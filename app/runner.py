@@ -146,6 +146,7 @@ class JobRunner:
         taskbar: Any | None = None,
         before_render_provider: Callable[[], None] | None = None,
         preview_enabled_provider: Callable[[], bool] | None = None,
+        gpu_lock: threading.Lock | None = None,
     ) -> None:
         self.store = store
         self.bus = bus
@@ -166,6 +167,10 @@ class JobRunner:
         # ``--preview on`` is present, but decoding it into PNG is wasted work
         # when the user has turned the feature off.
         self._preview_enabled_provider = preview_enabled_provider or (lambda: True)
+        # Shared with AudioRunner so a tela render and an audio.cpp inference
+        # never overlap on the same GPU.  A lock (not a busy flag) closes the
+        # race where both workers pass an idle check at the same moment.
+        self._gpu_lock = gpu_lock or threading.Lock()
         # Optional ``taskbar.TaskbarProgress``-shaped object (start/update/finish);
         # every call is best-effort and must never disturb the render.
         self._taskbar = taskbar
@@ -639,7 +644,8 @@ class JobRunner:
             if job_id is None:
                 return
             try:
-                self._run_one(job_id)
+                with self._gpu_lock:
+                    self._run_one(job_id)
             except Exception:  # pragma: no cover - defensive
                 log.exception("job %s crashed the worker", job_id)
                 self._taskbar_error = True

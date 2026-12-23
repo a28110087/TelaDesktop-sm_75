@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  AudioLines,
   Film,
   FolderOpen,
   HardDriveDownload,
@@ -26,9 +27,10 @@ import {
   Tooltip,
 } from "../ui";
 
-const DEP_LABEL: Record<"llama" | "ffmpeg", string> = {
+const DEP_LABEL: Record<"llama" | "ffmpeg" | "audio", string> = {
   llama: "llama.cpp",
   ffmpeg: "FFmpeg",
+  audio: "audio.cpp",
 };
 
 function toneFor(info: DepInfo): "success" | "warn" | "danger" {
@@ -66,7 +68,7 @@ export function DependencySettings({ bootstrap }: { bootstrap: Bootstrap }) {
   });
 
   const install = useMutation({
-    mutationFn: ({ name, force }: { name: "llama" | "ffmpeg"; force: boolean }) =>
+    mutationFn: ({ name, force }: { name: "llama" | "ffmpeg" | "audio"; force: boolean }) =>
       api.installDep(name, force),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["deps"] });
@@ -82,7 +84,7 @@ export function DependencySettings({ bootstrap }: { bootstrap: Bootstrap }) {
   });
 
   const remove = useMutation({
-    mutationFn: (name: "llama" | "ffmpeg") => api.removeDep(name),
+    mutationFn: (name: "llama" | "ffmpeg" | "audio") => api.removeDep(name),
     onSuccess: () => {
       toast.success("已卸载应用安装的依赖");
       void queryClient.invalidateQueries({ queryKey: ["deps"] });
@@ -95,7 +97,7 @@ export function DependencySettings({ bootstrap }: { bootstrap: Bootstrap }) {
   return (
     <div className="settings-section">
       <InlineAlert tone="info" title="依赖会安装到应用目录">
-        llama.cpp 与 FFmpeg 是可选安装：已全局安装时直接复用，不重复下载；未安装时可一键安装到
+        llama.cpp、audio.cpp 与 FFmpeg 是可选安装：已全局安装时直接复用，不重复下载；未安装时可一键安装到
         <code className="mono"> tools\</code>，不需要改系统 PATH。FFmpeg 是渲染必需项，llama.cpp
         只用于本地提示词助手。
       </InlineAlert>
@@ -107,7 +109,7 @@ export function DependencySettings({ bootstrap }: { bootstrap: Bootstrap }) {
       )}
 
       <div className="dep-grid">
-        {(["llama", "ffmpeg"] as const).map((key) => {
+        {(["llama", "audio", "ffmpeg"] as const).map((key) => {
           const info = data?.deps[key];
           if (!info) return null;
           const busy = data?.install.busy && data?.install.name === key;
@@ -116,9 +118,21 @@ export function DependencySettings({ bootstrap }: { bootstrap: Bootstrap }) {
               <CardHeader
                 title={DEP_LABEL[key]}
                 subtitle={
-                  key === "ffmpeg" ? "渲染与素材探测必需" : "本地提示词助手（可选）"
+                  key === "ffmpeg"
+                    ? "渲染与素材探测必需"
+                    : key === "audio"
+                      ? "语音识别与音色克隆（可选）"
+                      : "本地提示词助手（可选）"
                 }
-                icon={key === "llama" ? <ServerCog size={18} /> : <Film size={18} />}
+                icon={
+                  key === "llama" ? (
+                    <ServerCog size={18} />
+                  ) : key === "audio" ? (
+                    <AudioLines size={18} />
+                  ) : (
+                    <Film size={18} />
+                  )
+                }
                 actions={
                   <div className="row gap-2">
                     <Badge tone={toneFor(info)}>{labelFor(info)}</Badge>
@@ -142,7 +156,7 @@ export function DependencySettings({ bootstrap }: { bootstrap: Bootstrap }) {
                   <KeyValue label="路径" mono>
                     <span title={info.path}>{info.path || "—"}</span>
                   </KeyValue>
-                  {key === "llama" && info.devices && info.devices.length > 0 && (
+                  {key !== "ffmpeg" && info.devices && info.devices.length > 0 && (
                     <KeyValue label="设备" mono>
                       {info.devices.join(" · ")}
                     </KeyValue>
@@ -245,21 +259,42 @@ export function DependencySettings({ bootstrap }: { bootstrap: Bootstrap }) {
                   </summary>
                   <PathPicker
                     value={
-                      key === "llama" ? settings.tools.llamaPath : settings.tools.ffmpegPath
+                      key === "llama"
+                        ? settings.tools.llamaPath
+                        : key === "audio"
+                          ? settings.tools.audioPath
+                          : settings.tools.ffmpegPath
                     }
                     onChange={(value) =>
                       savePath.mutate({
-                        tools: key === "llama" ? { llamaPath: value } : { ffmpegPath: value },
+                        tools:
+                          key === "llama"
+                            ? { llamaPath: value }
+                            : key === "audio"
+                              ? { audioPath: value }
+                              : { ffmpegPath: value },
                       })
                     }
                     kind="file"
-                    title={key === "llama" ? "选择 llama-server.exe" : "选择 ffmpeg.exe"}
+                    title={
+                      key === "llama"
+                        ? "选择 llama-server.exe"
+                        : key === "audio"
+                          ? "选择 audiocpp_cli.exe（也可直接填写解压后的 audio.cpp 目录）"
+                          : "选择 ffmpeg.exe"
+                    }
                     filters={
                       key === "llama"
                         ? [{ label: "llama-server", pattern: "llama-server.exe" }]
-                        : [{ label: "ffmpeg", pattern: "ffmpeg.exe" }]
+                        : key === "audio"
+                          ? [{ label: "audio.cpp", pattern: "audiocpp_cli.exe" }]
+                          : [{ label: "ffmpeg", pattern: "ffmpeg.exe" }]
                     }
-                    hint="手动指定后不会回退到全局或应用安装版本。"
+                    hint={
+                      key === "audio"
+                        ? "选择 audiocpp_cli.exe，或直接填写解压后的 audio.cpp 目录；指定后不回退到全局或应用安装版本。"
+                        : "手动指定后不会回退到全局或应用安装版本。"
+                    }
                   />
                 </details>
               </CardBody>

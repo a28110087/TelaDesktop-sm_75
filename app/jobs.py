@@ -184,8 +184,9 @@ class JobStore:
         argv: list[str],
         display: str,
         output_path: str | None = None,
+        job_id: str | None = None,
     ) -> dict[str, Any]:
-        job_id = new_job_id()
+        job_id = _sanitize_id(job_id) if job_id else new_job_id()
         root = self.root / job_id
         assets = root / "assets"
         assets.mkdir(parents=True, exist_ok=True)
@@ -193,7 +194,7 @@ class JobStore:
         # A storyboard render passes ``--shots`` and tela rejects it combined with
         # ``--prompt``; a RefMod build has no prompt at all. Writing the file
         # anyway would leave a stale prompt.txt next to the job's inputs.
-        if str(spec.get("mode") or "") not in {"storyboard", "refmod"}:
+        if str(spec.get("mode") or "") not in {"storyboard", "refmod", "audio-asr", "audio-clone"}:
             prompt = str((spec.get("prompt") or {}).get("text") or "")
             (assets / "prompt.txt").write_text(prompt, encoding="utf-8")
             negative = str((spec.get("prompt") or {}).get("negative") or "").strip()
@@ -385,6 +386,14 @@ class JobStore:
             },
         )
         return self._public(snapshot, include_spec=True)
+
+    def set_pid(self, job_id: str, pid: int | None) -> None:
+        """Attach a process id without resetting ``startedAt``.
+
+        Audio jobs enter ``running`` while FFmpeg extracts the source; the
+        audio.cpp process is spawned later, so its pid is recorded separately.
+        """
+        self._patch(job_id, {"pid": pid}, columns={"pid": pid})
 
     def set_progress(
         self,

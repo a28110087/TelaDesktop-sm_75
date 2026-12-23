@@ -466,19 +466,45 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
 - **不支持的模式**：静图、局部重绘、RefMod、量化没有 H3 视频提示词；长视频分窗
   与故事板逐镜的批量生成后置，当前可在工具页按单条提示词生成后手动拆分/粘贴。
 
-## 依赖安装（llama.cpp / FFmpeg）
+## 依赖安装（llama.cpp / audio.cpp / FFmpeg）
 
 首次启动向导新增「依赖」步骤，设置页也有「依赖」分区：
 
 - **检测顺序**：手动指定 > 全局 `PATH` > 应用安装（`tools/`）> 常见位置。
   全局已安装时只展示版本、路径与 CUDA 设备，不重复下载。
-- **一键安装**：llama.cpp 从 GitHub release 下载 Windows CUDA 构建（按驱动
-  选择 CUDA 版本，必要时附带 cudart）；FFmpeg 从 gyan.dev / BtbN 下载。
-  安装到 `<数据目录>/tools/`，不需要管理员权限。
+- **一键安装**：llama.cpp 与 audio.cpp 从各自 GitHub release 下载 Windows CUDA
+  构建（按驱动选择 CUDA 版本，并下载对应的 cudart）；FFmpeg 从 gyan.dev / BtbN
+  下载。audio.cpp 也可在设置里直接指定已有的解压目录或 `audiocpp_cli.exe`（例如
+  `F:\Workspace\audio-v0.9.9-bin-windows-x64-cuda13.3`）。安装到
+  `<数据目录>/tools/`，不需要管理员权限。
 - **PATH**：托管 FFmpeg 会自动前置到应用与 tela 子进程的 `PATH`，不需要改系统
   环境变量或重启。
 - **卸载**：只允许卸载应用安装的版本；全局安装请自行管理。卸载应用时
   `tools/` 随应用删除，`config / jobs / library / logs` 按卸载选项保留。
+
+## 音频（语音识别 / 音色克隆）
+
+侧边栏「音频」分组下有两个二级页面，入口位于「视频生成」之后：
+
+- **语音识别**（`#/audio/asr`）：选择音频，或选择视频由 FFmpeg 自动提取音轨，然后用
+  audio.cpp 的 Qwen3-ASR 转写。输出可选纯文本或 SRT 字幕；SRT 需要额外的
+  Qwen3-ForcedAligner 模型，且必须明确指定一个对齐器支持的语言（不能用自动检测）。
+  没有对齐器时不会生成伪造的时间轴。
+- **音色克隆**（`#/audio/clone`）：上传参考音色（建议 5–15 秒、单人、无背景音乐），
+  填写最多 1000 字的目标文本，用 IndexTTS2.5 合成参考音色的朗读，输出 WAV。
+  长文本由 audio.cpp 分段合成并合并，过程中可在队列里取消。
+- **模型目录**：固定为 `{TELA_MODELS}/audio_models/`，逐个目录放置：
+  `Qwen3-ASR-1.7B-GGUF/`、`Qwen3-ForcedAligner-0.6B-GGUF/`（可选）、
+  `IndexTTS2.5-GGUF/`。页面上的「运行环境」卡片会逐项显示缺失的目录与路径。
+- **依赖**：audio.cpp 与 FFmpeg 都是必需项（FFmpeg 负责提取 / 规范化音频）。
+  audio.cpp 可在设置 → 依赖中一键安装或指定本地目录；未安装时识别 / 克隆按钮不可用。
+- **产物**：`{TELA_OUTPUT_DIR}/audio/asr/<jobId>/`（`transcript.txt` / `transcript.srt`、
+  `source.wav`、`meta.json`）与 `{TELA_OUTPUT_DIR}/audio/clone/<jobId>/`（`output.wav`、
+  `reference.wav`、`meta.json`）。任务与 tela 渲染共用串行队列和 GPU 互斥；音频任务
+  不产生采样预览，在队列详情里查看日志与产物。
+- **限制**：首版不内置音频模型下载中心，模型需要自行放入 `audio_models`；IndexTTS2.5
+  权重受 bilibili Model Use License 约束，商用前请查看上游许可。时间戳模式在缺少
+  bundled Silero VAD 时使用固定分窗（15 秒），精度可能低于 VAD 分窗。
 
 ## 本地服务（tela serve）
 

@@ -30,6 +30,8 @@ def _fake_run(argv, **_kwargs):
         return 0, "ffmpeg version 8.0.1-full_build\n"
     if name == "ffprobe.exe":
         return 0, "ffprobe version 8.0.1-full_build\n"
+    if name == "audiocpp_cli.exe":
+        return 0, "audio.cpp 0.9.9\ngit: 488cdc6f\nbackends: cpu,cuda\n"
     return 127, "not found"
 
 
@@ -39,6 +41,7 @@ def api(tmp_path: Path, monkeypatch, fake_probe):
     monkeypatch.setattr(server_module, "collect_hardware", lambda *_a, **_k: {})
     monkeypatch.setattr(deps_module, "_common_llama_paths", lambda: [])
     monkeypatch.setattr(deps_module, "_common_ffmpeg_paths", lambda: [])
+    monkeypatch.setattr(deps_module, "_common_audio_paths", lambda: [])
     monkeypatch.setattr(paths, "llama_tools_dir", lambda: tmp_path / "tools" / "llama")
     monkeypatch.setattr(paths, "ffmpeg_tools_dir", lambda: tmp_path / "tools" / "ffmpeg")
     monkeypatch.setattr(paths, "ffmpeg_bin_dir", lambda: tmp_path / "tools" / "ffmpeg" / "bin")
@@ -77,6 +80,8 @@ def test_deps_shape(api) -> None:
     assert set(body) == {"deps", "install"}
     assert body["deps"]["llama"]["state"] == "missing"
     assert body["deps"]["ffmpeg"]["required"] is True
+    assert body["deps"]["audio"]["state"] == "missing"
+    assert body["deps"]["audio"]["required"] is False
     assert body["install"]["busy"] is False
 
 
@@ -117,3 +122,79 @@ def test_bootstrap_includes_dependency_snapshot(api) -> None:
     assert "deps" in body
     assert "depInstall" in body
     assert "llama" in body["deps"]
+    assert "audio" in body["deps"]
+
+
+def test_audio_override_directory_is_detected_after_settings_save(api) -> None:
+    client, _ctx, tmp_path = api
+    package = tmp_path / "audio-v0.9.9-bin-windows-x64-cuda13.3"
+    package.mkdir()
+    (package / "audiocpp_cli.exe").write_text("fake", encoding="utf-8")
+
+    saved = client.put("/api/settings", json={"patch": {"tools": {"audioPath": str(package)}}})
+    assert saved.status_code == 200
+    body = client.get("/api/deps").json()
+    audio = body["deps"]["audio"]
+    assert audio["state"] == "ok"
+    assert audio["source"] == "override"
+    assert audio["version"] == "0.9.9"
+    assert audio["required"] is False
+
+
+def test_audio_save_copies_result_to_chosen_path(api) -> None:
+    client, ctx, tmp_path = api
+    job_dir = tmp_path / "out" / "audio" / "clone" / "save-test"
+    job_dir.mkdir(parents=True)
+    (job_dir / "output.wav").write_bytes(b"RIFFfake")
+    job = ctx.jobs.create(
+        {
+            "kind": "audio-clone",
+            "mode": "audio-clone",
+            "referencePath": "ref.wav",
+            "text": "hello",
+            "language": "auto",
+            "model": "IndexTTS2.5-GGUF",
+            "backend": "cpu",
+        },
+        title="音色克隆",
+        argv=[],
+        display="",
+        output_path=str(job_dir / "output.wav"),
+        job_id="audio-save-test",
+    )
+    chosen = tmp_path / "chosen" / "take"
+    chosen.parent.mkdir()
+    response = client.post(
+        f"/api/audio/jobs/{job['id']}/save",
+        json={"name": "output.wav", "path": str(chosen)},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert body["path"] == str(chosen.with_suffix(".wav"))
+    assert chosen.with_suffix(".wav").read_bytes() == b"RIFFfake"
+
+
+def test_audio_save_rejects_unknown_file(api) -> None:
+    client, _ctx, _tmp = api
+    response = client.post(
+        "/api/audio/jobs/does-not-exist/save",
+        json={"name": "output.wav", "path": "somewhere.wav"},
+    )
+    assert response.status_code == 404
+
+
+def test_audio_status_reports_dependency_and_models(api) -> None:
+    client, _ctx, _tmp = api
+    body = client.get("/api/audio/status").json()
+    assert body["dependency"]["key"] == "audio"
+    assert body["models"]["root"].endswith("audio_models")
+    assert body["models"]["asr"]["installed"] is False
+    assert "renderBusy" in body
+
+
+def test_audio_asr_with_missing_source_is_rejected(api) -> None:
+    client, _ctx, _tmp = api
+    response = client.post("/api/audio/asr", json={"sourcePath": "missing.wav"})
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "AUDIO_SOURCE_MISSING"

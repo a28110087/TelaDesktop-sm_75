@@ -52,6 +52,16 @@ export function useDeps(enabled = true) {
  * ``tela serve`` state. The manager publishes ``serve.state`` over SSE, so this
  * poll is only a safety net (and what keeps the uptime counter moving).
  */
+export function useAudioStatus(enabled = true) {
+  return useQuery({
+    queryKey: ["audio-status"],
+    queryFn: api.audioStatus,
+    staleTime: 5_000,
+    enabled,
+    refetchInterval: (query) => (query.state.data?.renderBusy ? 3_000 : 15_000),
+  });
+}
+
 export function useServe(enabled = true) {
   return useQuery({
     queryKey: ["serve"],
