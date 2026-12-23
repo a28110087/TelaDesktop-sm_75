@@ -1899,7 +1899,7 @@ CREATE VIRTUAL TABLE artifacts_fts USING fts5(
 ### 8.4 发布与版本
 
 - 应用版本遵循 SemVer；引擎版本独立记录。
-- 发布产物：`TelaDesktop-Setup-<ver>.exe`（并同步一份到 `F:\TelaStudio-发布`）、`dist\TelaDesktop\`（免安装目录版）。
+- 发布产物：`TelaDesktop-Setup-<ver>.exe`（并同步一份到 `F:\TelaStudio-发布`）；`dist\TelaDesktop\` 仅作 NSIS 的输入目录，构建完成后移除，需要免安装目录时用 `build.ps1 -NoInstaller` / `-KeepApp`。
   **未实现**：便携 zip、`SHA256SUMS.txt`。
 - Release notes 包含：应用变更、内置引擎版本、已知问题、升级注意事项（是否需要重下模型）。
 - 自动更新（GUI 自身）为 P2，**未实现**；当前也不会提示"有新版本"。

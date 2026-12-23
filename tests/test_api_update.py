@@ -132,7 +132,7 @@ def test_download_then_install(update_env) -> None:
         "exe": str(tmp_path / "TelaDesktop.exe"),
         "log": str(tmp_path / "apply.log"),
     }
-    ctx.updater.launch_apply = lambda script: launched.append(str(script))  # type: ignore[method-assign]
+    ctx.updater.launch_apply = lambda script, **_kwargs: launched.append(str(script))  # type: ignore[method-assign]
     ctx.exit_callback = lambda: None
 
     response = client.post("/api/app/update/install")

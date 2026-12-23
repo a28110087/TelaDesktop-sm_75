@@ -181,7 +181,8 @@ pnpm build
 ```powershell
 .\build.ps1                                  # 前端 + 应用 + NSIS 安装包
 .\build.ps1 -SkipWeb                         # 复用 web\dist
-.\build.ps1 -SkipApp                         # 复用 dist\TelaDesktop，只重打安装包
+.\build.ps1 -SkipApp                         # 复用已有的 dist\TelaDesktop（需 -NoInstaller/-KeepApp 保留）
+.\build.ps1 -KeepApp                         # 安装包构建后保留 dist\TelaDesktop
 .\build.ps1 -EngineDir "F:\Workspace\tela-windows-x86_64"  # 内置该 tela 引擎
 .\build.ps1 -NoInstaller                     # 只出 dist\TelaDesktop
 .\build.ps1 -Clean                           # 清理后重建
@@ -189,10 +190,12 @@ pnpm build
 
 产物：
 
-- `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版
-- `dist\TelaDesktop-Setup-<version>.exe` —— NSIS 安装包
+- `dist\TelaDesktop-Setup-<version>.exe` —— NSIS 安装包（唯一发布产物）
 - `F:\TelaStudio-发布\...` —— 工作区外的发布副本（便于直接双击安装，可用
   `TELASTUDIO_RELEASE_DIR` 覆盖）
+
+`dist\TelaDesktop\` 只是 NSIS 的输入目录：安装包生成并同步后由 `build.ps1` 删除，
+`dist` 只保留安装包。需要免安装目录做冒烟或调试时，用 `-NoInstaller` 或 `-KeepApp`。
 
 说明：
 

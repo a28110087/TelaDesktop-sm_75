@@ -177,11 +177,21 @@ def test_apply_script_quotes_paths_and_waits_for_pid() -> None:
         exe=Path(r"C:\Program Files\Tela\TelaDesktop.exe"),
         pid=4321,
         log_path=Path(r"C:\Users\O'Brien\apply.log"),
+        version="0.8.0",
+        run_id="run-42",
     )
     assert "$appPid = 4321" in script
     assert "O''Brien" in script
     assert "Start-Process -FilePath $setup -ArgumentList '/S' -Wait" in script
     assert "Start-Process -FilePath $exe" in script
+    # The launcher waits for this handshake before asking the app to exit.
+    assert 'helper started run=$runId' in script
+    assert "$runId = 'run-42'" in script
+    # A locked-file silent install exits 0; the helper must verify the result.
+    assert "$expectedVersion = '0.8.0'" in script
+    assert "version check failed" in script
+    # Never install while the old process still holds its files.
+    assert "aborting before install" in script
 
 
 def test_prepare_apply_writes_utf8_bom_helper(tmp_path: Path) -> None:
@@ -191,13 +201,15 @@ def test_prepare_apply_writes_utf8_bom_helper(tmp_path: Path) -> None:
     setup.write_bytes(b"setup")
     exe = tmp_path / "TelaDesktop.exe"
     exe.write_bytes(b"exe")
-    prepared = updater.prepare_apply(setup_path=setup, exe_path=exe, pid=99)
+    prepared = updater.prepare_apply(setup_path=setup, exe_path=exe, pid=99, version="0.8.0")
     script = Path(prepared["script"])
     raw = script.read_bytes()
     assert raw.startswith(b"\xef\xbb\xbf")
     text = raw.decode("utf-8-sig")
     assert "TelaDesktop-Setup-0.8.0.exe" in text
     assert "TelaDesktop.exe" in text
+    assert prepared["runId"] and prepared["runId"] in text
+    assert prepared["version"] == "0.8.0"
 
 
 def test_prepare_apply_requires_the_installer(tmp_path: Path) -> None:
@@ -223,7 +235,35 @@ def test_launch_apply_uses_powershell_without_a_shell(tmp_path: Path) -> None:
     assert argv[0] == "powershell.exe"
     assert argv[-1] == str(script)
     assert "-File" in argv
-    assert int(captured["flags"]) & 0x00000008  # detached process
+    flags = int(captured["flags"])
+    # CREATE_NO_WINDOW keeps powershell.exe runnable; DETACHED_PROCESS makes
+    # Windows PowerShell 5.1 exit 0 before -File, so it must never be used.
+    assert flags & 0x08000000
+    assert not flags & 0x00000008
+
+
+def test_launch_apply_waits_for_helper_handshake(tmp_path: Path) -> None:
+    updater = make_updater(tmp_path)
+    script = tmp_path / "apply-update.ps1"
+    script.write_text("Write-Output hi", encoding="utf-8")
+    log_file = tmp_path / "apply.log"
+
+    def spawn(argv, *, flags, cwd):
+        log_file.write_text("2026-12-23T00:00:00+08:00 helper started run=abc123 (pid 7)\n", encoding="utf-8")
+
+    updater._spawn = spawn  # type: ignore[method-assign]
+    updater.launch_apply(script, log_path=log_file, run_id="abc123", wait_seconds=1.0)
+
+
+def test_launch_apply_reports_when_helper_never_starts(tmp_path: Path) -> None:
+    updater = make_updater(tmp_path)
+    script = tmp_path / "apply-update.ps1"
+    script.write_text("Write-Output hi", encoding="utf-8")
+    log_file = tmp_path / "apply.log"
+    updater._spawn = lambda argv, *, flags, cwd: None  # type: ignore[method-assign]
+    with pytest.raises(UpdateError) as caught:
+        updater.launch_apply(script, log_path=log_file, run_id="abc123", wait_seconds=0.2)
+    assert caught.value.code == "UPDATE_LAUNCH_FAILED"
 
 
 def test_installable_gate_requires_frozen_build_and_registered_dir(tmp_path: Path, monkeypatch) -> None:

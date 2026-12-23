@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  Github,
   RefreshCw,
   Rocket,
   Sparkles,
@@ -27,6 +28,10 @@ import {
   Progress,
   Spinner,
 } from "./ui";
+
+/** Where the desktop client's releases live (mirrors ``APP_REPO`` in app/updater.py). */
+export const APP_REPO_URL = "https://github.com/mailzwj/TelaDesktop";
+export const APP_AUTHOR = "遇见AI";
 
 function messageOf(error: unknown): string {
   if (error instanceof ApiError) {
@@ -375,6 +380,23 @@ export function AppUpdateCard({ currentVersion }: { currentVersion: string }) {
             <span className="muted small">{update.message}</span>
           </div>
         )}
+        <KeyValue label="应用仓库">
+          <button
+            type="button"
+            className="app-repo-link"
+            title={APP_REPO_URL}
+            onClick={() => {
+              void api.openExternal(APP_REPO_URL).catch(() => {
+                toast.error("无法打开链接", APP_REPO_URL);
+              });
+            }}
+          >
+            <Github size={13} />
+            <span className="mono">github.com/mailzwj/TelaDesktop</span>
+            <ExternalLink size={12} />
+          </button>
+        </KeyValue>
+        <KeyValue label="开发者">{APP_AUTHOR}</KeyValue>
         {!check?.installable && check?.installReason && (
           <div className="muted small">{check.installReason}</div>
         )}

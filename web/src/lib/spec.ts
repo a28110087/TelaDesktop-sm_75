@@ -361,34 +361,53 @@ export function splitH3Prompt(text: string): {
   const format = detectFormat(text);
   const fields = format === "ref2va" ? SIX_SECTIONS : BASE_SECTIONS;
   const lines = (text || "").split(/\r?\n/);
-  let firstSection = -1;
-  const body: Partial<Record<H3Section, string[]>> = {};
-  let current: H3Section | null = null;
+  const headers: Array<{ index: number; name: H3Section; contentStart: number }> = [];
   lines.forEach((line, index) => {
     const match = H3_HEAD_RE.exec(line);
-    if (match) {
-      const name = match[1].toLowerCase() as H3Section;
-      if (!(fields as readonly string[]).includes(name)) return;
-      if (firstSection < 0) firstSection = index;
-      current = name;
-      body[current] = [line.slice(match[0].length).trim()];
-      return;
-    }
-    if (current) body[current]!.push(line);
+    if (!match) return;
+    const name = match[1].toLowerCase() as H3Section;
+    if (!(fields as readonly string[]).includes(name)) return;
+    headers.push({ index, name, contentStart: match[0].length });
   });
   const sections = {} as Record<H3Section, string>;
-  for (const field of fields) {
-    const collected = body[field];
-    sections[field] = collected ? collected.join("\n").trim() : "";
+  for (const field of fields) sections[field] = "";
+  if (headers.length === 0) {
+    // A prompt that has no section headers yet is free text; keep it as the
+    // preamble so inserting a skeleton never discards what the user wrote.
+    return { format, preamble: text || "", sections };
   }
-  const preamble = firstSection > 0 ? lines.slice(0, firstSection).join("\n").trim() : "";
+  // The serializer joins sections (and the preamble) with exactly one blank
+  // line. Strip that separator but keep the user's own leading/trailing spaces
+  // and newlines: trimming here is what made those characters impossible to
+  // type in the six-section editor.
+  const separator = "\n\n";
+  let preamble = lines.slice(0, headers[0].index).join("\n");
+  // `split` consumes the newline that ends the last preamble line; restore it
+  // before removing the serializer's blank-line separator.
+  if (headers[0].index > 0) preamble += "\n";
+  if (preamble.endsWith(separator)) preamble = preamble.slice(0, -separator.length);
+  headers.forEach((header, position) => {
+    const hasNext = position + 1 < headers.length;
+    const endLine = hasNext ? headers[position + 1].index : lines.length;
+    const first = lines[header.index].slice(header.contentStart);
+    const rest = lines.slice(header.index + 1, endLine);
+    let value = [first, ...rest].join("\n");
+    // Same as the preamble: the newline before the next header is consumed by
+    // `split`, so put it back before stripping the "\n\n" separator that
+    // `joinH3Prompt` inserted.
+    if (hasNext) value += "\n";
+    // Canonical output is "field: value"; remove only that one separator space.
+    if (value.startsWith(" ")) value = value.slice(1);
+    if (hasNext && value.endsWith(separator)) value = value.slice(0, -separator.length);
+    sections[header.name] = value;
+  });
   return { format, preamble, sections };
 }
 
 export function joinH3Prompt(preamble: string, sections: Record<string, string>, format: H3Format): string {
   const fields = format === "ref2va" ? SIX_SECTIONS : BASE_SECTIONS;
-  const body = fields.map((field) => `${field}: ${(sections[field] ?? "").trim()}`).join("\n\n");
-  const head = (preamble || "").trim();
+  const body = fields.map((field) => `${field}: ${sections[field] ?? ""}`).join("\n\n");
+  const head = preamble || "";
   return head ? `${head}\n\n${body}` : body;
 }
 

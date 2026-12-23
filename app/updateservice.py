@@ -211,8 +211,12 @@ class AppUpdateService:
         if not ok:
             raise UpdateError("UPDATE_UNSUPPORTED", reason)
 
-        prepared = self.updater.prepare_apply(setup_path=setup)
-        self.updater.launch_apply(prepared["script"])
+        prepared = self.updater.prepare_apply(setup_path=setup, version=str(version or ""))
+        self.updater.launch_apply(
+            prepared["script"],
+            log_path=prepared.get("log"),
+            run_id=str(prepared.get("runId") or ""),
+        )
         self._set(
             state="installing",
             phase="install",

@@ -392,6 +392,7 @@ engines/tela/
 - `installer/installer.nsi` 与 `build.ps1` 必须是 **UTF-8 with BOM**（前三个字节 `EF BB BF`）。编辑工具可能去掉 BOM；改完要检查并恢复。
 - makensis 在当前离线沙箱中从工作区直接运行会报 mmap / 输出文件错误；`build.ps1` 会把 NSIS 复制到系统临时目录、并把 `TEMP`/`TMP` 指到工作区外再运行。不要“简化”成原地调用。
 - 安装包会同步一份到工作区外的 `F:\TelaStudio-发布`（可用 `TELASTUDIO_RELEASE_DIR` 覆盖）；工作区内双击安装包可能触发 NSIS 临时文件错误。
+- **免安装目录版不再作为产物保留**：`dist\TelaDesktop\` 只是 NSIS 的输入目录，`build.ps1` 在安装包生成并同步后删除它，`dist` 只留 `TelaDesktop-Setup-<ver>.exe`。需要跑免安装目录时用 `-NoInstaller`（只建应用）或 `-KeepApp`（建完安装包仍保留）；`-SkipApp` 必须先有保留的 `dist\TelaDesktop`。
 - `-EngineDir` 也可由 `TELA_ENGINE_SOURCE` 环境变量提供。
 - **构建会被残留的 `TelaDesktop.exe` 打断**：PyInstaller 的 bootloader 是启动器，冒烟用的 `Start-Process -Wait` 可能在真正的 GUI 进程退出前就返回，残留进程攥着 `dist\TelaDesktop\logs\*.log`，下一轮删目录就因文件占用直接失败。`build.ps1` 现在在 **PyInstaller 阶段一开始**就按路径前缀杀掉 `dist\TelaDesktop\TelaDesktop.exe`（只按路径匹配，不碰用户自己的副本），冒烟后再清一次；只放冒烟后清理来不及——残留进程可能更晚才出现（已真实触发过）。
 - **本机直跑 `.\build.ps1` 会报 `AuthorizationManager check failed`**（策略级脚本拦截，不是执行策略问题）。绕过方式是把脚本当 scriptblock 跑：`$sb = [scriptblock]::Create((Get-Content .\build.ps1 -Raw)); & $sb -SkipWeb`。**但 `$PSScriptRoot` 在 scriptblock 里为空**，要先把 `$Root = $PSScriptRoot` 那一行替换成绝对路径（`.tmp/build-body.ps1` 就是这种生成物，不入库）。另外 `pwsh` 不在 PATH 上，只有 `powershell.exe`。

@@ -3988,6 +3988,30 @@ button.checklist-item:focus-visible {
   max-width: 160px;
 }
 
+.app-repo-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.app-repo-link:hover {
+  text-decoration: underline;
+}
+
+.app-repo-link span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .support-block {
   margin: 0;
   padding: 10px 12px;
@@ -5382,6 +5406,10 @@ html[data-reduce-motion="true"] *::after {
   width: 100%;
   min-height: 100%;
   will-change: transform;
+  /* Matches the textarea's own whitespace before the JS metric sync runs
+     (and keeps the overlay multi-line if that sync is ever unavailable). */
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
 }
 
 .prompt-color-tail {

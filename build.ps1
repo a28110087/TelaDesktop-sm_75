@@ -4,16 +4,18 @@
 #   .\build.ps1                          完整构建（前端 + 应用 + 安装包）
 #   .\build.ps1 -EngineDir <tela目录>    把现有 tela 引擎一并打进安装包
 #   .\build.ps1 -SkipWeb                 复用 web\dist，仅重打应用与安装包
-#   .\build.ps1 -SkipApp                 复用 dist\TelaDesktop，仅重打安装包
+#   .\build.ps1 -SkipApp                 复用 dist\TelaDesktop，仅重打安装包（需先用 -NoInstaller 或 -KeepApp 保留）
 #   .\build.ps1 -NoInstaller             只构建 dist\TelaDesktop
+#   .\build.ps1 -KeepApp                 安装包构建完成后保留 dist\TelaDesktop（默认删除，dist 只留安装包）
 #   .\build.ps1 -Clean                   清理中间产物后重建
 [CmdletBinding()]
 param(
     [switch]$SkipWeb,
     [switch]$SkipApp,
     [switch]$NoInstaller,
+    [switch]$KeepApp,
     [switch]$Clean,
-    [string]$Version = "0.16.1",
+    [string]$Version = "0.16.2",
     [string]$EngineDir = ""
 )
 
@@ -328,7 +330,14 @@ try {
     Write-Warn2 "请手动把安装包复制到工作区之外再双击，否则可能报 NSIS 临时文件错误。"
 }
 
+# dist\TelaDesktop 只是 NSIS 的输入目录；构建完成后从产物目录移除，dist 只保留安装包。
+# 需要运行免安装目录做冒烟/调试时，用 -NoInstaller 或 -KeepApp。
+if (-not $KeepApp -and (Test-Path $AppDir)) {
+    Remove-Item $AppDir -Recurse -Force
+    Write-Ok "已移除免安装目录（dist 只保留安装包）"
+}
+
 Write-Host "`n构建完成。" -ForegroundColor Green
 Write-Host "  安装包: $Setup"
 Write-Host "  双击用: $(Join-Path $ReleaseDir (Split-Path $Setup -Leaf))"
-Write-Host "  应用  : $exe"
+if ($KeepApp) { Write-Host "  应用  : $exe" }
