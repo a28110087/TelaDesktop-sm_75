@@ -89,6 +89,9 @@
 - **导出按钮无响应**：WebView2 不触发 `<a download>`，改为原生保存对话框 + 后端保存接口。
 - **依赖快照未及时刷新**：保存设置后清空依赖缓存，新的 audio.cpp 路径立即生效。
 - 音频页面状态卡布局调整；「运行环境」徽标与说明文字分行显示。
+- 音频页面列宽调整：右侧运行环境面板加宽 10%，左侧内容列相应收窄约 10%，页面最大宽度
+  由 1480px 调整为 1402px。
+- 导出按钮文案统一为「导出WAV」「导出transcript.srt」「导出纯文本」。
 
 ## 文档与安装必读
 
@@ -103,7 +106,7 @@
 
 - 后端 `pytest`：**1418 passed**。
 - 前端 `tsc --noEmit`：0 error。
-- 前端生产构建通过；当前 bundle：`index-wM0Nyd-f.js` 939.02 kB / `index-DpHddMHt.css` 126.95 kB。
+- 前端生产构建通过；当前 bundle：`index-BxQSe-kC.js` 939.02 kB / `index-lD8ny4pL.css` 126.98 kB。
 - `build.ps1` 完整流水线通过：前端、PyInstaller、冒烟、NSIS 均成功。
 - 冒烟 `/api/health` 返回 `version 0.17.0`（RTX 5090 / 驱动 621.47、引擎 installable）。
 - 本机 audio.cpp 实测：`audiocpp_cli 0.9.9`，`backends: cpu,cuda`；`--list-devices` 识别到
@@ -117,7 +120,7 @@
 
 | 产物 | 大小 | SHA256 |
 | --- | --- | --- |
-| `dist\TelaDesktop-Setup-0.17.0.exe` | 23,097,534 B | `8761E9DE72CAFD2B8AA566D27284B5EFA990A13C47813421E1754C7E57CA9C81` |
+| `dist\TelaDesktop-Setup-0.17.0.exe` | 23,100,103 B | `AB3EB1C6B8E8D5DF3C9CB7416AEB29EEAB70E05F774E117F78E23AC07A74A603` |
 
 安装包同时同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.17.0.exe`（SHA256 相同）。安装包未内置
 tela 引擎、audio.cpp 依赖与任何模型；首次启动后按应用引导安装依赖并准备模型文件。
