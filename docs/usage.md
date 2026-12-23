@@ -503,8 +503,8 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
   `reference.wav`、`meta.json`）。任务与 tela 渲染共用串行队列和 GPU 互斥；音频任务
   不产生采样预览，在队列详情里查看日志与产物。
 - **限制**：首版不内置音频模型下载中心，模型需要自行放入 `audio_models`；IndexTTS2.5
-  权重受 bilibili Model Use License 约束，商用前请查看上游许可。时间戳模式在缺少
-  bundled Silero VAD 时使用固定分窗（15 秒），精度可能低于 VAD 分窗。
+  权重受 bilibili Model Use License 约束，商用前请查看上游许可。SRT 时间戳模式当前固定使用
+  15 秒分窗（未启用 VAD 分窗），时间轴精度取决于模型对齐质量。
 
 ## 本地服务（tela serve）
 
