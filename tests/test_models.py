@@ -83,6 +83,31 @@ def test_scan_merges_secondary_root_and_tags_origin(tmp_path: Path) -> None:
     assert by_name["b.safetensors"]["relPath"] == "diffusion_models/nested/b.safetensors"
 
 
+def test_scan_sorts_by_root_then_directory_then_name(tmp_path: Path) -> None:
+    """Dropdown order: primary root first, then directory tree, then file name."""
+    primary = tmp_path / "primary"
+    borrowed = tmp_path / "borrowed"
+    _touch(primary / "loras" / "alpha" / "z.safetensors")
+    _touch(primary / "loras" / "alpha" / "a.safetensors")
+    _touch(primary / "loras" / "alpha" / "sub" / "b.safetensors")
+    _touch(primary / "loras" / "beta" / "m.safetensors")
+    _touch(borrowed / "loras" / "aaa" / "z.safetensors")
+    _touch(borrowed / "loras" / "alpha" / "a.safetensors")
+    catalog = scan_models([primary, borrowed])
+    ordered = [
+        (0 if item["isPrimary"] else 1, item["relPath"])
+        for item in catalog["roles"]["lora"]
+    ]
+    assert ordered == [
+        (0, "loras/alpha/a.safetensors"),
+        (0, "loras/alpha/z.safetensors"),
+        (0, "loras/alpha/sub/b.safetensors"),
+        (0, "loras/beta/m.safetensors"),
+        (1, "loras/aaa/z.safetensors"),
+        (1, "loras/alpha/a.safetensors"),
+    ]
+
+
 def test_engine_resolvable_marks_only_top_level_primary_files(tmp_path: Path) -> None:
     """The scan recurses; the engine does not. The flag must follow the engine."""
     primary = tmp_path / "primary"
