@@ -243,6 +243,18 @@ def _normalise_roots(roots: Path | str | Sequence[Path | str]) -> list[Path]:
     return result or [Path("").expanduser()]
 
 
+def _model_sort_key(item: dict[str, Any]) -> tuple[int, tuple[str, ...], str]:
+    """Sort by root, directory hierarchy, then file name."""
+    rel = str(item.get("relPath") or "").replace("\\", "/")
+    parts = [part.lower() for part in rel.split("/") if part]
+    directories = tuple(parts[:-1]) if parts else ()
+    return (
+        0 if item.get("isPrimary") else 1,
+        directories,
+        str(item.get("name") or "").lower(),
+    )
+
+
 def scan_models(roots: Path | str | Sequence[Path | str]) -> dict[str, Any]:
     """Scan one or more model roots, grouping every hit by role.
 
@@ -316,9 +328,9 @@ def scan_models(roots: Path | str | Sequence[Path | str]) -> dict[str, Any]:
                         )
                     roles[role].append(entry)
     for items in roles.values():
-        # Primary-root entries win the bare-name lookup in ``find_model``, so
-        # they must sort first; the name order inside each group stays stable.
-        items.sort(key=lambda item: (0 if item["isPrimary"] else 1, item["name"].lower()))
+        # Primary-root entries win the bare-name lookup in ``find_model``; within
+        # each root, group by directory and subdirectories, then by file name.
+        items.sort(key=_model_sort_key)
     # ``--dial`` assets are not a model role: they live in ``dials/`` or
     # ``loras/dials/`` and are referenced by bare name. Keep them in a separate
     # list so the asset page's role groups do not grow a pseudo-role.
